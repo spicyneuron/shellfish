@@ -1,0 +1,17 @@
+#!/usr/bin/env zsh
+
+emulate -R zsh
+setopt no_aliases
+
+exec jq -nr --argjson config "${SHELLFISH_CONFIG:-{\}}" '
+  (try $config.nudge.tool_quota.max_calls catch null |
+    if type == "number" and . > 0 and . == floor then . else 10 end) as $limit |
+  reduce inputs as $record (0;
+    if $record.type == "assistant" and
+      any($record.content[]; .type == "text" and .text != "") then 0
+    elif $record.type == "tool_result" then . + 1
+    else . end) |
+  if . >= $limit then
+    "Give the user a brief progress update before making more tool calls."
+  else empty end
+' -- "$SHELLFISH_SESSION"

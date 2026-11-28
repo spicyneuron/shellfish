@@ -184,6 +184,12 @@ A skill with `disable-model-invocation: true` is user-only. It is never advertis
 
 ## Optional bundled components
 
+### Tool quota
+
+Add `"nudge/tool_quota"` to a profile's `hooks` to remind the model to give the user a brief progress update. The reminder accompanies the tenth tool result since the last assistant message with text, and every result after that until another assistant message contains non-empty text. All tools count. Tool output and hidden reasoning do not reset the count, and the hook never blocks tools.
+
+Set `config.nudge.tool_quota.max_calls` to a positive integer to change the limit. The default is `10`.
+
 ### Subagents
 
 Add `"subagent"` to a profile's `tools` to delegate separate tasks. A subagent can fork the conversation or start fresh, run in the background, report progress, and accept a follow-up task after finishing.
