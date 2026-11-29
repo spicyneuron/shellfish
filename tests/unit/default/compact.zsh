@@ -40,7 +40,10 @@ sf_test_session "$compact_source"
 jq -cn '
   {type:"hook_result",lifecycle:"session_start",id:"1",model_content:[{type:"text",text:"Startup instructions"}]},
   {type:"state_update",name:"example/status",value:"initial"},
-  {type:"user",section:1,content:[{type:"text",text:"First request\nKeep \"exact\" constraints, café, and </context>."}]},
+  {type:"user",section:1,content:[
+    {type:"text",text:"First request\nKeep \"exact\" constraints, café, and </context>."},
+    {type:"image",url:"data:image/png;base64,iVBORw0KGgo="},
+    {type:"image",url:"data:image/jpeg;base64,/9j/4CBqcGVn"}]},
   {type:"assistant",section:2,stop:"end",content:[{type:"text",text:"First reply"}]},
   {type:"user",section:3,content:[{type:"text",text:"Investigate E42"}]},
   {type:"assistant",section:4,stop:"tool_calls",content:[
@@ -94,6 +97,9 @@ typeset compact_child=$(actions | jq -r '.argv[2]')
 assert_equal "$compact_before" "$(shasum <"$compact_source")"
 assert_canonical_session "$compact_child"
 assert_mode 600 "$compact_child"
+jq -es --slurpfile source "$compact_source" '
+  first(.[] | select(.type == "user")).content[1:] == $source[3].content[1:]
+' "$compact_child" >/dev/null || fail 'compaction changed first-prompt images'
 jq -es '[.[] | select(.type == "user") | .section] == [22,10,20] and
   .[0].section_floor == 23 and
   ([.[] | select(.type == "tool_result") | .section] == [11,11,21])' \
@@ -208,6 +214,9 @@ SF_TEST_COMPACT_SUMMARY='Updated decisions' \
   3>"$compact_control" 2>"$compact_display" </dev/null
 typeset repeated_child=$(actions | jq -r '.argv[2]')
 assert_canonical_session "$repeated_child"
+jq -es --slurpfile source "$compact_source" '
+  first(.[] | select(.type == "user")).content[1:] == $source[3].content[1:]
+' "$repeated_child" >/dev/null || fail 'repeated compaction changed first-prompt images'
 jq -es --slurpfile source "$compact_source" '
   ([.[] | select(.type == "user")]) as $users |
   ($users | length) == 2 and
