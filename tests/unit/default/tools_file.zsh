@@ -87,6 +87,13 @@ print -r -- 'a [x] * b' >"$tmp/literal.txt"
 run_tool edit_file '{"file_path":"literal.txt","old_string":"[x] *","new_string":"y"}' >/dev/null
 assert_equal 'a y b' "$(<$tmp/literal.txt)"
 
+# Exact matches preserve CRLF and convert only bare LF in the replacement.
+printf 'one\r\ntwo\r\nthree\r\n' >"$tmp/crlf.txt"
+run_tool edit_file \
+  '{"file_path":"crlf.txt","old_string":"two","new_string":"2\n2.5\r\n2.75"}' >/dev/null
+printf 'one\r\n2\r\n2.5\r\n2.75\r\nthree\r\n' |
+  cmp -s -- "$tmp/crlf.txt" - || fail 'edit_file did not preserve CRLF after an exact match'
+
 # Without an exact match, edits follow the file's CRLF line endings and quote style.
 printf 'one\r\ntwo\r\n' >"$tmp/crlf.txt"
 run_tool edit_file '{"file_path":"crlf.txt","old_string":"one\ntwo","new_string":"1\n2"}' >/dev/null
