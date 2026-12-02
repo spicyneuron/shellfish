@@ -154,7 +154,7 @@ The bundled commands are selected by the profile:
 | --- | --- |
 | `/help`, `/h` | Show the profile's commands and editor keys |
 | `/new` | Start a session with the active profile |
-| `/resume` | Choose another session for this directory |
+| `/resume` | Choose another session for the active session's directory |
 | `/fork [N]` | Branch before a user section or after an agent section |
 | `/rewind [N]` | Truncate before a user section or after an agent section |
 | `/compact [INSTRUCTIONS]` | Summarize older conversation into a child session, optionally steering the summary |

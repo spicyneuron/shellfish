@@ -3,5 +3,6 @@
 emulate -R zsh
 setopt no_aliases no_multios pipe_fail
 
-jq -cn --arg executable "$SHELLFISH_EXECUTABLE" \
-  '{action:"handoff",argv:[$executable,"--resume"]}' >&3
+# The command runs in the session directory, but the client may not.
+jq -cn '$ARGS.positional | {action:"handoff",argv:.}' --args -- \
+  /bin/sh -c 'cd "$1" && exec "$2" --resume' resume "$PWD" "$SHELLFISH_EXECUTABLE" >&3

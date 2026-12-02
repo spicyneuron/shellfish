@@ -96,6 +96,31 @@ def test_resume_loading():
                 session.close()
 
 
+def test_resume_uses_active_session_directory():
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/session/complete.jsonl"
+    header = json.loads(fixture.read_text().splitlines()[0])
+    with tempfile.TemporaryDirectory(prefix="active project ") as directory:
+        project = Path(directory).resolve()
+        header["cwd"] = str(project)
+        header["profile"]["commands"] = ["@commands/resume"]
+        session = Session(explicit_session=True, session_records=[header])
+        try:
+            subprocess.run(
+                [APP, "run", "--session-create"], cwd=project, check=True,
+                env={**os.environ, "HOME": session.state_home.name,
+                     "SHELLFISH_DIR": str(session.shellfish_dir)},
+            )
+            candidate, _ = session.wait_session_records(1)
+            mark = len(session.output)
+            session.send(b"/resume\r")
+            session.wait_after(mark, "Resume session (1 - 1 of 1)")
+            mark = len(session.output)
+            session.send(b"\r")
+            session.wait_after(mark, str(candidate))
+        finally:
+            session.close()
+
+
 def test_sigterm_leaves_terminal_state(loading=False):
     master, slave = pty.openpty()
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLUMNS, 0, 0))
@@ -203,6 +228,7 @@ def test_sigterm_during_resume():
 if __name__ == "__main__":
     run("terminal PTY scenarios", [
         test_resume_loading,
+        test_resume_uses_active_session_directory,
         test_sigterm_during_resume,
         test_piped_prompt_is_submitted,
         test_chat_end,
