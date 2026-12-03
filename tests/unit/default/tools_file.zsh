@@ -158,7 +158,7 @@ for tool in edit_file write_file; do
   cmp -s "$tmp/before.bin" "$tmp/blob.bin"
 done
 
-# Diff failures retain the write but clean up its temporary files.
+# Diff failures leave the target unchanged and clean up temporary files.
 mkdir "$tmp/fail-bin" "$tmp/scratch"
 printf '#!/bin/sh\nexit 2\n' >"$tmp/fail-bin/git"
 chmod +x "$tmp/fail-bin/git"
@@ -173,7 +173,7 @@ for tool in edit_file write_file; do
   output=$(PATH="$tmp/fail-bin:$PATH" TMPDIR="$tmp/scratch" run_tool "$tool" "$input") || exit_code=$?
   assert_equal 2 "$exit_code"
   assert_equal "$tool: cannot render diff for fail.txt" "$output"
-  assert_equal new "$(<"$tmp/fail.txt")"
+  assert_equal old "$(<"$tmp/fail.txt")" "$tool changed the target despite the diff failure"
   [[ -z $(find "$tmp/scratch" -mindepth 1 -print -quit) ]] || fail "$tool leaked temporary files"
 done
 
