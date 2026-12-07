@@ -35,6 +35,8 @@ cp "$session" "$picker_source"
 typeset forked fresh
 forked=$("$entry" command "$picker_source" fork | jq -er '.path')
 fresh=$("$entry" command "$picker_source" new | jq -er '.path')
+[[ ${fresh:t} =~ '^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9]+\.jsonl$' ]] ||
+  fail "new session name does not contain a PID: $fresh"
 sf_resume_find
 for candidate in "$picker_source" "$forked" "$fresh"; do
   (( ${SF_RESUME_MATCHES[(Ie)$candidate]} )) || fail "independent session missing from picker: $candidate"

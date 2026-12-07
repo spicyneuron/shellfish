@@ -3,7 +3,7 @@
 emulate -R zsh
 setopt no_aliases no_multios pipe_fail
 
-typeset child target="$SHELLFISH_SESSION:h/$(date -u '+%Y%m%dT%H%M%SZ')-$-$RANDOM$RANDOM.jsonl"
+typeset child target="$SHELLFISH_SESSION:h/$(date -u '+%Y%m%dT%H%M%SZ')-$$-$RANDOM$RANDOM.jsonl"
 child=$("$SHELLFISH_EXECUTABLE" run --jsonl --session-create --session-out "$target" --session-from "$SHELLFISH_SESSION" |
   jq -er 'select(.type == "_session_load") | .path') || exit 1
 jq -cn --arg path "$child" '{path:$path}' >&3
