@@ -348,3 +348,16 @@ if print -r -- "[$(jq -cn --arg name "$(printf 'a%.0s' {1..129})" \
     '{type:"state_update",name:$name,value:true}')]" | accepts >/dev/null 2>&1; then
   fail 'the reader accepted an overlong state name'
 fi
+
+# A command can append context to a fork whose copied prefix still has calls.
+# The next run settles those calls before appending the next user prompt.
+prefix 3 | jq -c '. + [
+  {type:"command_context",user_text:"",model_content:[{type:"text",text:"staged for next prompt"}]},
+  {type:"tool_result",id:"call_1",exit_code:126},
+  {type:"tool_result",id:"call_2",exit_code:126},
+  {type:"error",user_text:"Turn interrupted."},
+  {type:"user",content:[{type:"text",text:"next prompt"}]}
+]' | messages | jq -e '
+  all(.[] | select(.type == "tool_result"); .content == []) and
+  (.[-1].content[0].text | contains("staged for next prompt") and endswith("next prompt"))
+' >/dev/null || fail 'command context went to recovery instead of the next user prompt'

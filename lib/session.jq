@@ -155,6 +155,7 @@ def session_state:
       call_total:0};
       if ($record | canonical_state_update) then .
       elif ($record | canonical_command_context) then
+        # A fork can end mid-batch. Recovery results must not consume command context.
         .command_context |= add_hook_context($record + {lifecycle:"command"})
       elif ($record | canonical_hook_result) then
         if .hooks[$record.id] then
