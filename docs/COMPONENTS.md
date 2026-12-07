@@ -119,7 +119,7 @@ Chat dispatches `/NAME` to `shellfish command SESSION NAME [ARGUMENTS]`, outside
 
 Shellfish calls the command's `run` with argument text on stdin. Stdout becomes model context for the next prompt. The core appends it under the session lock and emits the durable `command_context` record. Stderr supplies display text, optionally through the manifest's `user_text` template. Display text without context is a transient `_notice`. A nonzero exit fails the command, not a turn.
 
-A command can send one JSON result on fd 3. `{"line":N}` derives a prefix through line N and can include a `draft`. `{"profile":…}` or `{"model":…}` derives a child with the new frozen settings. `{"path":…}` names an existing child. `{"transcript":true}` asks the core to publish the transcript prepared at `$SHELLFISH_COMMAND_STATE/derived`. The core emits `_session_switch` with the child path and optional draft. Commands that derive from history read the snapshot at `$SHELLFISH_COMMAND_STATE/source`.
+A command can send one JSON result on fd 3. `{"line":N}` continues from a prefix through line N and can include a `draft`. `{"profile":…}` or `{"model":…}` derives a child with the new frozen settings. `{"fork":N}` copies through line N into a separate conversation. `{"path":…}` names an existing session in the same directory. `{"transcript":true}` asks the core to publish the transcript prepared at `$SHELLFISH_COMMAND_STATE/derived`. The core emits `_session_switch` with the child path and optional draft. Commands that derive from history read the snapshot at `$SHELLFISH_COMMAND_STATE/source`.
 
 Commands also receive `SHELLFISH_COMMANDS`, a JSON array of the profile's command names, descriptions, arguments, and aliases, so a help command can list what is available.
 

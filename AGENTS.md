@@ -6,7 +6,7 @@ This project is pre-release. Remove obsolete behavior rather than adding depreca
 
 ## Design boundaries
 
-- A session JSONL file is the authoritative state. Files are append-only for their whole life. History changes derive a new file with a parent link. Provider deltas, hook display, permissions, and presentation state are transient.
+- A session JSONL file is the authoritative state. Files are append-only for their whole life. A child has a parent link only when it continues the same conversation. Provider deltas, hook display, permissions, and presentation state are transient.
 - One `shellfish run` process owns a complete turn, including hooks, provider requests, tools, persistence, recovery, and cleanup. A per-session lock prevents overlapping turns. Clients invoke that boundary and replay the transcript. They do not embed the turn loop or maintain another copy of session state.
 - The session header freezes the resolved profile and model. A configuration change derives a new file with a new header. Credentials and current presentation settings remain external. Do not add lifecycle or presentation records to the transcript.
 - The core owns event ordering, canonical validation, persistence, recovery, and cleanup. Harnesses supply tools and workflow policy through configuration and lifecycle scripts. Keep bundled coding behavior out of the generic turn machinery.

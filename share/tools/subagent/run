@@ -3,7 +3,7 @@
 emulate -R zsh
 setopt extended_glob no_aliases no_bg_nice no_multios pipe_fail
 
-typeset input operation profile model task agent_id child parent_dir output owned fork transcript background working id
+typeset input operation profile model task agent_id child parent_dir output owned fork transcript background working id staged
 typeset header settings limit self=${0:h:t}
 integer count=0 result=0
 
@@ -23,7 +23,7 @@ read_outcome() {
   local body=$1
   shift
   jq -c -s --arg id "$agent_id" "$@" '
-    if .[0].type != "session" or .[0].parent == null then
+    if .[0].type != "session" or (any(.[]; . == {type:"state_update",name:"subagent",value:true}) | not) then
       error("invalid subagent session")
     else
       ([to_entries[] | select(.value.type == "user" or
@@ -47,9 +47,10 @@ read_outcome() {
 }
 
 # Subagents cannot delegate.
-typeset detach='if .type == "session" then
-  .profile.tools |= map(select(split("/") | last != $self)) |
-  .profile.sandbox.tools |= del(.[$self]) else . end'
+typeset detach='(.tools // []) as $tools |
+  .tools = ($tools | map(select(rtrimstr("/") | split("/") | last != $self))) |
+  if .sandbox.tools then .sandbox.tools |= del(.[$self]) else . end'
+typeset marker='{"type":"state_update","name":"subagent","value":true}'
 
 input=$(cat) || fail 'cannot read input'
 zmodload zsh/system || fail 'cannot load session locking'
@@ -101,10 +102,6 @@ parent_dir=${SHELLFISH_SESSION:A:h}
 if [[ $operation == list ]]; then
   jq -c '{profiles, models}' <<<"$settings"
   exit 0
-fi
-
-if [[ ${SHELLFISH_SESSION:t} == .subagent-*.jsonl ]] && jq -e '.parent != null' <<<"$header" >/dev/null; then
-  fail 'a subagent cannot delegate'
 fi
 
 if [[ $operation == inspect || $operation == continue ]]; then
@@ -164,7 +161,7 @@ if [[ $operation == start ]]; then
   if [[ $fork == true ]]; then
     # The last user starts the invoking turn. Nothing from that turn is inherited.
     transcript=$(mktemp "$parent_dir/.subagent-fork.XXXXXX") || fail 'cannot prepare fork'
-    if ! jq -ce -s --arg self "$self" --arg parent "$SHELLFISH_SESSION" \
+    if ! jq -ce -s --arg self "$self" --argjson marker "$marker" \
           --arg created "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" '
           if length == 0 or .[0].type != "session" then
             error("invalid parent session")
@@ -173,30 +170,61 @@ if [[ $operation == start ]]; then
             ([$records | to_entries[] | select(.value.type == "user") | .key] | last) as $turn |
             ($turn // length) as $cut |
             ($records[0:$cut][] | if .type == "session" then
-               .parent={path:$parent,line:$cut} | .created=$created else . end | '"$detach"'),
-            {type:"state_update",name:"subagent",value:true}
+               del(.parent) | .created=$created | .profile |= ('"$detach"') else . end),
+            $marker
           end
         ' "$SHELLFISH_SESSION" >"$transcript" 2>/dev/null; then
       rm -f -- "$transcript"
       fail 'cannot fork parent session'
     fi
-    if ! ln "$transcript" "$child" 2>/dev/null; then
-      rm -f -- "$transcript"
-      fail 'cannot create subagent session'
-    fi
-    rm -f -- "$transcript"
   else
     # A fresh child keeps the parent's profile and model unless the call names
     # others. A frozen header profile resolves again as a profile.
     [[ -n $model ]] || model=$(jq -ce '.model | objects' <<<"$header") ||
       fail 'cannot read parent model'
-    [[ -n $profile ]] || profile=$(jq -ce '.profile | objects' <<<"$header") ||
-      fail 'cannot read parent profile'
-    "$SHELLFISH_EXECUTABLE" run --session-create --session-out "$child" \
-      --session-parent "$SHELLFISH_SESSION" --without-tool "$self" \
-      --profile "$profile" --model "$model" >/dev/null ||
+    if [[ -n $profile ]]; then
+      typeset file="$SHELLFISH_DIR/profiles/$profile.jsonc"
+      [[ -e $file || -L $file ]] || file="$SHELLFISH_SHARE_DIR/profiles/$profile.jsonc"
+      profile=$(awk -f "$SHELLFISH_SHARE_DIR/lib/jsonc.awk" "$file" |
+        jq -ce --arg dir "${file:A:h}" '
+          def relative: if type == "string" and (startswith("./") or startswith("../"))
+            then reduce (($dir + "/" + .) | split("/")[]) as $part ([];
+              if $part == "" or $part == "." then . elif $part == ".." then .[:-1]
+              else . + [$part] end) | "/" + join("/")
+            else . end;
+          objects |
+          reduce ("system","tools","commands","hooks") as $key (.;
+            if has($key) then .[$key] |= map(relative) else . end) |
+          if .sandbox.tools then .sandbox.tools |= map_values(
+            (if .extends and .extends != "@base" then .extends |=
+              (if contains("/") and test("^[^/~@.]") then "./" + . else . end | relative)
+              else . end) |
+            if .filesystem then .filesystem |= with_entries(
+              if .key | IN("allowRead", "allowExecute", "allowWrite", "denyRead", "denyWrite")
+              then .value |= map(relative) else . end)
+            else . end
+          ) else . end
+        ') || fail 'cannot read subagent profile'
+    else
+      profile=$(jq -ce '.profile | objects' <<<"$header") || fail 'cannot read parent profile'
+    fi
+    profile=$(jq -ce --arg self "$self" "$detach" <<<"$profile") || fail 'cannot detach subagent tool'
+    staged=$(mktemp -d "$parent_dir/.subagent-create.XXXXXX") || fail 'cannot prepare subagent session'
+    transcript="$staged/${child:t}"
+    if ! "$SHELLFISH_EXECUTABLE" run --session-create --session-out "$transcript" \
+        --profile "$profile" --model "$model" >/dev/null ||
+        ! print -r -- "$marker" >>"$transcript"; then
+      rm -rf -- "$staged"
       fail 'cannot create subagent session'
+    fi
   fi
+  if ! ln -- "$transcript" "$child"; then
+    rm -f -- "$transcript"
+    [[ -z $staged ]] || rm -rf -- "$staged"
+    fail 'cannot publish subagent session'
+  fi
+  rm -f -- "$transcript"
+  [[ -z $staged ]] || rm -rf -- "$staged"
   print -r -u3 -- "$(jq -cn --arg name "subagents/$agent_id" \
     '{state_update:[{name:$name,value:true}]}')" || fail 'cannot record subagent'
 fi

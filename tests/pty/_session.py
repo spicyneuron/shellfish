@@ -284,13 +284,14 @@ class Session:
         """Return ZLE keystroke echo without repaint boundaries."""
         return self._stripped(start, b"")
 
-    def wait_session_records(self, count, timeout=3, path=None, parent=None):
+    def wait_session_records(self, count, timeout=3, path=None, parent=None, sibling=None):
         # No path means the app must choose a single session file.
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             paths = (
                 [path]
                 if path
+                else [p for p in sibling.parent.glob("*.jsonl") if p != sibling] if sibling
                 else list(parent.parent.glob("*.jsonl")) if parent
                 else list(self.shellfish_dir.glob("sessions/**/*.jsonl"))
             )

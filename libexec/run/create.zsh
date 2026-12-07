@@ -5,8 +5,8 @@ source "$SF_ROOT/lib/profile.zsh"
 source "$SF_ROOT/lib/session.zsh"
 
 sf_run_create() {
-  local requested_out='' source_session='' parent='' config session header cwd created window
-  local -a forwarded=() excluded=()
+  local requested_out='' source_session='' config session header cwd created window
+  local -a forwarded=()
   integer resolve_status=0 take=0
 
   while (( $# )); do
@@ -15,16 +15,6 @@ sf_run_create() {
         [[ -z $requested_out ]] || { sf_die '--session-out may only be specified once'; return 2; }
         [[ -n $2 ]] || { sf_die '--session-out requires a nonempty path'; return 2; }
         requested_out=$2
-        shift 2
-        ;;
-      --without-tool)
-        [[ -n $2 ]] || { sf_die '--without-tool requires a tool name'; return 2; }
-        excluded+=( "$2" )
-        shift 2
-        ;;
-      --session-parent)
-        [[ -n $2 ]] || { sf_die '--session-parent requires a path'; return 2; }
-        parent=$2
         shift 2
         ;;
       --session-from)
@@ -48,7 +38,6 @@ sf_run_create() {
       return 2
     }
     sf_session_select_path "$source_session" || { sf_die "$SF_ERROR"; return 1; }
-    parent=$REPLY
     sf_session_read_config "$REPLY" || { sf_die "$SF_ERROR"; return 1; }
     config=$REPLY
   else
@@ -59,13 +48,6 @@ sf_run_create() {
     }
     config=$REPLY
   fi
-  if (( $#excluded )); then
-    config=$(jq -c '
-      $ARGS.positional as $names |
-      .profile.tools |= map(select(split("/") | last | IN($names[]) | not)) |
-      .profile.sandbox.tools |= with_entries(select(.key | IN($names[]) | not))
-    ' --args "${excluded[@]}" <<<"$config") || return 1
-  fi
   local provider window_command
   provider=$(jq -r .model.provider <<<"$config") || return 1
   window_command=$provider/context_window
@@ -75,13 +57,6 @@ sf_run_create() {
     if [[ $window != null ]]; then
       config=$(jq -c --argjson window "$window" '.model.context_window=$window' <<<"$config") || return 1
     fi
-  fi
-  local lineage=null
-  if [[ -n $parent ]]; then
-    sf_session_select_path "$parent" || return 1
-    parent=$REPLY
-    [[ -r $parent && -f $parent && ! -L $parent ]] || { sf_die "invalid parent: $parent"; return 1; }
-    lineage=$(jq -cn --arg path "$parent" --argjson line "$(wc -l <"$parent")" '{path:$path,line:$line}') || return 1
   fi
   SF_RUN[profile]=$(jq -c '.profile' <<<"$config") &&
     SF_RUN[model]=$(jq -c '.model' <<<"$config") || { sf_die 'cannot read configuration'; return 1; }
@@ -98,12 +73,12 @@ sf_run_create() {
     sf_die 'cannot prepare session header'
     return 1
   }
-  header=$(sf_jq -cne --argjson parent "$lineage" --arg cwd "$cwd" --arg created "$created" --arg share "$SF_SHARE" \
+  header=$(sf_jq -cne --arg cwd "$cwd" --arg created "$created" --arg share "$SF_SHARE" \
     --arg home "${HOME:+${HOME:A}}" --argjson config "$config" '
     include "lib/profile";
     {type:"session",format_version:1,cwd:($cwd | store_path(""; $home)),created:$created} +
       ($config | header_store($share; $home)) |
-      if $parent == null then . else .parent = $parent end | select(canonical_session_header)
+      select(canonical_session_header)
   ') || { sf_die 'cannot prepare session header'; return 1; }
   sf_run_lock "$session" || return 1
   (

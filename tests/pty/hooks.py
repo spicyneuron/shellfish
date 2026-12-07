@@ -21,8 +21,8 @@ read_status=$?
 [[ "$read_status:$submitted" == '1:/switch' ]] || exit 0
 jq -cn --arg path "${SHELLFISH_SESSION:h}/switched.jsonl" \
   '{action:"switch",path:$path}' >&3
-"$SHELLFISH_EXECUTABLE" run --session-create --session-from "$SHELLFISH_SESSION" \
-  --session-out "${SHELLFISH_SESSION:h}/switched.jsonl"
+jq -c --arg path "$SHELLFISH_SESSION" '.parent={path:$path,line:1}' \
+  "$SHELLFISH_SESSION" >"${SHELLFISH_SESSION:h}/switched.jsonl"
 """
 
 SLOW_HOOK = r"""#!/usr/bin/env zsh
@@ -216,7 +216,8 @@ def test_new_command_reuses_frozen_config():
         session.send(b"/new\r")
         session.wait_ready(mark)
         session.send(b"first new turn\r")
-        path, records = session.wait_session_records(1)
+        path, records = session.wait_session_records(3, sibling=session.explicit_session)
+        assert "parent" not in records[0]
         assert path != session.explicit_session, (path, session.explicit_session)
         assert len(records) >= 1, records
         assert records[0]["model"]["request"]["model"] == "fake-model", records[0]
@@ -231,8 +232,8 @@ def test_fork_keeps_its_target_record():
         session.wait_session_records(3, path=session.explicit_session)
         before = session.explicit_session.read_bytes()
         session.send(b"/fork 3\r")
-        child, records = session.wait_session_records(3, parent=session.explicit_session)
-        assert records[0]["parent"] == {"path": str(session.explicit_session), "line": 3}
+        child, records = session.wait_session_records(3, sibling=session.explicit_session)
+        assert "parent" not in records[0]
         assert session.explicit_session.read_bytes() == before
         assert child.stat().st_mode & 0o777 == 0o600
     finally:

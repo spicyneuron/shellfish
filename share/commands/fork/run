@@ -14,7 +14,7 @@ fi
 jq -ces --argjson target "${target:-0}" --arg name "$name" '
   if $name == "fork" then
     (if $target == 0 then length else $target end) as $line |
-    select($line <= length) | {line:$line}
+    select($line <= length) | {fork:$line}
   else
     (if $target == 0 then
        ([to_entries[] | select(.value.type == "user") | .key + 1] | last // 0)

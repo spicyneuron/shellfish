@@ -12,7 +12,7 @@ source "$SF_ROOT/lib/environment.zsh"
 
 case ${1-} in
   command)
-    exec -- "$SF_ROOT/libexec/run/main.zsh" --command-run "${@:2}"
+    exec -- "$SF_ROOT/libexec/run/command.zsh" "${@:2}"
     ;;
   run|request|decide|init)
     exec -- "$SF_ROOT/libexec/$1/main.zsh" "${@:2}"

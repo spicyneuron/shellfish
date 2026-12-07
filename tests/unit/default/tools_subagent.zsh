@@ -14,10 +14,11 @@ child="$tmp/.subagent-$id.jsonl"
 assert_canonical_session "$child"
 jq -e -s '
   .[0].profile.sandbox.enabled and .[0].profile.tools == [] and
-  (.[1:] | map(.type)) == ["user","assistant"] and
-  .[0].parent.line > 1 and
-  .[1].content[0].text == "child task" and
-  .[2].content[0].text == "child answer"
+  (.[1:] | map(.type)) == ["state_update","user","assistant"] and
+  (.[0] | has("parent") | not) and
+  .[1] == {type:"state_update",name:"subagent",value:true} and
+  .[2].content[0].text == "child task" and
+  .[3].content[0].text == "child answer"
 ' "$child" >/dev/null || fail 'child lineage, profile, or answer is wrong'
 jq -e -n --slurpfile parent "$session" --slurpfile child "$child" '
   ($parent[0].model.provider | split("/") | last) as $provider |
@@ -315,7 +316,7 @@ jq -e -n --slurpfile parent "$session" --slurpfile child "$tmp/.subagent-$own_id
   $child[0].profile.tools == [] and
   ($child[0].model | del(.provider)) == ($parent[0].model | del(.provider)) and
   ($child[0].model.provider | endswith("/" + ($parent[0].model.provider | split("/") | last))) and
-  ($child[1:] | map(.type)) == ["user","assistant"]
+  ($child[1:] | map(.type)) == ["state_update","user","assistant"]
 ' >/dev/null || fail 'parent-profile child did not copy the parent profile'
 
 # Commands are user actions, so a task naming one reaches the child's model.
@@ -356,7 +357,7 @@ fork_id=$(jq -r -s '[.[] | select(.type == "state_update" and (.name | startswit
 fork_child="$tmp/.subagent-$fork_id.jsonl"
 assert_canonical_session "$fork_child"
 jq -e -s --slurpfile parent "$fork_parent" '
-  (.[0] | del(.parent,.created)) == ($parent[0] | .profile.tools = [] | del(.created)) and
+  (.[0] | del(.created)) == ($parent[0] | .profile.tools = [] | del(.created)) and
   (.[1:4] == $parent[1:4]) and
   .[4] == {type:"state_update",name:"subagent",value:true} and
   (.[5:] | map(.type)) == ["user","assistant"] and

@@ -70,7 +70,11 @@ fi
 ZSH
 chmod +x "$provider/run"
 # The child profile names this tool, which a subagent must not receive.
-sf_test_profile child "{\"tools\":[\"$agent\"]}"
+sf_test_profile child "{
+  // The tool must be removed before the core validates this policy.
+  \"tools\": [\"$agent\",],
+  \"sandbox\": {\"tools\": {\"subagent\": {\"filesystem\": {\"allowRead\": [\"./\"]}}}},
+}"
 sf_test_model alt "$(jq -cn --arg provider "$provider" \
   '{provider:$provider,endpoint:"https://example.invalid/test",request:{model:"alt-model"}}')"
 sf_test_hook "$tmp/stop-hook" '{"on":"stop","user_text":"${output.stderr}"}' <<'ZSH'

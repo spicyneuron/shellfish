@@ -61,9 +61,9 @@ print -r -- '{"type":"user","content":[{"type":"text","text":"old"}]}' \
 reused="$tmp/reused.jsonl"
 zsh -f "$entry" run --session-create --session-from "$created" --session-out "$reused" ||
   fail 'sourced create failed'
-jq -e -s --arg source_path "$created" --slurpfile source "$created" '
+jq -e -s --slurpfile source "$created" '
   length == 1 and .[0].profile.system == [{text:"initial system"}] and
-  .[0].parent == {path:$source_path,line:($source | length)} and
+  (.[0] | has("parent") | not) and
   (.[0] | del(.created,.parent)) == ($source[0] | del(.created))
 ' "$reused" >/dev/null || fail 'create did not reuse the stored profile'
 

@@ -1,26 +1,37 @@
+#!/usr/bin/env zsh
+
+source "${0:A:h}/bootstrap.zsh"
+source "$SF_ROOT/libexec/run/turn.zsh"
+
 sf_run_command_line() {
-  if [[ $control != '{}' ]]; then
-    SF_COMPONENT[error]=invalid
-    return 1
-  fi
-  control=$(sf_jq -ces '
+  if [[ -n $control[kind] ]] || ! sf_jq_fields -rs \
+    --argjson profile "$SF_RUN[profile]" --argjson model "$SF_RUN[model]" '
+    include "lib/fields";
+    include "lib/profile";
     include "lib/session";
     select(length == 1) | .[0] | objects |
     select(if has("draft") then .draft | nul_free_string else true end) |
-    select((del(.draft) | keys) as $keys |
-      if $keys == ["line"] then .line | type == "number" and floor == . and . >= 1
-      elif $keys == ["path"] then .path | nul_free_string and startswith("/")
-      elif $keys == ["transcript"] then .transcript == true
-      elif $keys | IN(["profile"], ["model"], ["model","profile"]) then
-        all(.profile?, .model?; . == null or type == "object") and any(.profile, .model; type == "object")
-      else false end)
-  ' <<<"$1" 2>/dev/null) || { SF_COMPONENT[error]=invalid; return 1; }
+    (del(.draft) | keys) as $keys |
+    (if $keys == ["line"] and (.line | positive_integer) then {kind:"rewind",line}
+     elif $keys == ["fork"] and (.fork | positive_integer) then {kind:"fork",line:.fork}
+     elif $keys == ["path"] and (.path | nul_free_string and startswith("/")) then {kind:"path",path}
+     elif $keys == ["transcript"] and .transcript == true then {kind:"transcript"}
+     elif ($keys | IN(["profile"], ["model"], ["model","profile"])) and
+          all(.profile, .model; . == null or type == "object") and any(.profile, .model; type == "object")
+     then {kind:"config",config:({profile:(.profile // $profile),model:(.model // $model)} | tojson)}
+     else empty end) + {draft:(.draft | tojson)} |
+    (to_entries[] | entry(.key; .value | tostring)), ("ok" | field)
+  ' <<<"$1"; then
+    SF_COMPONENT[error]=invalid
+    return 1
+  fi
+  control=( "${reply[@]}" )
 }
 
 sf_run_command() {
   (( $# >= 2 )) || { sf_die 'usage: shellfish command SESSION NAME [ARGUMENTS]'; return 2; }
-  local session name=$2 control='{}' state input cwd config record source child line
-  local -A plan SF_COMPONENT
+  local session name=$2 state input cwd config record source child line
+  local -A plan SF_COMPONENT control
   sf_session_select_path "$1" || return 1
   session=$REPLY
   shift 2
@@ -78,33 +89,27 @@ sf_run_command() {
        model_content:(if .output.stdout == "" then [] else [{type:"text",text:.output.stdout}] end),
        user_text:(if $template == "" then .output.stderr else render_template($template; . + {input:$input}) end)}
     ' <<<"$REPLY") || return 1
-    if [[ $control != '{}' ]]; then
+    if [[ -n $control[kind] && $control[kind] != path ]]; then
       line=$(wc -l <"$source") || return 1
-      if [[ $(jq 'has("line")' <<<"$control") == true ]]; then
-        integer cutoff
-        cutoff=$(jq -er --argjson end "$line" '
-          .line | select(. <= $end)
-        ' <<<"$control") || { sf_die 'invalid command cutoff'; return 1; }
-        head -n "$cutoff" -- "$source" >"$state/derived" || return 1
-        sf_run_derive "$session" "$cutoff" "$state/derived" || { sf_die "$SF_ERROR"; return 1; }
-        child=$REPLY
-      elif [[ $(jq 'has("profile") or has("model")' <<<"$control") == true ]]; then
-        config=$(jq -c --argjson profile "$SF_RUN[profile]" --argjson model "$SF_RUN[model]" \
-          '{profile:(.profile // $profile),model:(.model // $model)}' <<<"$control") || return 1
-        sf_run_derive "$session" "$line" "$source" "$config" || { sf_die "$SF_ERROR"; return 1; }
-        child=$REPLY
-      elif [[ $(jq 'has("transcript")' <<<"$control") == true ]]; then
-        sf_run_inspect "$state/derived" || { sf_die 'invalid derived transcript'; return 1; }
-        sf_run_derive "$session" "$line" "$state/derived" || { sf_die "$SF_ERROR"; return 1; }
-        child=$REPLY
-      else
-        child=$(jq -r .path <<<"$control") || return 1
-        sf_run_inspect "$child" || { sf_die "$SF_ERROR"; return 1; }
-        [[ $(head -n 1 "$child" | jq -r .parent.path) == "$session" ]] || {
-          sf_die 'command did not return a child session'
-          return 1
-        }
-      fi
+      case $control[kind] in
+        fork|rewind)
+          (( control[line] <= line )) || { sf_die 'invalid command cutoff'; return 1; }
+          head -n "$control[line]" -- "$source" >"$state/derived" || return 1
+          line=$control[line]
+          [[ $control[kind] != fork ]] || line=null
+          source=$state/derived
+          ;;
+        transcript)
+          source=$state/derived
+          sf_run_inspect "$source" || { sf_die 'invalid derived transcript'; return 1; }
+          ;;
+      esac
+      sf_run_derive "$session" "$line" "$source" "$control[config]" || { sf_die "$SF_ERROR"; return 1; }
+      child=$REPLY
+    elif [[ $control[kind] == path ]]; then
+      child=$control[path]
+      [[ ${child:h:A} == ${session:h:A} ]] || { sf_die 'command returned a session outside the source directory'; return 1; }
+      sf_run_inspect "$child" || { sf_die "$SF_ERROR"; return 1; }
     fi
     if jq -e '.model_content != []' <<<"$record" >/dev/null; then
       sf_run_lock "${child:-$session}" || return 1
@@ -114,8 +119,13 @@ sf_run_command() {
       record=$(jq -c 'select(.user_text != "") | {type:"_notice",user_text}' <<<"$record") || return 1
     fi
     if [[ -n $child ]]; then
-      sf_run_emit "$(jq -c --arg path "$child" '{type:"_session_switch",path:$path} + ({draft} | with_entries(select(.value != null)))' <<<"$control")" || return 1
+      sf_run_emit "$(jq -cn --arg path "$child" --argjson draft "$control[draft]" '
+        {type:"_session_switch",path:$path} + (if $draft == null then {} else {draft:$draft} end)
+      ')" || return 1
     fi
     [[ -z $record ]] || sf_run_emit "$record"
   } always { zf_rm -rf -- "$state" }
 }
+
+trap 'exit 130' INT USR1
+sf_run_command "$@"

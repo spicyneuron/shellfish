@@ -26,7 +26,7 @@ A session JSONL file is the agent's only durable state. Its first line is a head
 
 The header freezes the resolved profile and model, each in its config file's shape, so together they resolve to the same header. The profile holds the system prompt text, the tool, command, and hook lists, and per-tool sandbox configuration. The model holds the merged provider, endpoint, and request settings. System prompt sources are frozen as text, while tools, commands, hooks, providers, manifests, and baseline policies remain live. Credentials, environment settings such as turn limits, and presentation settings remain external.
 
-Header paths use `@` for the bundled root, `~/` for HOME, or `/` for fixed absolute locations, so a session survives upgrades and moves with its home. The header is never rewritten. Fork, rewind, compaction, and configuration changes derive new files with a `parent` containing the source path and its cutoff or snapshot line.
+Header paths use `@` for the bundled root, `~/` for HOME, or `/` for fixed absolute locations, so a session survives upgrades and moves with its home. The header is never rewritten. `parent` means that this file continues the same conversation. Rewind, compaction, and configuration changes set it to the source path and cutoff or snapshot line. Fork, `/new`, and subagent children start separate conversations without a `parent`. The resume picker hides superseded files.
 
 | Durable record | Role |
 | --- | --- |

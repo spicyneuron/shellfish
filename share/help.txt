@@ -21,8 +21,6 @@ Run output:
 
 New sessions:
   --session-out PATH     Create the new session at PATH, which must not exist
-  --session-parent PATH  Record an existing session as the new session parent
-  --without-tool NAME    Omit a tool from the new session
   -p, --profile REF|JSON  Select a profile by name, path, or object
   -m, --model REF|JSON    Select a model file or object; repeats merge
   --sandbox JSON          Extend sandbox grants or replace settings

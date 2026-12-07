@@ -120,7 +120,6 @@ sf_run_inspect() {
   SF_RUN[model]=$SF_RUN_STEP[model]
   SF_RUN[cwd]=$SF_RUN_STEP[cwd]
   SF_RUN[user_approval_timeout]=$SF_RUN_STEP[user_approval_timeout]
-  SF_RUN[turn_id]=$SF_RUN_STEP[turn_id]
   SF_RUN[hook_id]=$SF_RUN_STEP[hook_id]
   if (( ! catalog_ready )); then
     sf_run_components "$SF_RUN[profile]" || return
@@ -157,9 +156,11 @@ sf_run_turn() {
   integer begun=0 run_status catalog_ready=${3:-0}
 
   {
-    sf_run_inspect "$session" $catalog_ready && sf_run_recover "$session" || {
+    sf_run_inspect "$session" $catalog_ready || {
       print -r -u2 -- "$SF_ERROR"; return 1
     }
+    SF_RUN[turn_id]=$SF_RUN_STEP[turn_id]
+    sf_run_recover "$session" || { print -r -u2 -- "$SF_ERROR"; return 1; }
     begun=1
     [[ -d $SF_RUN[cwd] && -x $SF_RUN[cwd] ]] ||
       failure="session working directory is unavailable: $SF_RUN[cwd]"

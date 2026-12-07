@@ -6,14 +6,14 @@ sf_test_frozen_profile
 
 typeset entry="$ROOT/bin/shellfish" session="$tmp/source.jsonl" child
 SF_TEST_PROFILE=$(jq -c '.commands=["@commands/fork","@commands/rewind","@commands/user_shell",
-  "@commands/copy","@commands/sandbox"] | .tools=["@tools/shell"]' <<<"$SF_TEST_PROFILE")
+  "@commands/copy","@commands/sandbox","@commands/new"] | .tools=["@tools/shell"]' <<<"$SF_TEST_PROFILE")
 sf_test_session "$session"
 sf_test_run 'First' "$session" >/dev/null
 sf_test_run $'Next\nline\n' "$session" >/dev/null
 cp "$session" "$tmp/before"
 
 child=$("$entry" command "$session" fork 4 | jq -er 'select(.type == "_session_switch") | .path')
-head -n 1 "$child" | jq -e --arg parent "$session" '.parent == {path:$parent,line:4}' >/dev/null
+head -n 1 "$child" | jq -e 'has("parent") | not' >/dev/null
 head -n 4 "$session" | tail -n +2 >"$tmp/expected"
 tail -n +2 "$child" | cmp -s "$tmp/expected" - || fail 'fork changed the copied records'
 
@@ -25,6 +25,23 @@ head -n 3 "$session" | tail -n +2 >"$tmp/expected"
 tail -n +2 "$child" | cmp -s "$tmp/expected" - || fail 'rewind changed the copied records'
 cmp -s "$session" "$tmp/before" || fail 'history command mutated the source'
 "$entry" command "$session" rewind 3 | jq -e '.type == "_notice"' >/dev/null
+
+# Independent forks and /new do not supersede the source in discovery.
+sf_test_source libexec/resume/discovery.zsh
+sf_session_directory
+typeset picker_dir=$REPLY picker_source="$REPLY/source.jsonl"
+mkdir -p "$picker_dir"
+cp "$session" "$picker_source"
+typeset forked fresh
+forked=$("$entry" command "$picker_source" fork | jq -er '.path')
+fresh=$("$entry" command "$picker_source" new | jq -er '.path')
+sf_resume_find
+for candidate in "$picker_source" "$forked" "$fresh"; do
+  (( ${SF_RESUME_MATCHES[(Ie)$candidate]} )) || fail "independent session missing from picker: $candidate"
+done
+"$entry" command "$picker_source" rewind 4 >/dev/null
+sf_resume_find
+(( ! ${SF_RESUME_MATCHES[(Ie)$picker_source]} )) || fail 'superseded session stayed in picker'
 
 mkdir "$tmp/bin"
 cat >"$tmp/bin/pbcopy" <<'SH'
