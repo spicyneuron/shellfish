@@ -62,6 +62,21 @@ printf 'Next\nline\n' | cmp -s "$tmp/clipboard" - || fail 'copy did not use reco
 SF_TEST_PROVIDER_REQUEST="$tmp/request" sf_test_run 'Follow up' "$session" >/dev/null
 jq -e '.messages[-1].content[0].text | contains("firstsecond") and endswith("Follow up")' "$tmp/request" >/dev/null
 
+# Each argument fits in argv, but joining them exceeds Linux's per-argument limit.
+typeset echo_command="$tmp/echo-command" chunk
+sf_test_hook "$echo_command" '{"description":"Echo","arguments":"TEXT","requires_arguments":true,"user_text":"${input}"}' <<'SH'
+#!/bin/sh
+cmp -s - "$EXPECTED_INPUT"
+SH
+SF_TEST_PROFILE=$(jq -c --arg command "$echo_command" '.commands += [$command]' <<<"$SF_TEST_PROFILE")
+typeset large_session="$tmp/large-command.jsonl"
+sf_test_session "$large_session"
+chunk=$(jq -nr '"a" * 75000')
+print -rn -- "$chunk "$'\n'"$chunk" >"$tmp/large-input"
+EXPECTED_INPUT="$tmp/large-input" "$entry" command "$large_session" echo-command "$chunk" $'\n'"$chunk" |
+  jq -ej 'select(.type == "_notice").user_text' | cmp -s - "$tmp/large-input" ||
+  fail 'command arguments changed before execution or display'
+
 # Run treats slash text like any other prompt.
 sf_test_run /fork "$session" | jq -es 'any(.[]; .type == "user" and .content[0].text == "/fork")' >/dev/null
 # A failed command must not publish its staged state updates.

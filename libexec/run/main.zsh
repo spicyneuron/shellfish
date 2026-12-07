@@ -148,8 +148,8 @@ sf_run_main() {
       sf_die 'a message is required for a new turn'
       return 2
     }
-    input=$(jq -cn --arg text "$prompt" \
-      '{type:"user",content:[{type:"text",text:$text}]}') || return 1
+    input=$(print -rn -- "$prompt" | jq -cRs \
+      '{type:"user",content:[{type:"text",text:.}]}') || return 1
   fi
 
   source "$SF_ROOT/libexec/run/turn.zsh"

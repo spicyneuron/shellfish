@@ -27,7 +27,7 @@ sf_run_command_line() {
 
 sf_run_command() {
   (( $# >= 2 )) || { sf_die 'usage: shellfish command SESSION NAME [ARGUMENTS]'; return 2; }
-  local session name=$2 state input cwd config record source child line update
+  local session name=$2 state input has_input=false cwd config record source child line update
   local -A plan SF_COMPONENT control
   integer has_context=0
   sf_session_select_path "$1" || return 1
@@ -35,6 +35,7 @@ sf_run_command() {
   shift 2
   input="$*"
   input=${input#${input%%[^[:space:]]*}}
+  [[ -z $input ]] || has_input=true
   [[ -f $session && ! -L $session && -r $session ]] || { sf_die "invalid session: $session"; return 1; }
   sf_run_limits || { sf_die "$SF_ERROR"; return 1; }
   sf_scratch -d command || { sf_die 'cannot prepare command'; return 1; }
@@ -49,7 +50,7 @@ sf_run_command() {
     sf_run_reduce 'sandbox_view($profile; $tools; ($log | session_records | session_grants)) | tojson | field' \
       --argjson profile "$SF_RUN[profile]" --rawfile log "$source" || { sf_die "$SF_ERROR"; return 1; }
     print -r -- "$reply[1]" >"$state/sandbox.json" || return 1
-    sf_jq_fields -rn --arg name "$name" --arg input "$input" --argjson list "$SF_RUN[commands]" \
+    sf_jq_fields -rn --arg name "$name" --argjson has_input "$has_input" --argjson list "$SF_RUN[commands]" \
       --argjson max_capture "$SF_RUN[max_capture]" '
       include "lib/fields";
       ($list | first(.[] | select(.name == $name or any(.manifest.aliases[]?; . == $name)))) as $cmd |
@@ -58,7 +59,7 @@ sf_run_command() {
       entry("template"; $m.user_text // ""),
       entry("capture"; (($m.max_capture_kb // ($max_capture / 1024)) * 1024) | tostring),
       entry("catalog"; [$list[] | {name} + (.manifest | {aliases,arguments,description})] | tojson),
-      entry("usage"; if ($m.arguments == null and $input != "") or ($m.requires_arguments and $input == "")
+      entry("usage"; if ($m.arguments == null and $has_input) or ($m.requires_arguments and ($has_input | not))
         then "usage: /" + $cmd.name + (if $m.arguments then " " + $m.arguments else "" end)
         else "" end),
       ("ok" | field)
@@ -84,7 +85,7 @@ sf_run_command() {
       sf_die "command failed: $name ($reply[1], $reply[2])"
       return 1
     }
-    record=$(sf_jq -ce --arg template "$plan[template]" --arg input "$input" '
+    record=$(sf_jq -ce --arg template "$plan[template]" --rawfile input =(print -rn -- "$input") '
       include "lib/profile";
       {type:"command_context",
        model_content:(if .output.stdout == "" then [] else [{type:"text",text:.output.stdout}] end),

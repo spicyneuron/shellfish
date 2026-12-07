@@ -9,8 +9,8 @@ zmodload -F zsh/files b:zf_rm
 # Plan the matching lifecycle hooks.
 sf_run_hook_project() {
   local lifecycle=$1 input=$2
-  sf_jq_fields -rn --argjson model "$SF_RUN[model]" --argjson hooks "$SF_RUN[hooks]" \
-    --arg lifecycle "$lifecycle" --arg input "$input" \
+  print -rn -- "$input" | sf_jq_fields -Rs --argjson model "$SF_RUN[model]" --argjson hooks "$SF_RUN[hooks]" \
+    --arg lifecycle "$lifecycle" \
     --argjson max_capture "$SF_RUN[max_capture]" '
       include "lib/fields";
       include "lib/profile";
@@ -29,6 +29,7 @@ sf_run_hook_project() {
           [$directory, (.max_capture | tostring),
            (.draft | if .user_text == "" then "" else tojson end), tojson]
         else [$directory, "", "", ""] end | .[] | field;
+      . as $input |
       ($model.request.model | field),
       ($hooks[] | select(.manifest.on == $lifecycle) | planned($input)),
       ("ok" | field)
@@ -51,12 +52,12 @@ sf_run_hook_line() {
 sf_run_hook_complete() {
   local lifecycle=$1 outcome=$2 command=$3
   local -A settled
-  print -rl -- "$outcome" "${content[@]}" | sf_jq_fields -cs --argjson component "$SF_COMPONENT[values]" \
+  print -rl -- "$SF_COMPONENT[values]" "$outcome" "${content[@]}" | sf_jq_fields -cs \
     --argjson control "$control" --arg lifecycle "$lifecycle" --arg id "$SF_RUN[hook_id]" '
     include "lib/fields";
     include "lib/session";
     include "lib/profile";
-    .[0] as $outcome | .[1:] as $content |
+    .[0] as $component | .[1] as $outcome | .[2:] as $content |
     ({user_prompt_submit:["deny","switch"],
       permission_request:["approve","deny"],pre_tool_use:["deny"],
       stop:["deny"]}[$lifecycle] // []) as $actions |
