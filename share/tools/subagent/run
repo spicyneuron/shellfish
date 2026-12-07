@@ -182,38 +182,19 @@ if [[ $operation == start ]]; then
     # others. A frozen header profile resolves again as a profile.
     [[ -n $model ]] || model=$(jq -ce '.model | objects' <<<"$header") ||
       fail 'cannot read parent model'
-    if [[ -n $profile ]]; then
-      typeset file="$SHELLFISH_DIR/profiles/$profile.jsonc"
-      [[ -e $file || -L $file ]] || file="$SHELLFISH_SHARE_DIR/profiles/$profile.jsonc"
-      profile=$(awk -f "$SHELLFISH_SHARE_DIR/lib/jsonc.awk" "$file" |
-        jq -ce --arg dir "${file:A:h}" '
-          def relative: if type == "string" and (startswith("./") or startswith("../"))
-            then reduce (($dir + "/" + .) | split("/")[]) as $part ([];
-              if $part == "" or $part == "." then . elif $part == ".." then .[:-1]
-              else . + [$part] end) | "/" + join("/")
-            else . end;
-          objects |
-          reduce ("system","tools","commands","hooks") as $key (.;
-            if has($key) then .[$key] |= map(relative) else . end) |
-          if .sandbox.tools then .sandbox.tools |= map_values(
-            (if .extends and .extends != "@base" then .extends |=
-              (if contains("/") and test("^[^/~@.]") then "./" + . else . end | relative)
-              else . end) |
-            if .filesystem then .filesystem |= with_entries(
-              if .key | IN("allowRead", "allowExecute", "allowWrite", "denyRead", "denyWrite")
-              then .value |= map(relative) else . end)
-            else . end
-          ) else . end
-        ') || fail 'cannot read subagent profile'
-    else
-      profile=$(jq -ce '.profile | objects' <<<"$header") || fail 'cannot read parent profile'
-    fi
-    profile=$(jq -ce --arg self "$self" "$detach" <<<"$profile") || fail 'cannot detach subagent tool'
+    [[ -n $profile ]] || profile=$(jq -ce '.profile | objects' <<<"$header") ||
+      fail 'cannot read parent profile'
     staged=$(mktemp -d "$parent_dir/.subagent-create.XXXXXX") || fail 'cannot prepare subagent session'
-    transcript="$staged/${child:t}"
-    if ! "$SHELLFISH_EXECUTABLE" run --session-create --session-out "$transcript" \
+    typeset resolved="$staged/${child:t}"
+    transcript="$staged/prepared.jsonl"
+    if ! "$SHELLFISH_EXECUTABLE" run --session-create --session-out "$resolved" \
         --profile "$profile" --model "$model" >/dev/null ||
-        ! print -r -- "$marker" >>"$transcript"; then
+        ! (umask 077
+          IFS= read -r header <"$resolved" &&
+            jq -ce --arg self "$self" '.profile |= ('"$detach"')' <<<"$header" &&
+            tail -n +2 "$resolved" &&
+            print -r -- "$marker"
+        ) >"$transcript"; then
       rm -rf -- "$staged"
       fail 'cannot create subagent session'
     fi

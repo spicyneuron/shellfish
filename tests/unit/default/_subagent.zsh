@@ -71,9 +71,8 @@ ZSH
 chmod +x "$provider/run"
 # The child profile names this tool, which a subagent must not receive.
 sf_test_profile child "{
-  // The tool must be removed before the core validates this policy.
+  // Named profiles use the core JSONC parser.
   \"tools\": [\"$agent\",],
-  \"sandbox\": {\"tools\": {\"subagent\": {\"filesystem\": {\"allowRead\": [\"./\"]}}}},
 }"
 sf_test_model alt "$(jq -cn --arg provider "$provider" \
   '{provider:$provider,endpoint:"https://example.invalid/test",request:{model:"alt-model"}}')"
