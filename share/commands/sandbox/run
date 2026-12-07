@@ -123,8 +123,8 @@ elif [[ $action == remove ]]; then
   exit 0
 fi
 
-updated=$(jq -c --arg action "$action" --arg access "$access" --arg value "$value" '
-  .[$access] |= (if $action == "add" then . + [$value] else map(select(. != $value)) end) |
+updated=$(jq -c --arg action "$action" --arg access "$access" --arg value "$value" --arg matched "$matched" '
+  .[$access] |= (if $action == "add" then . + [$value] else map(select(. != $matched)) end) |
   if all(.[]; . == []) then null else . end
 ' <<<"$grants") || exit 1
 if [[ $action == add ]]; then

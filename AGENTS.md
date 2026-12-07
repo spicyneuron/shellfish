@@ -8,7 +8,7 @@ This project is pre-release. Remove obsolete behavior rather than adding depreca
 
 - A session JSONL file is the authoritative state. Files are append-only for their whole life. A child has a parent link only when it continues the same conversation. Provider deltas, hook display, permissions, and presentation state are transient.
 - One `shellfish run` process owns a complete turn, including hooks, provider requests, tools, persistence, recovery, and cleanup. A per-session lock prevents overlapping turns. Clients invoke that boundary and replay the transcript. They do not embed the turn loop or maintain another copy of session state.
-- The session header freezes the resolved profile and model. A configuration change derives a new file with a new header. Credentials and current presentation settings remain external. Do not add lifecycle or presentation records to the transcript.
+- The session header freezes the resolved profile and model. Session sandbox grants are appended as state, never written into the header. Credentials and current presentation settings remain external. Do not add lifecycle or presentation records to the transcript.
 - The core owns event ordering, canonical validation, persistence, recovery, and cleanup. Harnesses supply tools and workflow policy through configuration and lifecycle scripts. Keep bundled coding behavior out of the generic turn machinery.
 - Providers translate API protocols into the normalized response stream. Keep API-specific parsing, correlation, and protocol validation in the provider. Tool calls remain inert until the core has validated and persisted the complete assistant response.
 
