@@ -100,7 +100,7 @@ sf_run_tool_execute() {
     process_command=( /usr/bin/env "${arguments[@]}" "$command" )
   fi
   sf_run_component_begin "$session" "$SF_TOOL_PLAN[component]"
-  sf_run_component_draft "$SF_TOOL_PLAN[component]" || {
+  sf_run_component_start "$SF_TOOL_PLAN[component]" || {
     sf_fail 'cannot emit tool draft'
     return
   }

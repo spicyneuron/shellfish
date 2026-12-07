@@ -55,9 +55,9 @@ sf_tui_theme_config() {
     def styles($palette):
       $palette |
       {message:(if .text then "fg=" + .text else "" end),
-       "section.user":("fg=" + .user + ",bold"),
-       "section.agent":("fg=" + .agent + ",bold"),
-       "section.system":("fg=" + .system + ",bold"),
+       "heading.user":("fg=" + .user + ",bold"),
+       "heading.agent":("fg=" + .agent + ",bold"),
+       "heading.system":("fg=" + .system + ",bold"),
        reasoning:("fg=" + .reasoning),
        execution:("fg=" + .tool),
        error:("fg=" + .error),

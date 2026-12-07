@@ -117,7 +117,7 @@ def record_actions($mode; $window; $drawn):
     [["execution_end", .id, hook_class, result_text, preview,
       (if .lifecycle == "session_start" then "system" else "" end), "", ""] + line]
   elif .type == "command_context" then
-    [["notice", .user_text, (.record_line // "" | tostring)]]
+    [["execution_end", "command", "notice", .user_text, "full", "", "", ""] + line]
   elif .type == "session" then
     [.cwd // empty | ["cwd", .]] + commands_actions + details_actions + model_actions +
     if $mode == "load" then message_actions("system"; .profile.system[0].text // "") else [] end

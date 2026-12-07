@@ -4,9 +4,9 @@ setopt no_aliases no_bg_nice no_multios pipe_fail
 source "$SF_ROOT/lib/profile.zsh"
 
 typeset -ga SF_TUI_QUEUE=()
-typeset -g SF_TUI_SWITCH='' SF_TUI_SWITCH_DRAFT='' SF_TUI_SWITCH_NOTICE=''
+typeset -g SF_TUI_SWITCH_DRAFT='' SF_TUI_SWITCH_NOTICE=''
 typeset -g SF_TUI_STEER_PENDING=''
-typeset -gi SF_TUI_AWAIT_PROMPT=0 SF_TUI_RUN_ACTIVE=0 SF_TUI_SWITCH_HAS_DRAFT=0
+typeset -gi SF_TUI_AWAIT_PROMPT=0 SF_TUI_RUN_ACTIVE=0 SF_TUI_SWITCHED=0 SF_TUI_SWITCH_HAS_DRAFT=0
 typeset -g SF_TUI_SESSION='' SF_TUI_CWD=$PWD
 typeset -g SF_TUI_ACTION='' SF_TUI_SUBMITTED=''
 typeset -g SF_TUI_STATE=idle SF_TUI_PERMISSION_ID=''
@@ -260,15 +260,15 @@ sf_tui_apply() {
       ;;
     switch)
       SF_TUI_SESSION=$2
-      SF_TUI_SWITCH=$2
+      SF_TUI_SWITCHED=1
       SF_TUI_SWITCH_DRAFT=${3-}
       SF_TUI_SWITCH_HAS_DRAFT=$(( $# > 2 ))
       ;;
     notice)
-      if [[ -n $SF_TUI_SWITCH ]]; then
+      if (( SF_TUI_SWITCHED )); then
         SF_TUI_SWITCH_NOTICE=$2
       elif [[ -n $2 ]]; then
-        sf_tui_execution_end "notice-${3:-0}" notice "$2" full "" "" "" "${3-}"
+        sf_tui_execution_end notice notice "$2" full
       fi
       ;;
     error)
@@ -320,7 +320,7 @@ sf_tui_restore_steer() {
 sf_tui_turn_finish() {
   local heading detail exit_detail
   integer exit_status cancelled=0 settled_error=$SF_TUI_ERROR_SETTLED
-  integer creating=$SF_TUI_CREATING steer=$SF_TUI_IMMEDIATE resumable
+  integer creating=$SF_TUI_CREATING immediate=$SF_TUI_IMMEDIATE resumable
   sf_tui_transport_result || return 1
   exit_status=$reply[1]
   exit_detail=$reply[2]
@@ -329,11 +329,10 @@ sf_tui_turn_finish() {
   SF_TUI_IMMEDIATE=0
   sf_tui_restore_steer
   # Replay at EOF so the snapshot cannot overlap later durable events.
-  if [[ -n $SF_TUI_SWITCH ]]; then
-    local switch_to=$SF_TUI_SWITCH
-    SF_TUI_SWITCH=''
+  if (( SF_TUI_SWITCHED )); then
+    SF_TUI_SWITCHED=0
     [[ $SF_TUI_STATE != permission ]] || sf_tui_permission_close
-    sf_tui_reload "$switch_to" || return 1
+    sf_tui_reload "$SF_TUI_SESSION" || return 1
     if (( SF_TUI_SWITCH_HAS_DRAFT )); then
       BUFFER=$SF_TUI_SWITCH_DRAFT
       CURSOR=${#BUFFER}
@@ -390,7 +389,7 @@ sf_tui_turn_finish() {
     sf_tui_permission_reset
     SF_TUI_STATE=idle
     [[ -z $heading ]] || sf_tui_action error "$heading" "$detail" || return 1
-    (( ! resumable || ! steer )) || sf_tui_dequeue
+    (( ! resumable || ! immediate )) || sf_tui_dequeue
   else
     SF_TUI_STATE=idle
     sf_tui_permission_reset

@@ -19,9 +19,9 @@ assert_tail() { [[ $REPLY == *"$1" ]] || fail "expected tail: $1" "actual: $REPL
 width() { COLUMNS=$(( $1 + 1 )) }
 has_style() { (( ${SF_TUI_VIEWPORT_HIGHLIGHTS[(Ie)$1]} )) }
 message() {
-  local section=${3-}
-  [[ $1 == system ]] || section=${3:-1}
-  sf_tui_action message_start "$1" "$section" &&
+  local record=${3-}
+  [[ $1 == system ]] || record=${3:-1}
+  sf_tui_action message_start "$1" "$record" &&
     sf_tui_action message_delta 0 text "$2" '' &&
     sf_tui_action message_end || fail "cannot present a $1 message"
 }
@@ -314,7 +314,7 @@ assert_tail $'partial\n\n✕ Failed\n  detail one\n  detail two'
 assert_equal 7 "$SF_TUI_SAFE_ROWS"
 message user retry 2
 view
-[[ $REPLY == *$'─ user '*$' 2 ─\n\nretry' ]] || fail "post-error section: $REPLY"
+[[ $REPLY == *$'─ user '*$' 2 ─\n\nretry' ]] || fail "post-error record: $REPLY"
 
 # Every settled block has one blank row before the next, regardless of kind.
 sf_tui_reset

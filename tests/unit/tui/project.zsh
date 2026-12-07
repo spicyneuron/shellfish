@@ -239,6 +239,10 @@ message_delta | 0 | text | running |
 message_delta | 1 | inert |  |
 message_end' "$REPLY"
 
+# Command context displays as a durable result rather than a transient notice.
+project load '{"type":"command_context","model_content":[{"type":"text","text":"context"}],"user_text":"staged"}'
+assert_equal 'execution_end | command | notice | staged | full |  |  |' "$REPLY"
+
 # Model-only records present nothing.
 project live '{"type":"state_update","name":"probe","value":true}'
 assert_equal '' "$REPLY"

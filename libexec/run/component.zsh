@@ -5,13 +5,13 @@ setopt no_aliases no_multios pipe_fail
 
 typeset -gA SF_COMPONENT=()
 
-# COMPONENT holds the template, the input, and the draft a client shows while the
-# component runs. A draft with no text claims no row.
+# COMPONENT holds the template, the input, and the preview a client shows while the
+# component runs. A preview with no text claims no row.
 sf_run_component_begin() {
   SF_COMPONENT=( session "$1" values "$2" error '' )
 }
 
-sf_run_component_draft() {
+sf_run_component_start() {
   local draft
   draft=$(jq -c '.draft | select(.user_text != "")' <<<"$1") || return 1
   [[ -z $draft ]] || sf_run_emit "$draft"

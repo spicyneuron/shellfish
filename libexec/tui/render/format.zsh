@@ -34,8 +34,8 @@ sf_tui_span() {
   SF_TUI_FORMAT_SPAN+=( $start $end "$style" )
 }
 
-# Role rules optionally end with a section number.
-# Later highlight spans win, so style the section number last.
+# Role rules optionally end with a record number.
+# Later highlight spans win, so style the record number last.
 sf_tui_format_rule() {
   integer columns=$1 title_start title_end number_start=-1
   local role=$2 number=${3-} text
@@ -55,7 +55,7 @@ sf_tui_format_rule() {
   title_start=$(( ${#text} < 2 ? ${#text} : 2 ))
   sf_tui_span 0 $title_start divider
   sf_tui_span $title_end ${#text} divider
-  sf_tui_span $title_start $title_end "section.$role"
+  sf_tui_span $title_start $title_end "heading.$role"
   (( number_start < 0 )) ||
     sf_tui_span $number_start $(( number_start + ${#number} )) muted
   SF_TUI_FORMAT_ROWS+=( "$text" )
@@ -179,7 +179,7 @@ sf_tui_format_lines() {
 # A block opens with its role rule; reasoning adds its heading.
 sf_tui_format_opening() {
   integer columns=$1
-  sf_tui_format_rule $columns "$SF_TUI_LIVE_ROLE" "$SF_TUI_LIVE_SECTION"
+  sf_tui_format_rule $columns "$SF_TUI_LIVE_ROLE" "$SF_TUI_LIVE_RECORD"
   [[ $SF_TUI_LIVE_KIND != reasoning ]] ||
     sf_tui_format_head $columns '✎ Reasoning' reasoning 2 11
 }
@@ -294,7 +294,7 @@ sf_tui_format_execution() {
     [[ -z $badge_style ]] || badge_style+=,bold
   fi
 
-  sf_tui_format_rule $columns "$SF_TUI_LIVE_ROLE" "$SF_TUI_LIVE_SECTION"
+  sf_tui_format_rule $columns "$SF_TUI_LIVE_ROLE" "$SF_TUI_LIVE_RECORD"
   # The identity line always shows, however many rows it wraps to; the preview
   # budget covers the output below it. Settled clamped output adds its size to
   # the identity line and wraps again.

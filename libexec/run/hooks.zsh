@@ -119,7 +119,7 @@ sf_run_hooks() {
   # Core values follow configured values so that they win.
   environment=(
     "${SF_ENVIRONMENT_VALUES[@]}"
-    "SHELLFISH_SESSION=${session:A}"
+    "SHELLFISH_SESSION=$session"
     "SHELLFISH_CONFIG=$SF_RUN[config]"
     "SHELLFISH_MODEL=$plan[1]"
     "SHELLFISH_EXECUTABLE=$SF_ENTRY"

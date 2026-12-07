@@ -28,9 +28,9 @@ typeset -g theme_config='{"theme_mode":"dark","theme_light":"l","theme_dark":"d"
     "diff_removed_background":"#222222","permission":"#222222"}}}'
 
 sf_tui_theme_config "$theme_config" || fail "theme setup failed: $SF_TUI_HIGHLIGHT_ERROR"
-assert_equal 'fg=#555555,bold' "$SF_TUI_STYLE[section.user]"
-assert_equal 'fg=#2a2a2a,bold' "$SF_TUI_STYLE[section.agent]"
-assert_equal 'fg=#232323,bold' "$SF_TUI_STYLE[section.system]"
+assert_equal 'fg=#555555,bold' "$SF_TUI_STYLE[heading.user]"
+assert_equal 'fg=#2a2a2a,bold' "$SF_TUI_STYLE[heading.agent]"
+assert_equal 'fg=#232323,bold' "$SF_TUI_STYLE[heading.system]"
 assert_equal 'fg=#2b2b2b' "$SF_TUI_STYLE[activity]"
 assert_equal 'fg=#565656,underline' "$SF_TUI_STYLE[syntax.link]"
 assert_equal 'fg=#575757' "$SF_TUI_STYLE[syntax.code]"
@@ -60,7 +60,7 @@ sf_tui_background_mode() { REPLY=light; }
 SF_TUI_BACKGROUND=''
 sf_tui_theme_config "$auto_config" || fail "auto theme setup failed: $SF_TUI_HIGHLIGHT_ERROR"
 assert_equal light "$SF_TUI_BACKGROUND"
-assert_equal 'fg=#111111,bold' "$SF_TUI_STYLE[section.user]"
+assert_equal 'fg=#111111,bold' "$SF_TUI_STYLE[heading.user]"
 assert_equal '' "$SF_TUI_STYLE[message]"
 
 SF_TUI_BACKGROUND=''

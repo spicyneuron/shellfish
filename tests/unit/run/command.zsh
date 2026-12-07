@@ -45,4 +45,24 @@ jq -e '.messages[-1].content[0].text | contains("firstsecond") and endswith("Fol
 
 # Run treats slash text like any other prompt.
 sf_test_run /fork "$session" | jq -es 'any(.[]; .type == "user" and .content[0].text == "/fork")' >/dev/null
+# A configuration command derives a child, preserving the exact history.
+typeset configure="$tmp/configure"
+sf_test_hook "$configure" '{"description":"Choose a model"}' <<'ZSH'
+#!/usr/bin/env zsh
+head -n 1 "$SHELLFISH_SESSION" |
+  jq -c '{model:(.model | .request.model="next-model"),draft:"Resume here"}' >&3
+ZSH
+SF_TEST_PROFILE=$(jq -c --arg command "$configure" '.commands=[$command]' <<<"$SF_TEST_PROFILE")
+session="$tmp/configured.jsonl"
+sf_test_session "$session"
+sf_test_run 'Original' "$session" >/dev/null
+cp "$session" "$tmp/config-before"
+"$entry" command "$session" configure >"$tmp/switched"
+jq -e '.type == "_session_switch" and .draft == "Resume here"' "$tmp/switched" >/dev/null
+child=$(jq -r .path "$tmp/switched")
+head -n 1 "$child" | jq -e --arg parent "$session" '
+  .parent == {path:$parent,line:3} and .model.request.model == "next-model"
+' >/dev/null
+cmp -s "$session" "$tmp/config-before"
+tail -n +2 "$session" | cmp -s - <(tail -n +2 "$child")
 print -r -- ok

@@ -181,7 +181,7 @@ sf_run_authorize() {
   if [[ $SF_TOOL_PLAN[access_status] == covered ]]; then
     authorization=session
   else
-    sf_run_component_draft "$SF_TOOL_PLAN[component]" ||
+    sf_run_component_start "$SF_TOOL_PLAN[component]" ||
       { sf_fail 'cannot emit tool draft'; return; }
     sf_run_permission "$session" "$turn_state" || return 1
     case $reply[1] in

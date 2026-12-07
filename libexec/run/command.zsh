@@ -3,10 +3,17 @@ sf_run_command_line() {
     SF_COMPONENT[error]=invalid
     return 1
   fi
-  control=$(jq -ce '
-    if type == "object" and (keys |
-      IN(["line"], ["draft","line"], ["profile"], ["model"], ["model","profile"], ["path"], ["transcript"])) then .
-    else error("invalid command control") end
+  control=$(sf_jq -ces '
+    include "lib/session";
+    select(length == 1) | .[0] | objects |
+    select(if has("draft") then .draft | nul_free_string else true end) |
+    select((del(.draft) | keys) as $keys |
+      if $keys == ["line"] then .line | type == "number" and floor == . and . >= 1
+      elif $keys == ["path"] then .path | nul_free_string and startswith("/")
+      elif $keys == ["transcript"] then .transcript == true
+      elif $keys | IN(["profile"], ["model"], ["model","profile"]) then
+        all(.profile?, .model?; . == null or type == "object") and any(.profile, .model; type == "object")
+      else false end)
   ' <<<"$1" 2>/dev/null) || { SF_COMPONENT[error]=invalid; return 1; }
 }
 
@@ -33,7 +40,6 @@ sf_run_command() {
     sf_jq_fields -rn --arg name "$name" --arg input "$input" --argjson list "$SF_RUN[commands]" \
       --argjson max_capture "$SF_RUN[max_capture]" '
       include "lib/fields";
-      include "lib/profile";
       ($list | first(.[] | select(.name == $name or any(.manifest.aliases[]?; . == $name)))) as $cmd |
       $cmd.manifest as $m |
       entry("command"; $cmd.command),
@@ -72,14 +78,13 @@ sf_run_command() {
        model_content:(if .output.stdout == "" then [] else [{type:"text",text:.output.stdout}] end),
        user_text:(if $template == "" then .output.stderr else render_template($template; . + {input:$input}) end)}
     ' <<<"$REPLY") || return 1
-    line=$(wc -l <"$source") || return 1
     if [[ $control != '{}' ]]; then
+      line=$(wc -l <"$source") || return 1
       if [[ $(jq 'has("line")' <<<"$control") == true ]]; then
         integer cutoff
         cutoff=$(jq -er --argjson end "$line" '
-          .line | select(type == "number" and floor == . and . >= 1 and . <= $end)
+          .line | select(. <= $end)
         ' <<<"$control") || { sf_die 'invalid command cutoff'; return 1; }
-        jq -e 'if has("draft") then .draft | type == "string" else true end' <<<"$control" >/dev/null || return 1
         head -n "$cutoff" -- "$source" >"$state/derived" || return 1
         sf_run_derive "$session" "$cutoff" "$state/derived" || { sf_die "$SF_ERROR"; return 1; }
         child=$REPLY
@@ -88,12 +93,12 @@ sf_run_command() {
           '{profile:(.profile // $profile),model:(.model // $model)}' <<<"$control") || return 1
         sf_run_derive "$session" "$line" "$source" "$config" || { sf_die "$SF_ERROR"; return 1; }
         child=$REPLY
-      elif [[ $control == '{"transcript":true}' ]]; then
+      elif [[ $(jq 'has("transcript")' <<<"$control") == true ]]; then
         sf_run_inspect "$state/derived" || { sf_die 'invalid derived transcript'; return 1; }
         sf_run_derive "$session" "$line" "$state/derived" || { sf_die "$SF_ERROR"; return 1; }
         child=$REPLY
       else
-        child=$(jq -er '.path | strings | select(startswith("/"))' <<<"$control") || return 1
+        child=$(jq -r .path <<<"$control") || return 1
         sf_run_inspect "$child" || { sf_die "$SF_ERROR"; return 1; }
         [[ $(head -n 1 "$child" | jq -r .parent.path) == "$session" ]] || {
           sf_die 'command did not return a child session'

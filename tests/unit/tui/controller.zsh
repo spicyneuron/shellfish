@@ -180,7 +180,7 @@ SF_TUI_PERMISSION_ID=''
 pump '{"type":"_session_switch","path":"/tmp/child.jsonl","draft":"revised prompt"}'
 assert_equal /tmp/child.jsonl "$SF_TUI_SESSION"
 assert_equal 'revised prompt' "$SF_TUI_SWITCH_DRAFT"
-SF_TUI_SWITCH='' SF_TUI_SWITCH_DRAFT='' SF_TUI_PROJECT_LINE=1
+SF_TUI_SWITCHED=0 SF_TUI_SWITCH_DRAFT='' SF_TUI_PROJECT_LINE=1
 
 # Ignore live state records without disturbing the turn.
 SF_TUI_STATE=working
@@ -446,20 +446,20 @@ assert_equal submit "$REPLY"
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT != *'/help'* ]] ||
   fail 'submitted prompt rendered before the core accepted it'
-assert_equal '' "$SF_TUI_LAST_SECTION"
+assert_equal '' "$SF_TUI_LAST_RECORD"
 SF_TUI_STATE=working
 pump '{"type":"hook_result","lifecycle":"user_prompt_submit","id":"1","user_text":"Help notice"}'
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *'Help notice'* && $SF_TUI_VIEWPORT_TEXT != *'─ user '* &&
     $SF_TUI_VIEWPORT_TEXT != *'/help'* ]] ||
-  fail 'blocked prompt claimed a numbered section'
-assert_equal '' "$SF_TUI_LAST_SECTION"
-# The accepted prompt owns the section assigned by the core.
+  fail 'blocked prompt claimed a numbered record'
+assert_equal '' "$SF_TUI_LAST_RECORD"
+# The accepted prompt owns the record assigned by the core.
 pump '{"type":"user","content":[{"type":"text","text":"accepted"}]}'
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *'Help notice'*'accepted'* ]] ||
   fail 'accepted prompt did not render from the core record'
-assert_equal "$SF_TUI_PROJECT_LINE" "$SF_TUI_LAST_SECTION"
+assert_equal "$SF_TUI_PROJECT_LINE" "$SF_TUI_LAST_RECORD"
 
 # Stop on failed permission replies.
 sf_tui_reset
