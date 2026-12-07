@@ -234,10 +234,6 @@ sf_run_turn() {
             else
               sf_run_authorize "$session" "$turn_state" || { failure=$SF_ERROR; break; }
               authorization=$reply[1]
-              if [[ -n $SF_TOOL_PLAN[config] ]]; then
-                sf_run_derive "$session" "$(wc -l <"$session")" "$session" "$SF_TOOL_PLAN[config]" &&
-                  sf_run_switch "$REPLY" || { failure=$SF_ERROR; break; }
-              fi
               if [[ $authorization == denied ]]; then
                 outcome=$reply[2]
               fi

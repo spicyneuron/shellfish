@@ -3,34 +3,33 @@
 emulate -R zsh
 setopt extended_glob no_aliases no_multios pipe_fail
 
-typeset body tool operation candidate value header grants updated profile
+typeset body tool operation candidate value view grants updated
 typeset grant resolved matched=''
-typeset action access label message user group field
+typeset action access label message user
 typeset usage='usage: /sandbox [TOOL [{+read|+write|+domain|-read|-write|-domain} VALUE]]'
 body=$(cat)
 body=${body##[[:space:]]#}
 body=${body%%[[:space:]]#}
-IFS= read -r header <"$SHELLFISH_SESSION" || exit 1
+view="$SHELLFISH_COMMAND_STATE/sandbox.json"
 tool=${body%%[[:space:]]*}
 
 if [[ $tool == [+-]* ]]; then
   print -u2 -r -- "$usage"
   exit 0
 elif [[ -n $tool ]] && ! jq -e --arg tool "$tool" '
-    any(.profile.tools[]; split("/") | last == $tool)' <<<"$header" >/dev/null; then
-  print -u2 -r -- "sandbox tool is not selected: $tool"
+    .tools | has($tool)' "$view" >/dev/null; then
+  print -u2 -r -- "tool is not selected for sandboxing: $tool"
   exit 0
 fi
 
 if [[ $body == "$tool" ]]; then
-  jq -r --arg tool "$tool" '.profile as $profile | $profile.sandbox as $sandbox |
-    [($profile.tools[] | split("/") | last | select($tool == "" or . == $tool)) as $name |
-      ($sandbox.tools[$name] // {}) as $policy |
-      select($policy != {}) | $name + ":", ($policy | tojson | "  " + .)] as $lines |
-    "Sandbox: " + (if $sandbox.enabled then "enabled" else "disabled" end),
+  jq -r --arg tool "$tool" '
+    [.tools | to_entries[] | select(($tool == "" or .key == $tool) and .value != {}) |
+      .key + ":", (.value | tojson | "  " + .)] as $lines |
+    "Sandbox: " + (if .enabled then "enabled" else "disabled" end),
     "Tool policies (merged unless replace is true):",
     (if $lines == [] then "  (none)" else $lines[] end)
-  ' <<<"$header" >&2
+  ' "$view" >&2
   exit
 fi
 
@@ -53,23 +52,28 @@ case $operation in
     ;;
 esac
 label=${access%s}
-case $access in
-  read) group=filesystem; field=allowRead ;;
-  write) group=filesystem; field=allowWrite ;;
-  domains) group=network; field=allowedDomains ;;
-esac
 [[ -n $candidate ]] || {
   print -u2 -r -- "$usage"
   exit 0
 }
 
-jq -e '.profile.sandbox.enabled' <<<"$header" >/dev/null || {
+jq -e '.enabled' "$view" >/dev/null || {
   print -u2 -r -- 'session sandbox is disabled'
   exit 0
 }
-grants=$(jq -ce --arg tool "$tool" --arg group "$group" --arg field "$field" \
-  '.profile.sandbox.tools[$tool][$group][$field] // [] | select(type == "array")' \
-  <<<"$header") || exit 1
+grants=$(jq -ce --arg tool "$tool" '.grants[$tool] // {read:[],write:[],domains:[]}' "$view") || exit 1
+
+# Additions can't duplicate an effective grant. Removals only affect additions.
+typeset candidates
+if [[ $action == add ]]; then
+  candidates=$(jq -c --arg tool "$tool" --arg access "$access" '
+    .tools[$tool] |
+    (if $access == "read" then .filesystem.allowRead
+     elif $access == "write" then .filesystem.allowWrite else .network.allowedDomains end) // []
+  ' "$view") || exit 1
+else
+  candidates=$(jq -c --arg access "$access" '.[$access]' <<<"$grants") || exit 1
+fi
 
 if [[ $access == domains ]]; then
   jq -en --arg domain "$candidate" '
@@ -100,20 +104,14 @@ else
   fi
 fi
 
-# Stored grants name HOME as "~/" and the bundled root as "@".
 while IFS= read -r -d '' grant; do
   if [[ $access == domains ]]; then
     resolved=$grant
   else
-    case $grant in
-      '~/'*) resolved="${HOME:A}/${grant#\~/}" ;;
-      @*) resolved=$SHELLFISH_SHARE_DIR/${grant#@} ;;
-      *) resolved=$grant ;;
-    esac
-    resolved=${resolved:A}
+    resolved=${grant:A}
   fi
   [[ $resolved != "$value" ]] || { matched=$grant; break; }
-done < <(jq -jr '.[] | ., "\u0000"' <<<"$grants")
+done < <(jq -jr '.[] | ., "\u0000"' <<<"$candidates")
 
 if [[ -n $matched ]]; then
   if [[ $action == add ]]; then
@@ -125,12 +123,10 @@ elif [[ $action == remove ]]; then
   exit 0
 fi
 
-updated=$(jq -c --arg action "$action" --arg value "$value" --arg matched "$matched" '
-  if $action == "add" then . + [$value] else map(select(. != $matched)) end
+updated=$(jq -c --arg action "$action" --arg access "$access" --arg value "$value" '
+  .[$access] |= (if $action == "add" then . + [$value] else map(select(. != $value)) end) |
+  if all(.[]; . == []) then null else . end
 ' <<<"$grants") || exit 1
-profile=$(jq -c --arg tool "$tool" --arg group "$group" --arg field "$field" --argjson grants "$updated" '
-  .profile | .sandbox.tools[$tool][$group][$field]=$grants
-' <<<"$header") || exit 1
 if [[ $action == add ]]; then
   message="The user added a session sandbox $label grant for $tool: $value"
   user="**Sandbox** $tool $label grant added"
@@ -138,6 +134,7 @@ else
   message="The user removed a session sandbox $label grant for $tool: $value"
   user="**Sandbox** $tool $label grant removed"
 fi
-jq -cn --argjson profile "$profile" '{profile:$profile}' >&3 || exit 1
+jq -cn --arg name "sandbox/$tool" --argjson value "$updated" \
+  '{state_update:[{name:$name,value:$value}]}' >&3 || exit 1
 print -rn -- "$message"
 print -rnu2 -- "$user"$'\n'"$value"

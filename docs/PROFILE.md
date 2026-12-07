@@ -103,13 +103,13 @@ In a profile, Fence's `extends` requires `replace: true` and can share configura
 
 `--sandbox JSON` takes the contents of the profile's `sandbox` object for one session. Repeated options accumulate lists per tool and replace scalar settings with later values. `replace` controls inheritance from the tool's policy, not whether earlier command-line options are discarded.
 
-`/sandbox` lists configured policies grouped by selected tool, and `/sandbox shell` inspects one tool. `/sandbox shell +read ~/reference` adds to `filesystem.allowRead`, and `/sandbox shell +domain github.com` adds to `network.allowedDomains`. Use `-read` or `-domain` to remove a session addition. These commands open a derived session with the updated profile, preserving `replace` and other policy settings. They do not change the source configuration or the tool's baseline policy.
+`/sandbox` lists configured policies grouped by selected tool, and `/sandbox shell` inspects one tool. `/sandbox shell +read ~/reference` adds to `filesystem.allowRead`, and `/sandbox shell +domain github.com` adds to `network.allowedDomains`. Use `-read` or `-domain` to remove a session addition. These commands add or remove runtime grants in the current session. They cannot remove permissions from the frozen profile or the tool’s baseline policy.
 
 ### Sandbox access approval
 
 Every sandboxed tool lets the model request specific access with `request_sandbox_access`, naming `read` or `write` directories or `domains` and a `reason`. Relative paths resolve against the session directory. Approved access keeps the call sandboxed. Calls that omit the request run sandboxed without approval.
 
-A tool with `allow_sandbox_bypass: true` also permits `unrestricted: true` in that same object, with a reason and no listed access. Approval runs only that call outside the sandbox. Unrestricted access cannot be approved for the session. Approving listed access for the session switches the ongoing turn to a child with the grant in its header.
+A tool with `allow_sandbox_bypass: true` also permits `unrestricted: true` in that same object, with a reason and no listed access. Approval runs only that call outside the sandbox. Unrestricted access cannot be approved for the session. Approving listed access for the session appends a grant to the current session without switching files.
 
 The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full `user_approval_timeout` restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after `user_approval_timeout`. Without an interactive client, reviewer decisions apply immediately; without a decision, access is denied.
 
@@ -161,7 +161,7 @@ The bundled commands are selected by the profile:
 | `/copy [N]` | Copy the latest or selected record |
 | `/shell COMMAND` | Run a user-authored command and stage its output as context |
 | `/skill NAME` | Load a skill as context for the next prompt |
-| `/sandbox [TOOL [OP VALUE]]` | Inspect or update a tool's frozen sandbox policy |
+| `/sandbox [TOOL [OP VALUE]]` | Inspect or update a tool's effective policy or change its session grants |
 
 See [Chat controls](CONFIG.md#chat) for client-owned commands, editor keys, and queued prompts, and [Record numbers](CONFIG.md#record-numbers) for command targets. Bundled submission hooks compact automatically near a known context-window limit and report Git identity changes.
 

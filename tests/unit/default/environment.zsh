@@ -191,72 +191,37 @@ jq -c '.profile.commands = ["@commands/help","@commands/copy","@commands/user_sh
 ' >/dev/null || fail 'help did not list profile commands'
 assert_equal 1 "$(wc -l <"$command_session" | tr -d ' ')"
 
-# Bundled sandbox policy distinguishes absolute and home-relative grants.
-typeset sandbox="$ROOT/share/commands/sandbox/run" sandbox_session="$tmp/sandbox.jsonl"
+# Listing overlays runtime additions without making frozen policy removable.
+typeset sandbox_session="$tmp/sandbox.jsonl"
 mkdir -p "$tmp/project/dir" "$tmp/home/share"
 jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   .profile.tools=["@tools/shell","@tools/read_file"] |
-  .profile.sandbox={enabled:true, tools:{
-    shell:{filesystem:{allowRead:["@system"],allowWrite:[$cwd + "/dir","~/share"]},network:{allowedDomains:["*.example.com"]}}}}' \
+  .profile.commands=["@commands/sandbox"] |
+  .profile.sandbox={enabled:true,tools:{
+    shell:{filesystem:{allowRead:["@system"],allowWrite:["."]},network:{allowedDomains:["*.example.com"]}}}}' \
   "$SF_TEST_SESSIONS/header_only.jsonl" >"$sandbox_session"
 (
-  builtin cd -- "$tmp/project"; export HOME="$tmp/home"
-  call() {
-    print -rn -- "${1#/sandbox }" | SHELLFISH_SESSION="$sandbox_session" \
-      zsh -f "$sandbox" 3>"$tmp/control" >/dev/null 2>"$tmp/sandbox.err" || fail 'sandbox command failed'
-    jq -rs 'last' "$tmp/control"
-  }
-  call '/sandbox ' >/dev/null
-  assert_equal "Sandbox: enabled
-Tool policies (merged unless replace is true):
-shell:
-  {\"filesystem\":{\"allowRead\":[\"@system\"],\"allowWrite\":[\"${tmp:A}/project/dir\",\"~/share\"]},\"network\":{\"allowedDomains\":[\"*.example.com\"]}}" "$(<"$tmp/sandbox.err")" 'sandbox listing includes tool policies'
-  call '/sandbox read_file' >/dev/null
-  assert_equal 'Sandbox: enabled
-Tool policies (merged unless replace is true):
-  (none)' "$(<"$tmp/sandbox.err")" 'sandbox inspection summarizes empty grants'
-  # A bundled grant matches by "@" or by its absolute path.
-  [[ $(call "/sandbox shell +read $ROOT/share/system" | jq -r .action) == null ]] ||
-    fail 'bundled grant duplicated'
-  call "/sandbox shell -read $ROOT/share/system" | jq -e '.profile.sandbox.tools.shell.filesystem.allowRead == []' >/dev/null || fail 'bundled grant removal by path failed'
-  call '/sandbox shell -read @system' | jq -e '.profile.sandbox.tools.shell.filesystem.allowRead == []' >/dev/null || fail 'bundled grant removal by @ failed'
-  [[ $(call '/sandbox shell +write dir' | jq -r .action) == null ]] || fail 'absolute grant duplicated'
-  [[ $(call '/sandbox shell +write ~/share' | jq -r .action) == null ]] || fail 'home grant duplicated'
-  call '/sandbox shell -write dir' | jq -e '.profile.sandbox.tools.shell.filesystem.allowWrite == ["~/share"]' >/dev/null || fail 'absolute grant removal failed'
-  call '/sandbox shell -write ~/share' | jq -e --arg path "${tmp:A}/project/dir" '
-    .profile.sandbox.tools.shell.filesystem.allowWrite == [$path]' >/dev/null ||
-    fail 'home grant removal failed'
-  call '/sandbox read_file +read dir' | jq -e --arg path "${tmp:A}/project/dir" '
-    .profile.sandbox.tools.read_file == {filesystem:{allowRead:[$path]}} and
-    .profile.sandbox.tools.shell.filesystem.allowRead == ["@system"] and
-    .profile.sandbox.tools.shell.filesystem.allowWrite == [$path,"~/share"]
-  ' >/dev/null || fail 'tool-specific grant changed another tool'
-  [[ $(call '/sandbox shell' | jq -r .action) == null ]] || fail 'tool inspection mutated grants'
-  grep -q '^shell:$' "$tmp/sandbox.err" && ! grep -q '^read_file:$' "$tmp/sandbox.err" ||
-    fail 'tool inspection included another tool'
-  call '/sandbox ' >/dev/null
-  grep -q '^shell:$' "$tmp/sandbox.err" && ! grep -q '^read_file:$' "$tmp/sandbox.err" ||
-    fail 'sandbox inspection did not omit an empty tool'
-  [[ $(call '/sandbox missing +read dir' | jq -r .action) == null ]] ||
-    fail 'sandbox command granted access to an unselected tool'
-  [[ $(call '/sandbox +read dir' | jq -r .action) == null ]] &&
-    grep -q '^usage: /sandbox' "$tmp/sandbox.err" || fail 'a grant without a tool did not show usage'
-  [[ $(call '/sandbox shell +r dir' | jq -r .action) == null ]] &&
-    grep -q '^usage: /sandbox' "$tmp/sandbox.err" || fail 'an operation alias was accepted'
-  call '/sandbox read_file +domain GitHub.COM' | jq -e '
-    .profile.sandbox.tools.read_file == {network:{allowedDomains:["github.com"]}} and
-    .profile.sandbox.tools.shell.network.allowedDomains == ["*.example.com"]
-  ' >/dev/null || fail 'domain grant changed another tool or kept its case'
-  [[ $(call '/sandbox shell +domain *.Example.com' | jq -r .action) == null ]] ||
-    fail 'wildcard domain grant duplicated'
-  call '/sandbox shell -domain *.example.com' | jq -e '
-    .profile.sandbox.tools.shell.network.allowedDomains == [] and
-    .profile.sandbox.tools.shell.filesystem.allowRead == ["@system"]
-  ' >/dev/null || fail 'domain removal changed a path grant'
-  for domain in 'https://github.com' 'github.com:443' '*' 'a..com' $'example.\ncom'; do
-    [[ $(call "/sandbox shell +domain $domain" | jq -r .action) == null ]] ||
-      fail "invalid domain grant was accepted: $domain"
-  done
+  export HOME="$tmp/home"
+  cp "$sandbox_session" "$tmp/sandbox-header"
+  call() { "$ROOT/bin/shellfish" command "$sandbox_session" sandbox "$@"; }
+
+  call shell -read @system | jq -es 'map(.type) == ["_notice"] and
+    (.[0].user_text | contains("not set"))' >/dev/null
+  call shell +read "$ROOT/share/system" | jq -es 'map(.type) == ["_notice"] and
+    (.[0].user_text | contains("already exists"))' >/dev/null
+  call shell +read dir | jq -es --arg path "$tmp/project/dir" '
+    .[0] == {type:"state_update",name:"sandbox/shell",value:{read:[$path],write:[],domains:[]}} and
+    .[1].type == "command_context"' >/dev/null
+  call shell +domain '*.Example.COM' | jq -es 'map(.type) == ["_notice"]' >/dev/null
+  call shell +domain GitHub.COM | jq -es '.[0].value.domains == ["github.com"]' >/dev/null
+  call shell | jq -er .user_text | grep -F "$tmp/project/dir" >/dev/null
+  call shell | jq -er .user_text | grep -F 'github.com' >/dev/null
+  call read_file | jq -er .user_text | grep -F '(none)' >/dev/null
+  call shell -read "$tmp/project/dir" | jq -es '.[0].value == {read:[],write:[],domains:["github.com"]}' >/dev/null
+  call shell -domain github.com | jq -es '.[0] == {type:"state_update",name:"sandbox/shell",value:null}' >/dev/null
+  call shell | jq -er .user_text | grep -F '*.example.com' >/dev/null
+  [[ $(call shell | jq -er .user_text) != *github.com* ]] || fail 'cleared grant still listed'
+  head -n 1 "$sandbox_session" | cmp -s "$tmp/sandbox-header" -
 )
 
 # Startup advertises only allowlisted names and rejects invalid skill settings.

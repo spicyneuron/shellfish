@@ -55,10 +55,25 @@ def canonical_user_message:
     all(.[1:][]; canonical_image)) and
   (.content[0].text | nul_free_string);
 
+def sandbox_domain:
+  nul_free_string and (test("[[:cntrl:]]") | not) and
+  test("^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$");
+
+def sandbox_state_name: startswith("sandbox/");
+def canonical_sandbox_grants:
+  type == "object" and keys == ["domains", "read", "write"] and
+  all(.read, .write; type == "array" and all(.[]; nul_free_string and startswith("/") and
+    (test("[[:cntrl:]]") | not))) and
+  (.domains | type == "array" and all(.[]; sandbox_domain and ascii_downcase == .));
+
 def canonical_state_update:
   type == "object" and .type == "state_update" and keys == ["name", "type", "value"] and
   (.name | type == "string" and length <= 128 and
-    test("^[A-Za-z0-9][A-Za-z0-9_.:/-]*\\z"));
+    test("^[A-Za-z0-9][A-Za-z0-9_.:/-]*\\z")) and
+  (if .name | sandbox_state_name then
+     (.name | ltrimstr("sandbox/") | tool_name) and
+     (.value == null or (.value | canonical_sandbox_grants))
+   else true end);
 
 def canonical_error:
   type == "object" and .type == "error" and

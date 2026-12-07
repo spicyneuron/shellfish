@@ -17,20 +17,24 @@ sf_run_component_start() {
   [[ -z $draft ]] || sf_run_emit "$draft"
 }
 
-# One fd 3 line. Its state updates are durable at once. Any trailing KEYs pass
-# through unvalidated, as JSON in REPLY when present.
+# One fd 3 line. State updates commit immediately unless the caller stages them.
+# Additional allowed keys return unvalidated in REPLY.
 sf_run_component_line() {
   local record
   local -A line
+  integer stage=0
+  if [[ $1 == --stage ]]; then stage=1; shift; fi
   [[ -z $SF_COMPONENT[error] ]] || return 1
-  sf_jq_fields -cR '
+  sf_jq_fields -cR --argjson stage "$stage" '
       include "lib/fields";
       include "lib/session";
       (try fromjson catch null) as $line |
       if $line | type == "object" and
         ((keys - ["state_update"] - $ARGS.positional) | length == 0) and
         ((has("state_update") | not) or (.state_update | type == "array" and
-          all(.[]; type == "object" and ({type:"state_update"} + . | canonical_state_update))))
+          all(.[]; type == "object" and
+            ($stage == 1 or (.name | sandbox_state_name | not)) and
+            ({type:"state_update"} + . | canonical_state_update))))
       then
         entry("state_updates"; [$line.state_update[]? | {type:"state_update"} + . | tojson] |
           join("\n")),
@@ -39,10 +43,14 @@ sf_run_component_line() {
       else error("invalid component line") end
     ' --args "${@:2}" <<<"$1" || { SF_COMPONENT[error]=invalid; return 1; }
   line=( "${reply[@]}" )
-  for record in ${(f)line[state_updates]}; do
-    sf_run_append "$SF_COMPONENT[session]" "$record" ||
-      { SF_COMPONENT[error]=$SF_ERROR; return 1; }
-  done
+  if (( stage )); then
+    [[ -z $line[state_updates] ]] || SF_COMPONENT[updates]+="$line[state_updates]"$'\n'
+  else
+    for record in ${(f)line[state_updates]}; do
+      sf_run_append "$SF_COMPONENT[session]" "$record" ||
+        { SF_COMPONENT[error]=$SF_ERROR; return 1; }
+    done
+  fi
   REPLY=$line[rest]
 }
 

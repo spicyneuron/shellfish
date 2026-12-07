@@ -1,16 +1,15 @@
 # Publish a complete child without ever opening a published file for writing.
 sf_run_derive() {
-  local origin=$1 line=$2 source=$3 config=${4:-null} child temp header created
+  local origin=$1 line=$2 source=$3 child temp header created
   child="$origin:h/$(date -u '+%Y%m%dT%H%M%SZ')-${sysparams[pid]}-$RANDOM$RANDOM.jsonl"
   IFS= read -r header <"$source" && created=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
   temp=$(mktemp "$child:h/.derived.XXXXXX") || return 1
   {
     sf_jq -ce --arg path "$origin" --argjson line "$line" --arg created "$created" \
-      --argjson config "$config" --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" '
+      '
       include "lib/profile";
       .created = $created | del(.parent) |
       if $line == null then . else .parent = {path:$path,line:$line} end |
-      if $config == null then . else . + ($config | header_store($share; $home)) end |
       select(canonical_session_header)
     ' <<<"$header" >"$temp" &&
       tail -n +2 -- "$source" >>"$temp" &&

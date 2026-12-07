@@ -129,8 +129,8 @@ sf_run_access_prepare() {
     access=$(jq -c --arg kind $kind '.[$kind] = $ARGS.positional' \
       --args "${paths[@]}" <<<"$access") || { sf_fail 'cannot resolve sandbox access'; return; }
   done
-  SF_TOOL_PLAN[access]=$(jq -c --argjson profile "$SF_RUN[profile]" \
-      --arg name "$SF_TOOL_PLAN[name]" --arg cwd "$SF_RUN[cwd]" '
+  SF_TOOL_PLAN[access]=$(jq -c --argjson policy "$SF_TOOL_PLAN[policy]" \
+      --arg cwd "$SF_RUN[cwd]" '
     def covered($paths):
       . as $target | any($paths[];
         (if startswith("/") then . else $cwd + "/" + . end |
@@ -138,7 +138,6 @@ sf_run_access_prepare() {
             if $part == "" or $part == "." then . elif $part == ".." then .[:-1]
             else . + [$part] end) | "/" + join("/")) as $grant |
         $grant == $target or ($target | startswith(($grant | rtrimstr("/")) + "/")));
-    ($profile.sandbox.tools[$name] // {}) as $policy |
     {read:($policy.filesystem.allowRead // []), write:($policy.filesystem.allowWrite // []),
       domains:($policy.network.allowedDomains // [])} as $grants |
     .read |= map(select(covered($grants.read + $grants.write) | not)) |
@@ -153,18 +152,20 @@ sf_run_access_prepare() {
 
 # Extend this call and keep its access when approved for the session.
 sf_run_access_grant() {
-  local authorization=$1 access=$SF_TOOL_PLAN[access]
-  SF_TOOL_PLAN[policy]=$(jq -c --argjson access "$access" '
-    .filesystem.allowRead = ((.filesystem.allowRead // []) + $access.read | unique) |
-    .filesystem.allowWrite = ((.filesystem.allowWrite // []) + $access.write | unique) |
-    .network.allowedDomains = ((.network.allowedDomains // []) + $access.domains | unique)
-  ' <<<"$SF_TOOL_PLAN[policy]") || { sf_fail 'cannot resolve sandbox access'; return; }
-  [[ $authorization == session ]] || return 0
-  SF_TOOL_PLAN[config]=$(jq -c --arg name "$SF_TOOL_PLAN[name]" --argjson policy "$SF_TOOL_PLAN[policy]" \
-      --argjson model "$SF_RUN[model]" '
-    .sandbox.tools[$name] = $policy |
-    {profile:., model:$model}
-  ' <<<"$SF_RUN[profile]") || { sf_fail 'cannot keep sandbox access'; return; }
+  local session=$1 authorization=$2
+  local -A grant
+  sf_run_reduce '
+    ($grants | with_entries(.value = ((.value + $access[.key]) | unique))) as $next |
+    if ($next | canonical_sandbox_grants) then
+      entry("policy"; sandbox_policy_with_grants($policy; $access) | tojson),
+      entry("record"; {type:"state_update",name:("sandbox/" + $name),value:$next} | tojson)
+    else error("invalid sandbox grant") end
+  ' --argjson grants "$SF_TOOL_PLAN[grants]" --argjson access "$SF_TOOL_PLAN[access]" \
+    --argjson policy "$SF_TOOL_PLAN[policy]" --arg name "$SF_TOOL_PLAN[name]" ||
+    { sf_fail 'cannot resolve sandbox access'; return; }
+  grant=( "${reply[@]}" )
+  SF_TOOL_PLAN[policy]=$grant[policy]
+  [[ $authorization != session ]] || sf_run_append "$session" "$grant[record]"
 }
 
 # reply holds none or the settled access, followed by any refusal outcome.
@@ -197,7 +198,7 @@ sf_run_authorize() {
       if [[ $(jq -r '.unrestricted // false' <<<"$SF_TOOL_PLAN[access]") == true ]]; then
         SF_TOOL_PLAN[sandbox]=false
       else
-        sf_run_access_grant "$authorization" || return 1
+        sf_run_access_grant "$session" "$authorization" || return 1
       fi
     fi
   fi

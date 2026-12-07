@@ -20,6 +20,7 @@ case $(jq -r .command) in
     print -r -u3 -- '{"state_update":[{"name":"tool/after-error","value":true}]}'
     ;;
   malformed) print -r -u3 -- '{' ;;
+  reserved) print -r -u3 -- '{"state_update":[{"name":"sandbox/shell","value":null}]}' ;;
   stream)
     print -r -u3 -- '{"state_update":[{"name":"tool/live","value":true}]}'
     : >"$TOOL_MARKER"
@@ -48,7 +49,7 @@ ZSH
 chmod +x "$protocol"
 sf_test_shell_tool '.user_preview_lines=3' "$protocol"
 SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=false' <<<"$SF_TEST_PROFILE")
-for mode in action malformed; do
+for mode in action malformed reserved; do
   session="$tmp/protocol-$mode.jsonl"
   sf_test_session "$session"
   SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COUNT=2 \

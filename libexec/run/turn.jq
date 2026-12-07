@@ -37,6 +37,22 @@ def requested_access($bypass_allowed):
       domains:(.domains // [] | map(ascii_downcase))},reason} end
   end;
 
+def session_grants:
+  reduce (.[] | select(.type == "state_update" and (.name | sandbox_state_name))) as $record
+    ({}; ($record.name | ltrimstr("sandbox/")) as $tool |
+      if $record.value == null then del(.[$tool]) else .[$tool] = $record.value end);
+
+def sandbox_policy_with_grants($policy; $grants):
+  $policy |
+  if ($grants.read // []) != [] then .filesystem.allowRead |= ((. // []) + $grants.read | unique) else . end |
+  if ($grants.write // []) != [] then .filesystem.allowWrite |= ((. // []) + $grants.write | unique) else . end |
+  if ($grants.domains // []) != [] then .network.allowedDomains |= ((. // []) + $grants.domains | unique) else . end;
+
+def sandbox_view($profile; $tools; $grants):
+  {enabled:$profile.sandbox.enabled, grants:$grants, tools:(
+    reduce ($tools[] | select(.manifest.sandbox) | .name) as $name ({};
+      .[$name] = sandbox_policy_with_grants($profile.sandbox.tools[$name] // {}; $grants[$name])))};
+
 # Everything execution and settlement need for one call.
 def tool_plan($profile; $tools; $call; $turn; $max_capture):
   $call.id as $id | $call.name as $name | $call.input as $input |
@@ -132,7 +148,10 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
   if $state.next == "tool_result" then
     entry("next"; "tool"),
     entry("call_index"; $state.call_total - ($state.calls | length) + 1 | tostring),
+    ($records | session_grants) as $grants |
     (tool_plan($header.profile; $tools; $state.calls[0]; $turn; $max_capture) |
+      .grants = ($grants[.name] // {read:[],write:[],domains:[]}) |
+      .policy = sandbox_policy_with_grants(.policy; .grants) |
       to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then
     (provider_request($header.model; ($header.profile.system[0].text // "");

@@ -12,13 +12,15 @@ cat >"${0:h}/request"
 print -r -- '{"type":"assistant","stop":"end","content":[{"type":"text","text":"Preserve E42."}]}'
 ZSH
 SF_TEST_MODEL=$(jq -c --arg provider "$provider" '.provider=$provider | .context_window=100' <<<"$SF_TEST_MODEL")
-SF_TEST_PROFILE=$(jq -c '.commands=["@commands/compact","@commands/compact_tools"] |
+SF_TEST_PROFILE=$(jq -c '.commands=["@commands/compact","@commands/compact_tools","@commands/fork"] |
   .hooks=["@hooks/autocompact"]' <<<"$SF_TEST_PROFILE")
 sf_test_session "$session"
 jq -cn '
   {type:"user",content:[{type:"text",text:"Original task."}]},
   {type:"assistant",stop:"end",content:[]},
   {type:"user",content:[{type:"text",text:"Investigate."}]},
+  {type:"state_update",name:"sandbox/shell",value:{read:["/old"],write:[],domains:[]}},
+  {type:"state_update",name:"sandbox/shell",value:{read:["/kept"],write:[],domains:[]}},
   {type:"assistant",stop:"tool_calls",content:[{type:"tool_call",id:"old",name:"shell",input:{}}]},
   {type:"tool_result",id:"old",exit_code:1,model_content:[{type:"text",text:("E42" + ("x" * 90000))}]},
   {type:"assistant",stop:"end",content:[]},
@@ -28,14 +30,20 @@ jq -cn '
 ' >>"$session"
 cp "$session" "$tmp/before"
 
+"$entry" command "$session" fork >"$stream"
+child=$(jq -er 'select(.type == "_session_switch") | .path' "$stream")
+jq -es '([.[] | select(.type == "state_update" and .name == "sandbox/shell")] | last.value.read) == ["/kept"]' \
+  "$child" >/dev/null || fail 'fork lost the latest sandbox grant'
+
 "$entry" command "$session" compact 'Keep exact errors.' >"$stream"
 child=$(jq -er 'select(.type == "_session_switch") | .path' "$stream")
 assert_mode 600 "$child"
 assert_canonical_session "$child"
 jq -es --arg parent "$session" '
-  .[0].parent == {path:$parent,line:9} and
+  .[0].parent == {path:$parent,line:11} and
   (first(.[] | select(.type == "user")).content[0].text | contains("Original task.") and contains("Preserve E42.")) and
   .[-2].content[0].text == "Recent task." and .[-1].content[0].text == "Recent reply." and
+  ([.[] | select(.type == "state_update" and .name == "sandbox/shell")] | last.value.read) == ["/kept"] and
   all(.[]; (has("usage") | not))
 ' "$child" >/dev/null || fail 'summary lost retained history or recorded incorrect lineage'
 jq -e '.messages[-1].content[0].text | contains("Keep exact errors.")' "$provider/request" >/dev/null

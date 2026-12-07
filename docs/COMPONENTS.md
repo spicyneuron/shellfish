@@ -47,7 +47,7 @@ Nothing on stdout means no model text. Tools should report errors there so the m
 
 Malformed tool control output fails that call without ending the turn.
 
-Tools and hooks can request durable named state with control lines such as `{"state_update":[{"name":"example/status","value":{"ready":true}}]}`. The latest exact name wins, and `null` clears it. Accepted state updates survive later component failure. Hooks also use fd 3 for lifecycle actions. Close fd 3 before starting an untrusted child so it cannot send control lines.
+Tools and hooks can request durable named state with control lines such as `{"state_update":[{"name":"example/status","value":{"ready":true}}]}`. The latest exact name wins, and `null` clears it. Accepted tool and hook state updates survive later component failure. Sandbox grant state is reserved and cannot be written by tools or hooks. Hooks also use fd 3 for lifecycle actions. Close fd 3 before starting an untrusted child so it cannot send control lines.
 
 ## Presentation
 
@@ -119,7 +119,7 @@ Chat dispatches `/NAME` to `shellfish command SESSION NAME [ARGUMENTS]`, outside
 
 Shellfish calls the command's `run` with argument text on stdin. Stdout becomes model context for the next prompt. The core appends it under the session lock and emits the durable `command_context` record. Stderr supplies display text, optionally through the manifest's `user_text` template. Display text without context is a transient `_notice`. A nonzero exit fails the command, not a turn.
 
-A command can send one JSON result on fd 3. `{"line":N}` continues from a prefix through line N and can include a `draft`. `{"profile":…}` or `{"model":…}` derives a child with the new frozen settings. `{"fork":N}` copies through line N into a separate conversation. `{"path":…}` names an existing session in the same directory. `{"transcript":true}` asks the core to publish the transcript prepared at `$SHELLFISH_COMMAND_STATE/derived`. The core emits `_session_switch` with the child path and optional draft. Commands that derive from history read the snapshot at `$SHELLFISH_COMMAND_STATE/source`.
+Commands can also send `state_update` control lines. The core appends the updates under the session lock only after successful command execution. A command can send one JSON session result on fd 3 instead. `{"line":N}` continues from a prefix through line N and can include a `draft`. `{"fork":N}` copies through line N into a separate conversation. `{"path":…}` names an existing session in the same directory. `{"transcript":true}` asks the core to publish the transcript prepared at `$SHELLFISH_COMMAND_STATE/derived`. The core emits `_session_switch` with the child path and optional draft. Commands that derive from history read the snapshot at `$SHELLFISH_COMMAND_STATE/source`.
 
 Commands also receive `SHELLFISH_COMMANDS`, a JSON array of the profile's command names, descriptions, arguments, and aliases, so a help command can list what is available.
 

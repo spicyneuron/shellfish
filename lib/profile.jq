@@ -102,10 +102,6 @@ def config_object($path; $fields):
     else . end end;
 def config_assert($valid; $path; $message):
   if $valid then . else config_error($path; $message) end;
-def sandbox_domain:
-  nonempty_control_free_string and
-  test("^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$");
-
 # A model file configures one request: where it goes and what it carries.
 def config_model($path):
   config_object($path; ["$schema", "provider", "config", "context_window", "endpoint", "request"]) |

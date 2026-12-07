@@ -64,24 +64,20 @@ jq -e '.messages[-1].content[0].text | contains("firstsecond") and endswith("Fol
 
 # Run treats slash text like any other prompt.
 sf_test_run /fork "$session" | jq -es 'any(.[]; .type == "user" and .content[0].text == "/fork")' >/dev/null
-# A configuration command derives a child, preserving the exact history.
-typeset configure="$tmp/configure"
-sf_test_hook "$configure" '{"description":"Choose a model"}' <<'ZSH'
+# A failed command must not publish its staged state updates.
+typeset updater="$tmp/update"
+sf_test_hook "$updater" '{"description":"Write state"}' <<'ZSH'
 #!/usr/bin/env zsh
-head -n 1 "$SHELLFISH_SESSION" |
-  jq -c '{model:(.model | .request.model="next-model"),draft:"Resume here"}' >&3
+print -r -u3 -- '{"state_update":[{"name":"test/first","value":1}]}'
+print -r -u3 -- '{"state_update":[{"name":"test/second","value":2}]}'
+exit 1
 ZSH
-SF_TEST_PROFILE=$(jq -c --arg command "$configure" '.commands=[$command]' <<<"$SF_TEST_PROFILE")
-session="$tmp/configured.jsonl"
+SF_TEST_PROFILE=$(jq -c --arg command "$updater" '.commands=[$command]' <<<"$SF_TEST_PROFILE")
+session="$tmp/state.jsonl"
 sf_test_session "$session"
-sf_test_run 'Original' "$session" >/dev/null
-cp "$session" "$tmp/config-before"
-"$entry" command "$session" configure >"$tmp/switched"
-jq -e '.type == "_session_switch" and .draft == "Resume here"' "$tmp/switched" >/dev/null
-child=$(jq -r .path "$tmp/switched")
-head -n 1 "$child" | jq -e --arg parent "$session" '
-  .parent == {path:$parent,line:3} and .model.request.model == "next-model"
-' >/dev/null
-cmp -s "$session" "$tmp/config-before"
-tail -n +2 "$session" | cmp -s - <(tail -n +2 "$child")
+if "$entry" command "$session" update >"$tmp/state-output" 2>/dev/null; then
+  fail 'command with nonzero exit succeeded'
+fi
+[[ ! -s $tmp/state-output ]] || fail 'failed command emitted state'
+assert_equal 1 "$(wc -l <"$session" | tr -d ' ')"
 print -r -- ok

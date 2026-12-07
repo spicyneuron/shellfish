@@ -284,26 +284,24 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
     >"$stream" || fail 'session grant turn failed'
 jq -eRn '
   [inputs | fromjson] as $events |
-  ($events | any(.type == "_session_switch")) and
+  ($events | all(.type != "_session_switch")) and
+  ($events | any(.type == "state_update" and .name == "sandbox/shell")) and
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 0 and .sandbox_access == "session" and
     (.model_content[0].text | startswith("kept\nexit 0\n<sandbox_notice>This access is granted")))
 ' <"$stream" >/dev/null || fail 'session grant produced the wrong records'
 jq -e '.profile.sandbox.tools.shell == {replace:true,filesystem:{denyWrite:["**/protected"]}}' \
   <(head -n 1 "$session") >/dev/null || fail 'session grant mutated the source'
-typeset parent=$session
-session=$(jq -er 'select(.type == "_session_switch") | .path' "$stream")
-head -1 "$session" | jq -e --arg parent "$parent" --arg dir "$granted" '
-  .parent == {path:$parent,line:3} and .profile.sandbox.tools.shell ==
-  {replace:true,filesystem:{denyWrite:["**/protected"],allowRead:[],allowWrite:[$dir]},
-    network:{allowedDomains:["grant.example.com"]}}' >/dev/null ||
-  fail 'session grant did not join the session profile'
+jq -es --arg dir "$granted" '
+  any(.[]; . == {type:"state_update",name:"sandbox/shell",
+    value:{read:[],write:[$dir],domains:["grant.example.com"]}})
+' "$session" >/dev/null || fail 'session grant was not persisted on the original file'
 : >"$fence_arguments"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- again' \
   sf_test_run again "$session" >"$stream" || fail 'turn after a session grant failed'
 jq -eRn '[inputs | fromjson] | all(.type != "_tool_permission_request")' <"$stream" >/dev/null ||
   fail 'a kept grant asked again'
-jq -e --arg dir "$granted" '.filesystem.allowWrite == [$dir]' \
+jq -e --arg dir "$granted" '.filesystem.allowWrite == [$dir] and .filesystem.denyWrite == ["**/protected"]' \
   "$tmp/fence-resolved.json" >/dev/null || fail 'a kept grant did not reach a later call'
 assert_canonical_session "$session"
 
@@ -335,9 +333,10 @@ print -r -u3 -- '{"action":"deny","reason":"review denied"}'
 ZSH
 export PERMISSION_INPUT=$permission_input
 typeset review_session="$tmp/grant-review.jsonl"
-SF_TEST_PROFILE=$(jq -c --arg dir "$granted" --arg hook "$permission" '
-  .hooks=[$hook] | .sandbox.tools.shell={filesystem:{allowRead:[],allowWrite:[$dir]},network:{allowedDomains:[]}}
-' <<<"$SF_TEST_PROFILE") sf_test_session "$review_session"
+SF_TEST_PROFILE=$(jq -c --arg hook "$permission" '.hooks=[$hook]' <<<"$SF_TEST_PROFILE") \
+  sf_test_session "$review_session"
+jq -cn --arg dir "$granted" '{type:"state_update",name:"sandbox/shell",
+  value:{read:[],write:[$dir],domains:[]}}' >>"$review_session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$granted" \
   '{request_sandbox_access:{read:["notes",$dir],reason:"Read the notes"}}') \
   sf_test_run review "$review_session" >"$stream" || fail 'reviewed access turn failed'

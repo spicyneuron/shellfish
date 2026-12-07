@@ -4,24 +4,21 @@ source "${0:A:h}/bootstrap.zsh"
 source "$SF_ROOT/libexec/run/turn.zsh"
 
 sf_run_command_line() {
-  if [[ -n $control[kind] ]] || ! sf_jq_fields -rs \
-    --argjson profile "$SF_RUN[profile]" --argjson model "$SF_RUN[model]" '
+  sf_run_component_line --stage "$1" draft line fork path transcript || return
+  [[ -n $REPLY ]] || return 0
+  if [[ -n $control[kind] ]] || ! sf_jq_fields -r '
     include "lib/fields";
     include "lib/profile";
     include "lib/session";
-    select(length == 1) | .[0] | objects |
     select(if has("draft") then .draft | nul_free_string else true end) |
     (del(.draft) | keys) as $keys |
     (if $keys == ["line"] and (.line | positive_integer) then {kind:"rewind",line}
      elif $keys == ["fork"] and (.fork | positive_integer) then {kind:"fork",line:.fork}
      elif $keys == ["path"] and (.path | nul_free_string and startswith("/")) then {kind:"path",path}
      elif $keys == ["transcript"] and .transcript == true then {kind:"transcript"}
-     elif ($keys | IN(["profile"], ["model"], ["model","profile"])) and
-          all(.profile, .model; . == null or type == "object") and any(.profile, .model; type == "object")
-     then {kind:"config",config:({profile:(.profile // $profile),model:(.model // $model)} | tojson)}
      else empty end) + {draft:(.draft | tojson)} |
     (to_entries[] | entry(.key; .value | tostring)), ("ok" | field)
-  ' <<<"$1"; then
+  ' <<<"$REPLY"; then
     SF_COMPONENT[error]=invalid
     return 1
   fi
@@ -30,8 +27,9 @@ sf_run_command_line() {
 
 sf_run_command() {
   (( $# >= 2 )) || { sf_die 'usage: shellfish command SESSION NAME [ARGUMENTS]'; return 2; }
-  local session name=$2 state input cwd config record source child line
+  local session name=$2 state input cwd config record source child line update
   local -A plan SF_COMPONENT control
+  integer has_context=0
   sf_session_select_path "$1" || return 1
   session=$REPLY
   shift 2
@@ -44,10 +42,13 @@ sf_run_command() {
   source=$state/source
   SF_RUN[jsonl]=1
   {
-    # Derivations use a fixed prefix. Only commands appending context need to
-    # lock the source, so a submission hook can run a derivation.
+    # Commands read a fixed prefix. Only commands appending records need a
+    # lock, so a submission hook can run a derivation.
     cat -- "$session" >"$source" && sf_run_inspect "$source" || { sf_die "cannot read session: $session"; return 1; }
     cwd=$SF_RUN[cwd]
+    sf_run_reduce 'sandbox_view($profile; $tools; ($log | session_records | session_grants)) | tojson | field' \
+      --argjson profile "$SF_RUN[profile]" --rawfile log "$source" || { sf_die "$SF_ERROR"; return 1; }
+    print -r -- "$reply[1]" >"$state/sandbox.json" || return 1
     sf_jq_fields -rn --arg name "$name" --arg input "$input" --argjson list "$SF_RUN[commands]" \
       --argjson max_capture "$SF_RUN[max_capture]" '
       include "lib/fields";
@@ -89,6 +90,10 @@ sf_run_command() {
        model_content:(if .output.stdout == "" then [] else [{type:"text",text:.output.stdout}] end),
        user_text:(if $template == "" then .output.stderr else render_template($template; . + {input:$input}) end)}
     ' <<<"$REPLY") || return 1
+    if [[ -n $control[kind] && -n $SF_COMPONENT[updates] ]]; then
+      sf_die 'command cannot switch sessions and update state'
+      return 1
+    fi
     if [[ -n $control[kind] && $control[kind] != path ]]; then
       line=$(wc -l <"$source") || return 1
       case $control[kind] in
@@ -104,7 +109,7 @@ sf_run_command() {
           sf_run_inspect "$source" || { sf_die 'invalid derived transcript'; return 1; }
           ;;
       esac
-      sf_run_derive "$session" "$line" "$source" "$control[config]" || { sf_die "$SF_ERROR"; return 1; }
+      sf_run_derive "$session" "$line" "$source" || { sf_die "$SF_ERROR"; return 1; }
       child=$REPLY
     elif [[ $control[kind] == path ]]; then
       child=$control[path]
@@ -112,11 +117,19 @@ sf_run_command() {
       sf_run_inspect "$child" || { sf_die "$SF_ERROR"; return 1; }
     fi
     if jq -e '.model_content != []' <<<"$record" >/dev/null; then
-      sf_run_lock "${child:-$session}" || return 1
-      [[ -n $child ]] || cmp -s -- "$source" "$session" || { sf_die 'session changed during command'; return 1; }
-      sf_session_append "${child:-$session}" "$record" || { sf_die "$SF_ERROR"; return 1; }
+      has_context=1
     else
       record=$(jq -c 'select(.user_text != "") | {type:"_notice",user_text}' <<<"$record") || return 1
+    fi
+    if (( has_context )) || [[ -n $SF_COMPONENT[updates] ]]; then
+      sf_run_lock "${child:-$session}" || return 1
+      [[ -n $child ]] || cmp -s -- "$source" "$session" || { sf_die 'session changed during command'; return 1; }
+      for update in ${(f)SF_COMPONENT[updates]}; do
+        sf_run_append "$session" "$update" || { sf_die "$SF_ERROR"; return 1; }
+      done
+      if (( has_context )); then
+        sf_session_append "${child:-$session}" "$record" || { sf_die "$SF_ERROR"; return 1; }
+      fi
     fi
     if [[ -n $child ]]; then
       sf_run_emit "$(jq -cn --arg path "$child" --argjson draft "$control[draft]" '

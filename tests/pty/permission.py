@@ -16,7 +16,7 @@ while [[ ! -e ${SHELLFISH_SESSION:h}/permission-release ]]; do sleep 0.02; done
 """
 
 
-def test_sandbox_switches_to_derived_sessions():
+def test_sandbox_updates_in_place():
     with tempfile.TemporaryDirectory() as grant:
         session = Session(commands=["sandbox"])
 
@@ -29,12 +29,13 @@ def test_sandbox_switches_to_derived_sessions():
             session.wait_ready(mark, timeout=5)
             assert "Project:" not in session.visible(mark)
             grant_path = str(Path(grant).resolve())
-            child, records = session.wait_session_records(2, parent=path)
-            assert path.read_bytes() == before
-            assert records[0]["parent"] == {"path": str(path), "line": 1}
+            _, records = session.wait_session_records(3, path=path)
+            assert path.read_bytes().startswith(before)
+            assert records[1] == {"type": "state_update", "name": "sandbox/shell",
+                                  "value": {"read": [], "write": [grant_path], "domains": []}}
             granted = f"The user added a session sandbox write grant for shell: {grant_path}"
-            assert len(records) == 2
-            result = records[1]
+            assert len(records) == 3
+            result = records[2]
             assert result == {
                 "type": "command_context",
                 "user_text": f"**Sandbox** shell write grant added\n{grant_path}",
@@ -44,10 +45,8 @@ def test_sandbox_switches_to_derived_sessions():
             session.send(b"/sandbox shell +domain github.com\r")
             session.wait_after(mark, "Sandbox shell domain grant added", timeout=5)
             session.wait_ready(mark, timeout=5)
-            _, records = session.wait_session_records(3, parent=child)
-            grants = records[0]["profile"]["sandbox"]["tools"]["shell"]
-            assert grants["network"]["allowedDomains"] == ["github.com"]
-            assert grants["filesystem"]["allowWrite"] == [grant_path]
+            _, records = session.wait_session_records(5, path=path)
+            assert records[3]["value"] == {"read": [], "write": [grant_path], "domains": ["github.com"]}
         finally:
             session.close()
 
@@ -166,15 +165,14 @@ def test_permission_grant_for_session():
         session.wait_after(mark, "read " + granted)
         session.wait_after(mark, "2. approve for [t]his session")
         session.send(b"t")
-        _, records = session.wait_session_records(5, parent=session.explicit_session)
-        assert records[0]["parent"] == {"path": str(session.explicit_session), "line": 3}
+        _, records = session.wait_session_records(6, path=session.explicit_session)
+        assert "parent" not in records[0]
         session.wait_after(mark, "[sandbox access approved for session]")
         results = [record for record in records if record.get("type") == "tool_result"]
         assert len(results) == 1
         assert results[0]["sandbox_access"] == "session"
-        assert records[0]["profile"]["sandbox"]["tools"]["shell"]["filesystem"]["allowRead"] == [
-            str(Path(granted).resolve())
-        ]
+        assert records[3] == {"type": "state_update", "name": "sandbox/shell",
+                              "value": {"read": [str(Path(granted).resolve())], "write": [], "domains": []}}
     finally:
         session.close()
         os.rmdir(granted)
@@ -223,5 +221,5 @@ if __name__ == "__main__":
         test_permission_review_runs_with_prompt,
         test_permission_grant_for_session,
         test_permission_stop_cancels_pending_tools,
-        test_sandbox_switches_to_derived_sessions,
+        test_sandbox_updates_in_place,
     ])
