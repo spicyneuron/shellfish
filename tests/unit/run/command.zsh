@@ -80,4 +80,21 @@ if "$entry" command "$session" update >"$tmp/state-output" 2>/dev/null; then
 fi
 [[ ! -s $tmp/state-output ]] || fail 'failed command emitted state'
 assert_equal 1 "$(wc -l <"$session" | tr -d ' ')"
+
+# Rewind drops the submission context of the prompt it restores.
+typeset context="$tmp/context"
+sf_test_hook "$context" '{"on":"user_prompt_submit"}' <<'ZSH'
+#!/usr/bin/env zsh
+print -r -- 'submitted'
+ZSH
+SF_TEST_PROFILE=$(jq -c --arg hook "$context" '.commands=["@commands/rewind"] | .hooks=[$hook]' <<<"$SF_TEST_PROFILE")
+session="$tmp/context.jsonl"
+sf_test_session "$session"
+sf_test_run 'First' "$session" >/dev/null
+sf_test_run 'Second' "$session" >/dev/null
+typeset second
+second=$(jq -s '[to_entries[] | select(.value.type == "user") | .key + 1] | last' "$session")
+child=$("$entry" command "$session" rewind "$second" | jq -er .path)
+assert_equal 1 "$(jq -s '[.[] | select(.type == "hook_result")] | length' "$child")"
+jq -se '.[-1].type == "assistant"' "$child" >/dev/null || fail 'rewind kept the restored prompt context'
 print -r -- ok

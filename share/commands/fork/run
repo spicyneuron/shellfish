@@ -19,7 +19,10 @@ jq -ces --argjson target "${target:-0}" --arg name "$name" '
     (if $target == 0 then
        ([to_entries[] | select(.value.type == "user") | .key + 1] | last // 0)
      else $target end) as $line |
-    select($line > 1 and .[$line - 1].type == "user") |
-    {line:($line - 1),draft:.[$line - 1].content[0].text}
+    select($line > 1 and .[$line - 1].type == "user") | . as $records |
+    # Restore the moment before submission, dropping the hook output it produced.
+    ($line - 1 | until(. <= 1 or ($records[. - 1] |
+      .type != "hook_result" or .lifecycle != "user_prompt_submit" or .action == "deny"); . - 1)) as $cut |
+    {line:$cut,draft:.[$line - 1].content[0].text}
   end
 ' "$SHELLFISH_COMMAND_STATE/source" >&3 || print -ru2 -- "${(C)name} target does not exist."
