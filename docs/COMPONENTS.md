@@ -90,7 +90,7 @@ A hook manifest declares its lifecycle with `on`, such as `{"on":"stop"}`. An op
 | Lifecycle | Purpose | Arguments | stdin | Available actions |
 | --- | --- | --- | --- | --- |
 | `session_start` | Add context once when creating a session | None | Empty | None |
-| `user_prompt_submit` | Add context or handle a prompt before submission | None | Exact prompt | `deny`, `handoff`, `session_update` |
+| `user_prompt_submit` | Add context or handle a prompt before submission | None | Exact prompt | `deny`, `switch` |
 | `pre_tool_use` | Gate a tool call | `NAME ID` | Tool request JSON | `deny` |
 | `permission_request` | Review requested sandbox access | `NAME ID` | Tool request JSON | `approve`, `deny` |
 | `post_tool_use` | Add context after a durable tool result | `NAME ID` | Tool response JSON | None |
@@ -102,22 +102,24 @@ Hooks run in profile order. Without an action, the next hook runs. A successful 
 
 Hook attachments follow the same lifecycle placement as text context and persist in the transcript. Invalid or oversized content fails the hook without storing its output.
 
-Hook actions are JSON lines on fd 3, such as `{"action":"deny","reason":"Run the tests first"}`. The last action from a hook applies after exit 0. At submission, `deny` withholds the prompt; at `pre_tool_use`, it refuses the call; and at `stop`, it continues inference after settled model text.
+Hook actions are JSON lines on fd 3, such as `{"action":"deny","reason":"Run the tests first"}`. The last action from a hook applies after exit 0. At submission, `deny` stops the prompt from being written. At `pre_tool_use` it refuses the call, and at `stop` it continues inference after settled model text.
 
 Permission review hooks may attach a `reason` to either `approve` or `deny`. Their decisions apply automatically after a grace period unless the user takes control or answers first. An `approve` grants specific access or unrestricted execution for one call, never for the session. `pre_tool_use` denials remain binding.
 
-`handoff` supplies an `argv` array for a capable client to run after the turn exits cleanly. `session_update` supplies a complete session `profile` to replace atomically. Tool hooks cannot rewrite inputs or results. See the bundled hooks for input and action examples.
+At submission, `{"action":"switch","path":"/absolute/child.jsonl"}` continues the same prompt on a derived session. The core emits `_session_switch` before submitting the prompt there. Tool hooks cannot rewrite inputs or results.
 
 ## Commands
 
-A command handles a prompt that starts with `/NAME`, followed by whitespace or the end of the prompt, instead of submitting it, before submission hooks run. Its manifest requires a user-facing `description`. The optional `name` sets the slash name without changing the folder selected by the profile. It defaults to the folder name. Optional `arguments` supplies a usage hint and enables `/NAME ARGUMENTS`, where the arguments may span lines. Set `requires_arguments` to `true` alongside `arguments` to show usage instead of running when the argument text is empty. Text after a command without `arguments` also shows usage. Optional `aliases` supplies alternate names. Names and aliases must be unique within the profile.
+Chat dispatches `/NAME` to `shellfish command SESSION NAME [ARGUMENTS]`, outside the turn. `shellfish run` never interprets slash commands. Its manifest requires a user-facing `description`. The optional `name` sets the slash name without changing the folder selected by the profile. It defaults to the folder name. Optional `arguments` supplies a usage hint and enables `/NAME ARGUMENTS`, where the arguments may span lines. Set `requires_arguments` to `true` alongside `arguments` to show usage instead of running when the argument text is empty. Text after a command without `arguments` also shows usage. Optional `aliases` supplies alternate names. Names and aliases must be unique within the profile.
 
 ```json
-{"description": "Copy a conversation section", "arguments": "[N]", "aliases": ["c"],
+{"description": "Copy a numbered record", "arguments": "[N]", "aliases": ["c"],
  "user_text": "${output.stderr}"}
 ```
 
-Shellfish calls `run` without arguments and passes argument text, without leading whitespace, on stdin. Commands validate their own arguments. They use hook-style channels, presentation, and actions. They may request `handoff` or `session_update`. The command prompt is withheld, and model context emitted by the command waits for the next submitted prompt. A nonzero exit fails the turn.
+Shellfish calls the command's `run` with argument text on stdin. Stdout becomes model context for the next prompt. The core appends it under the session lock and emits the durable `command_context` record. Stderr supplies display text, optionally through the manifest's `user_text` template. Display text without context is a transient `_notice`. A nonzero exit fails the command, not a turn.
+
+A command can send one JSON result on fd 3. `{"line":N}` derives a prefix through line N and can include a `draft`. `{"profile":…}` or `{"model":…}` derives a child with the new frozen settings. `{"path":…}` names an existing child. `{"transcript":true}` asks the core to publish the transcript prepared at `$SHELLFISH_COMMAND_STATE/derived`. The core emits `_session_switch` with the child path and optional draft. Commands that derive from history read the snapshot at `$SHELLFISH_COMMAND_STATE/source`.
 
 Commands also receive `SHELLFISH_COMMANDS`, a JSON array of the profile's command names, descriptions, arguments, and aliases, so a help command can list what is available.
 

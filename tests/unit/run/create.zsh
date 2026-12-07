@@ -61,9 +61,10 @@ print -r -- '{"type":"user","content":[{"type":"text","text":"old"}]}' \
 reused="$tmp/reused.jsonl"
 zsh -f "$entry" run --session-create --session-from "$created" --session-out "$reused" ||
   fail 'sourced create failed'
-jq -e -s --slurpfile source "$created" '
+jq -e -s --arg source_path "$created" --slurpfile source "$created" '
   length == 1 and .[0].profile.system == [{text:"initial system"}] and
-  (.[0] | del(.created)) == ($source[0] | del(.created))
+  .[0].parent == {path:$source_path,line:($source | length)} and
+  (.[0] | del(.created,.parent)) == ($source[0] | del(.created))
 ' "$reused" >/dev/null || fail 'create did not reuse the stored profile'
 
 # Reject a missing source.
@@ -139,8 +140,8 @@ for generation in 1 2; do
     fail 'resuming a session with a generated prompt failed'
   jq -e --arg text "$expected" '.system == $text' "$tmp/prompt-request" >/dev/null ||
     fail 'provider did not receive the frozen system text'
-  sf_test_run /fork "$forked" >"$actions" || fail 'could not fork the session'
-  forked=$(jq -er 'select(.type == "_handoff") | .argv[2]' "$actions") ||
+  "$entry" command "$forked" fork >"$actions" || fail 'could not fork the session'
+  forked=$(jq -er 'select(.type == "_session_switch") | .path' "$actions") ||
     fail 'fork did not return a session'
 done
 jq -se --arg text "$expected" '.[0].profile.system == [{text:$text}]' "$forked" >/dev/null ||

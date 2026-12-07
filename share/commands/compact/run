@@ -5,22 +5,9 @@ setopt extended_glob no_aliases no_multios pipe_fail
 
 source "$SHELLFISH_SHARE_DIR/lib/compact.zsh" || exit 1
 
-typeset draft='' steering='' instruction request summary split transcript
-
-# The autocompact hook passes --auto with the submitted prompt, kept as the draft.
-if [[ ${1-} == --auto ]]; then
-  jq -es '
-    .[0].model.context_window as $window |
-    ([.[] | select(.type == "assistant" and .usage != null)] | last) as $measured |
-    $window != null and $measured != null and
-    (($measured.usage.input_tokens + $measured.usage.output_tokens) / $window) >= 0.8
-  ' "$SHELLFISH_SESSION" >/dev/null 2>&1 || exit 0
-  draft=$(cat; printf x)
-  draft=${draft%x}
-else
-  steering=$(cat; printf x)
-  steering=${steering%x}
-fi
+typeset steering instruction request summary transcript split
+steering=$(cat; printf x)
+steering=${steering%x}
 
 split=$(sf_compact_split) || {
   sf_compact_fail 'Nothing to compact yet.'
@@ -40,21 +27,20 @@ request=$(jq -cs --arg text "$instruction" --arg steering "$steering" --argjson 
     ($recent[0].content[0].text[:512] | tojson) +
     (if $steering == "" then "" else
       "\n\nUser instructions for this summary:\n" + $steering end))}]}
-  ' "$SHELLFISH_SESSION") || {
+  ' "$SHELLFISH_COMMAND_STATE/source") || {
   sf_compact_fail 'Could not prepare summary request. Original session kept.'
 }
-summary=$({ cat -- "$SHELLFISH_SESSION"; print -r -- "$request"; } |
+summary=$({ cat -- "$SHELLFISH_COMMAND_STATE/source"; print -r -- "$request"; } |
   "$SHELLFISH_EXECUTABLE" request |
   jq -er 'select(.stop == "end") | [.content[] | select(.type == "text") | .text] | join("") |
     select(test("[^[:space:]]"))') || {
   sf_compact_fail 'Could not summarize session. Original session kept.'
 }
 
-transcript="$SHELLFISH_TURN_STATE/compact.jsonl"
+transcript="$SHELLFISH_COMMAND_STATE/derived"
 # Keep prefix state updates once, then retain the suffix in its original order.
 if ! jq -ce -s --argjson split "$split" --arg summary "$summary" '
     . as $records |
-    ([.[0].section_floor // 0, .[].section // empty] | max) as $floor |
     $records[$split.start] as $first_user |
     ([$records[] | select(.type == "state_update" and .name == "compact/first_user")] |
       last) as $saved |
@@ -63,18 +49,15 @@ if ! jq -ce -s --argjson split "$split" --arg summary "$summary" '
       "background. Everything after this block is verbatim and takes precedence.\n\n" +
       "<original_request>\n" + $first + "\n</original_request>\n\n" +
       "<summary>\n" + $summary + "\n</summary>") as $context |
-    ($records[:$split.start][] | if .type == "session" then .section_floor = ($floor + 2) else . end),
+    ($records[:$split.start][]),
     ($records[$split.start:$split.cut][] | select(.type == "state_update")),
     (if $saved == null then
       {type:"state_update",name:"compact/first_user",value:$first} else empty end),
-    ($first_user | .section = ($floor + 1) | .content[0].text = $context),
-    {type:"assistant",section:($floor + 2),stop:"end",content:[]},
-    $records[$split.cut:][]
-  ' "$SHELLFISH_SESSION" >"$transcript"; then
+    ($first_user | .content[0].text = $context),
+    {type:"assistant",stop:"end",content:[]},
+    $records[$split.cut:][] | if .type == "assistant" then del(.usage) else . end
+  ' "$SHELLFISH_COMMAND_STATE/source" >"$transcript"; then
   sf_compact_fail 'Could not create compacted session. Original session kept.'
 fi
 
-sf_compact_handoff "$transcript" compact "$draft" || {
-  sf_compact_fail 'Could not create compacted session. Original session kept.'
-}
-exit 0
+print -ru3 -- '{"transcript":true}'

@@ -117,7 +117,7 @@ kill -USR1 "$flood_pid" 2>/dev/null
 wait "$flood_pid" || flood_status=$?
 (( flood_status == 130 )) || fail "cancelled overflow returned status $flood_status"
 jq -e -s '[.[] | select(.type == "tool_result") | .model_content[0].text] == ["tool call interrupted"] and
-  .[-1] == {type:"error",section:2,user_text:"Cancelled."} and
+  .[-1] == {type:"error",user_text:"Cancelled."} and
   ([.[] | select(.type == "assistant")] | length) == 1' "$session" >/dev/null ||
   fail 'cancelled overflow did not settle as a cancellation'
 assert_canonical_session "$session"

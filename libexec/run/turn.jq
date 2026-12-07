@@ -38,7 +38,7 @@ def requested_access($bypass_allowed):
   end;
 
 # Everything execution and settlement need for one call.
-def tool_plan($profile; $tools; $call; $turn; $max_capture; $section):
+def tool_plan($profile; $tools; $call; $turn; $max_capture):
   $call.id as $id | $call.name as $name | $call.input as $input |
   [$tools[] | select(.name == $name)][0] as $tool |
   ($tool.manifest // {}) as $manifest |
@@ -55,9 +55,8 @@ def tool_plan($profile; $tools; $call; $turn; $max_capture; $section):
   {id:$id, name:$name, input:$input,
    request:{turn_id:$turn,tool_name:$name,tool_use_id:$id,tool_input:$operation},
    component:{template:$manifest.user_text, input:$input,
-     draft:({type:"_draft",id:$id,name:$name,
+     draft:({type:"_execution_start",id:$id,name:$name,
        user_text:render_template($manifest.user_text; {input:$input})} +
-       (if $section == null then {} else {section:$section} end) +
        ($manifest | with_entries(select(.key == "user_preview_lines"))) +
        if $permission.status == "pending" then {sandbox_access:"requested"} else {} end)},
    access_status:$permission.status,
@@ -76,7 +75,7 @@ def tool_refusal($reason; $exit_code):
 # Stdout leads any other model content. An unanswered sandbox request keeps
 # no badge unless the tool ran, which implies approval.
 def tool_result($component; $outcome):
-  ($component.draft | del(.user_text)) + {type:"tool_result",input:$component.input,
+  ($component.draft | del(.name, .user_text)) + {type:"tool_result",
     exit_code:$outcome.output.exit_code,
     user_text:render_template($component.template; $component + $outcome),
     model_content:([$outcome.output.stdout | select(. != "") | text_part] +
@@ -84,6 +83,7 @@ def tool_result($component; $outcome):
   if .sandbox_access != "requested" then .
   elif $outcome.ran then .sandbox_access = "approved"
   else del(.sandbox_access) end |
+  (if has("sandbox_access") and .user_text == "" then .user_text = $component.draft.name else . end) |
   with_entries(select(.value != "" and .value != [])) |
   if canonical_tool_result then . else error("invalid tool result") end;
 
@@ -92,7 +92,7 @@ def tool_result($component; $outcome):
 # and their sandbox requests as cancelled.
 def settled_calls($state; $profile; $tools; $turn; $max_capture; $active; $reason):
   $state.calls | to_entries[] |
-  tool_plan($profile; $tools; .value; $turn; $max_capture; $state.agent_section) as $plan |
+  tool_plan($profile; $tools; .value; $turn; $max_capture) as $plan |
   if .key == 0 and $active then
     tool_result($plan.component; tool_refusal("tool call interrupted"; 126) | .ran = true)
   else
@@ -123,22 +123,17 @@ def opened($records; $share; $home):
   entry("hook_id";
     [$records[1:][] | select(.type == "hook_result") | .id | tonumber] |
     ((max // 0) + 1) | tostring),
-  entry("next_section"; [($header.section_floor // 0), $records[].section // empty] |
-    max + 1 | tostring),
-  entry("agent_section"; $state.agent_section // 0 | tostring),
   entry("pending"; $state.next != "user" | tostring);
 
 # The log's next effect: request, tool, or user once the latest response called
 # nothing.
-def step($records; $share; $home; $tools; $max_capture):
+def step($records; $share; $home; $tools; $max_capture; $turn):
   ($records[0] | header_expand($share; $home)) as $header |
   ($records[1:] | session_state) as $state |
-  ([$records[1:][] | select(.type == "user")] | length) as $turn |
-  entry("requests"; $state.requests | tostring),
   if $state.next == "tool_result" then
     entry("next"; "tool"),
     entry("call_index"; $state.call_total - ($state.calls | length) + 1 | tostring),
-    (tool_plan($header.profile; $tools; $state.calls[0]; $turn; $max_capture; $state.agent_section) |
+    (tool_plan($header.profile; $tools; $state.calls[0]; $turn; $max_capture) |
       to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then
     (provider_request($header.model; ($header.profile.system[0].text // "");
@@ -146,8 +141,7 @@ def step($records; $share; $home; $tools; $max_capture):
       error("cannot prepare provider request")) as $request |
     entry("next"; "request"),
     entry("request"; $request | tojson),
-    entry("provider"; $header.model.provider),
-    entry("context_window"; $header.model | has("context_window") | tostring)
+    entry("provider"; $header.model.provider)
   else
     ([$records[] | select(.type == "assistant")] | last) as $response |
     entry("next"; "user"),
@@ -157,12 +151,10 @@ def step($records; $share; $home; $tools; $max_capture):
   end;
 
 # Any partial response and a result for every pending call, then the error.
-def settle($log; $share; $home; $tools; $max_capture; $active; $partial; $section; $reason; $message):
-  (($partial | provider_delta_response |
-      if $section > 0 then .section = $section else . end),
+def settle($log; $share; $home; $tools; $max_capture; $active; $partial; $reason; $message):
+  (($partial | provider_delta_response),
    (($log | session_records) as $records |
      settled_calls($records[1:] | session_state;
        $records[0] | header_expand($share; $home) | .profile; $tools;
        [$records[1:][] | select(.type == "user")] | length; $max_capture; $active; $reason)),
-   ({type:"error",user_text:$message} |
-     if $section > 0 then .section = $section else . end)) | tojson | field;
+   {type:"error",user_text:$message}) | tojson | field;

@@ -11,6 +11,9 @@ source "$SF_ROOT/lib/environment.zsh"
 ! sf_environment_dir || export SHELLFISH_DIR=$REPLY
 
 case ${1-} in
+  command)
+    exec -- "$SF_ROOT/libexec/run/main.zsh" --command-run "${@:2}"
+    ;;
   run|request|decide|init)
     exec -- "$SF_ROOT/libexec/$1/main.zsh" "${@:2}"
     ;;

@@ -20,15 +20,9 @@ case $input in
   large-content)
     print -r -u3 -- '{"action":"deny"}'
     jq -cn '{content:[{type:"text",text:("x" * 200000)}]}' >&3 ;;
-  handoff) print -r -u3 -- '{"action":"deny"}'
-    print -r -u3 -- '{"action":"handoff","argv":["/usr/bin/printf","next.jsonl"]}'
-    print -r -u3 -- '{"state_update":[{"name":"prompt/handoff","value":true}]}'
-    print -rn -- 'handoff context' ;;
-  update|bad-update)
-    profile=$(head -n 1 "$SHELLFISH_SESSION" | jq -c '.profile.sandbox.tools.shell={filesystem:{allowRead:[],allowWrite:["/tmp/reference"]},network:{allowedDomains:[]}} | .profile') || exit 2
-    [[ $input != bad-update ]] || profile='{}'
-    jq -cn --argjson profile "$profile" '{action:"session_update",profile:$profile}' >&3
-    print -rn -- 'update context' ;;
+  switch)
+    print -r -u3 -- '{"action":"deny"}'
+    jq -cn --arg path "$SWITCH_CHILD" '{action:"switch",path:$path}' >&3 ;;
   fail) print -r -u3 -- '{"state_update":[{"name":"prompt/failed","value":true}],"action":"deny"}'; print -rn -u2 -- 'hook broke'; exit 3 ;;
   deny) print -r -u3 -- '{"action":"deny"}' ;;
   reason) print -r -u3 -- '{"action":"deny","reason":"prompt refused"}' ;;
@@ -72,21 +66,15 @@ new_session reason; sf_test_run reason "$session" >"$stream" || fail 'prompt den
 jq -e -s 'map(.type) == ["session","hook_result"] and
   .[1].action == "deny" and .[1].reason == "prompt refused"' "$session" >/dev/null ||
   fail 'prompt denial reason was lost'
-new_session handoff; sf_test_run handoff "$session" >"$stream" || fail 'handoff failed'
-jq -eRn '[inputs | fromjson] as $e | $e[-1] == {type:"_handoff",argv:["/usr/bin/printf","next.jsonl"]} and
-  any($e[]; .type == "state_update" and .name == "prompt/handoff" and .value == true) and
-  $e[-2].model_content[0].text == "<context script=\"prompt\">\nhandoff context\n</context>" and ([ $e[] | select(.type == "user") ] | length) == 0' \
-  <"$stream" >/dev/null || fail 'last action or handoff durability failed'
-new_session update; sf_test_run update "$session" >"$stream" || fail 'session update failed'
-jq -e -s 'map(.type) == ["session","hook_result"] and .[0].profile.sandbox.tools.shell.filesystem.allowWrite == ["/tmp/reference"]' "$session" >/dev/null &&
-  jq -eRn '[inputs | fromjson][-1].type == "_session_update"' <"$stream" >/dev/null || fail 'session update did not replace header'
-new_session bad-update; sf_test_run bad-update "$session" >"$stream" 2>"$tmp/update.err" && fail 'invalid update succeeded'
-jq -eRn '[inputs | fromjson] | all(.type != "_session_update")' <"$stream" >/dev/null ||
-  fail 'invalid update notified the client'
-assert_equal 'invalid session update' "$(<"$tmp/update.err")"
-jq -e -s '.[-2].model_content[0].text == "<context script=\"prompt\">\nupdate context\n</context>" and
-  .[-1] == {type:"error",user_text:"invalid session update"}' "$session" >/dev/null ||
-  fail 'invalid update lost settled result'
+new_session switch
+export SWITCH_CHILD="$tmp/child.jsonl"
+jq -c --arg parent "$session" '.parent={path:$parent,line:1}' "$session" >"$SWITCH_CHILD"
+sf_test_run switch "$session" >"$stream" || fail 'switch failed'
+jq -es --arg child "$SWITCH_CHILD" '
+  .[0] == {type:"_session_switch",path:$child} and .[1].type == "user" and .[-1].type == "assistant"
+' "$stream" >/dev/null || fail 'switch did not continue the same turn'
+[[ $(wc -l <"$session" | tr -d ' ') == 1 ]] || fail 'switch modified the source'
+assert_canonical_session "$SWITCH_CHILD"
 new_session fail; sf_test_run fail "$session" >"$stream" 2>"$tmp/fail.err" && fail 'nonzero hook succeeded'
 [[ $(<"$tmp/fail.err") == *'failed with status 3'*'hook broke'* ]] || fail 'nonzero diagnostic lost'
 jq -e -s 'map(.type) == ["session","state_update","error"]' "$session" >/dev/null ||
@@ -142,8 +130,8 @@ sf_test_bind_hooks stop "$stop"
 new_session stop; sf_test_run stop "$session" >"$stream" || fail 'stop continuation failed'
 assert_equal 'answer 2' "$(<$stop_input)" 'stop input was not final assistant text'
 assert_equal 2 "$(<$count)" 'stop did not continue provider'
-jq -e -s 'map(select(.type == "hook_result") | {section,model_content,action,reason}) ==
-  [{section:2,model_content:[{type:"text",text:"<context script=\"stop\">\nchecking again\n</context>"}],action:"deny",reason:"not finished"}]' "$session" \
+jq -e -s 'map(select(.type == "hook_result") | {model_content,action,reason}) ==
+  [{model_content:[{type:"text",text:"<context script=\"stop\">\nchecking again\n</context>"}],action:"deny",reason:"not finished"}]' "$session" \
   >/dev/null || fail 'stop feedback did not settle'
 rm -f "$count"
 new_session stop-image
@@ -154,14 +142,14 @@ new_session limit
 SHELLFISH_MAX_REQUESTS_PER_TURN=1 sf_test_run stop "$session" >"$stream" 2>"$tmp/limit.err" &&
   fail 'request limit succeeded'
 jq -e -s '.[-2].model_content[0].text == "<context script=\"stop\">\nchecking again\n</context>" and
-  .[-1] == {type:"error",section:2,user_text:"provider request limit reached: 1"}' "$session" >/dev/null ||
+  .[-1] == {type:"error",user_text:"provider request limit reached: 1"}' "$session" >/dev/null ||
   fail 'request limit lost feedback'
 : >"$STOP_SILENT"
 rm -f "$count"
 new_session no-feedback; sf_test_run stop "$session" >"$stream" 2>"$tmp/feedback.err" && fail 'missing feedback succeeded'
 assert_equal 1 "$(<$count)" 'stop without feedback requested again'
 jq -e -s '.[-2].user_text == "checking again" and (.[-2] | has("model_content") | not) and
-  .[-1] == {type:"error",section:2,user_text:"stop hook denied without model feedback"}' "$session" \
+  .[-1] == {type:"error",user_text:"stop hook denied without model feedback"}' "$session" \
   >/dev/null || fail 'missing stop feedback was accepted'
 # Ordered hooks see original input and preceding results. An action stops the list.
 typeset hooks="$tmp/hooks" name
@@ -219,50 +207,4 @@ sf_test_run other "$session" >"$stream" 2>"$tmp/match.err" &&
   fail 'invalid unmatched manifest succeeded'
 [[ $(<"$tmp/match.err") == *'hook manifest must be valid'* ]] ||
   fail 'invalid match diagnostic was lost'
-# A command runs alone, before prompt hooks, with its arguments as input.
-print -r -- '{"on":"user_prompt_submit","user_text":"${output.stdout}"}' >"$hooks/one/manifest.json"
-SF_TEST_PROFILE=$(jq -c '.hooks=[]' <<<"$SF_TEST_PROFILE")
-sf_test_bind_hooks user_prompt_submit "$hooks/one"
-sf_test_hook "$tmp/commands/go" '{"description":"Go","arguments":"[TO]","aliases":["g"],"user_text":"${input}"}' <<'ZSH'
-#!/usr/bin/env zsh
-input=$(cat)
-[[ $# == 0 && $SHELLFISH_TURN_ID == <1-> ]] || exit 2
-jq -e '.[0] == {name:"go",aliases:["g"],arguments:"[TO]",description:"Go"}' \
-  <<<"$SHELLFISH_COMMANDS" >/dev/null || exit 3
-[[ $input != away ]] || jq -cn '{action:"handoff",argv:["next"]}' >&3
-ZSH
-SF_TEST_PROFILE=$(jq -c --arg go "$tmp/commands/go" '.commands=[$go]' <<<"$SF_TEST_PROFILE")
-new_session command; sf_test_run '/g  away' "$session" >"$stream" || fail 'command failed'
-jq -eRn '[inputs | fromjson] as $events |
-  $events[-1] == {type:"_handoff",argv:["next"]} and
-  [$events[] | select(.type == "_draft")] ==
-    [{type:"_draft",lifecycle:"user_prompt_submit",id:"1",user_text:"away"}]' <"$stream" >/dev/null &&
-  jq -e -s 'map(.type) == ["session","hook_result"] and .[1].user_text == "away" and
-    (.[1] | has("action") | not)' "$session" >/dev/null || fail 'command handoff or input was wrong'
-new_session command-deny; sf_test_run /go "$session" >"$stream" || fail 'bare command failed'
-jq -e -s 'map(.type) == ["session","hook_result"] and .[1].action == "deny"' \
-  "$session" >/dev/null || fail 'command prompt was submitted'
-new_session command-lines; sf_test_run $'/go\tup\ndown' "$session" >"$stream" ||
-  fail 'multiline command failed'
-jq -e -s '.[1].user_text == "up\ndown"' "$session" >/dev/null ||
-  fail 'whitespace after a command name did not start its arguments'
-# A command without declared arguments is not run when given some.
-sf_test_hook "$tmp/commands/stay" '{"description":"Stay","user_text":"${input}"}' <<'ZSH'
-#!/usr/bin/env zsh
-: >"${0:h}/ran"
-ZSH
-SF_TEST_PROFILE=$(jq -c --arg stay "$tmp/commands/stay" '.commands+=[$stay]' <<<"$SF_TEST_PROFILE")
-new_session command-usage; sf_test_run '/stay here' "$session" >"$stream" ||
-  fail 'command usage failed the turn'
-assert_canonical_session "$session"
-[[ ! -e $tmp/commands/stay/ran ]] || fail 'command ran with undeclared arguments'
-jq -e -s 'map(.type) == ["session","hook_result"] and .[1].user_text == "usage: /stay" and
-  .[1].action == "deny"' "$session" >/dev/null || fail 'command usage was not shown'
-SF_TEST_PROFILE=$(jq -c '.commands |= .[:1]' <<<"$SF_TEST_PROFILE")
-cp -R "$tmp/commands/go" "$tmp/commands/g"
-SF_TEST_PROFILE=$(jq -c --arg g "$tmp/commands/g" '.commands+=[$g]' <<<"$SF_TEST_PROFILE")
-new_session command-duplicate
-sf_test_run /go "$session" >"$stream" 2>"$tmp/duplicate.err" && fail 'duplicate command succeeded'
-[[ $(<"$tmp/duplicate.err") == *'duplicate command name: /g'* ]] ||
-  fail 'duplicate command diagnostic was lost'
 print -r -- ok

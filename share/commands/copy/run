@@ -1,32 +1,30 @@
 #!/usr/bin/env zsh
 
 emulate -R zsh
-setopt no_aliases no_multios pipe_fail
+setopt extended_glob no_aliases no_multios pipe_fail
 
-typeset target text copier
+typeset target text
+typeset -a copier
 target=$(cat) || exit 1
-if [[ -n $target && ( $target != <1-> || ${#target} -gt 9 ) ]]; then
+if [[ -n $target && $target != [1-9][0-9]# ]]; then
   source "$SHELLFISH_SHARE_DIR/lib/command-usage.zsh" || exit 1
   sf_command_usage copy
   exit $?
 fi
 target=${target:-0}
 
-text=$(jq -j -s --argjson target "$target" "$(<"$SHELLFISH_SHARE_DIR/lib/sections.jq")"'
-  sections as $sections |
-  # Without a target, skip trailing notices such as an earlier copy confirmation.
-  (if $target == 0 then
-     ([$sections[] | select(.texts | any(. != "")) | .id] | last // 0)
-   else $target end) as $id |
-  ($sections | map(select(.id == $id)) | first) as $section |
-  if $section == null then error("section does not exist")
-  else ($section.texts | join("\n\n")) + "\u0000" end
-' "$SHELLFISH_SESSION" 2>/dev/null) || {
+text=$(jq -j -s --argjson target "$target" '
+  def copy_text:
+    if .type == "user" or .type == "assistant" then
+      [.content[] | select(.type == "text") | .text] | join("")
+    else .user_text // "" end;
+  (if $target == 0 then ([.[] | copy_text | select(. != "")] | last // "")
+   else .[$target - 1] // error("missing record") | copy_text end) + "\u0000"
+' "$SHELLFISH_COMMAND_STATE/source" 2>/dev/null) || {
   print -u2 -r -- 'copy target does not exist'
   exit 0
 }
 text=${text%$'\0'}
-# Sections without message text have nothing to copy.
 [[ -n $text ]] || { print -u2 -r -- 'Nothing to copy.'; exit 0 }
 
 if (( $+commands[pbcopy] )); then

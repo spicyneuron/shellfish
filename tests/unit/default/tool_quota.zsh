@@ -35,8 +35,8 @@ jq -cn '
     {type:"assistant",stop:"tool_calls",content:[
       {type:"reasoning",text:"private"}, {type:"text",text:""},
       ($tool + {type:"tool_call"})]},
-    ($tool + {type:"tool_result",exit_code:$exit,
-      model_content:[{type:"text",text:"tool output"}]});
+    {type:"tool_result",id:$id,exit_code:$exit,
+      model_content:[{type:"text",text:"tool output"}]};
   {type:"user",content:[{type:"text",text:"task"}]},
   call("first"; "read_file"; 0),
   call("second"; "shell"; 1)
@@ -51,7 +51,7 @@ run_hook() {
 
 cat >>"$transcript" <<'JSONL'
 {"type":"assistant","stop":"tool_calls","content":[{"type":"text","text":"Here is my progress."},{"type":"tool_call","id":"third","name":"shell","input":{}}]}
-{"type":"tool_result","id":"third","name":"shell","input":{},"exit_code":0}
+{"type":"tool_result","id":"third","exit_code":0}
 JSONL
 assert_canonical_session "$transcript"
 assert_equal '' "$(run_hook third)"

@@ -62,28 +62,27 @@ Keep credentials in `.env` or the environment, not in profile `config`. See [Com
 
 ## Chat
 
-Run `/help` for the active profile's commands and editor keys. Client-owned `/refresh`, `/quit`, `/queue`, and `/verbose` commands do not run a turn. `/refresh` rerenders the current session, and `/quit` exits chat. `/verbose` (or `/v`) opens the session's expanded output in `$PAGER`, else `less -R`, and returns to the same chat on exit. Use `/verbose N` to view just section N.
+Run `/help` for the active profile's commands and editor keys. Client-owned `/refresh`, `/resume`, `/quit`, `/queue`, and `/verbose` commands do not run a turn. `/refresh` rerenders the current session, and `/quit` exits chat. `/verbose` (or `/v`) opens the session's expanded output in `$PAGER`, else `less -R`, and returns to the same chat on exit. Use `/verbose N` to view just record N.
 
 | Key | Action |
 | --- | --- |
 | Enter | Submit a prompt, or queue it behind an active turn |
 | Ctrl-C | Cancel the active turn, leaving queued prompts pending |
 | Ctrl-X | Send the draft, or else the first queued prompt, interrupting an active turn |
+| Ctrl-] | Steer the active turn with the draft |
 | Ctrl-G | Edit the draft in `$VISUAL`, else `$EDITOR`, else `vi`, without sending it. A failed editor keeps the original draft |
 | Ctrl-Return, Cmd-Return | Send now, when supported by the terminal |
 | Ctrl-V | Paste a clipboard image as an `[Image: PATH]` marker |
 
-Sending now waits for cancellation to settle before starting the new turn. The remaining queue is preserved and resumes automatically afterward. Use `/queue drop N` or `/queue clear` to remove pending prompts. Run `/queue` on its own for queue help.
+Sending now waits for cancellation to settle before starting the new turn. Steering keeps the same turn and submits after the model stops or after the last tool result of the current response. If the turn exits before accepting the steer, its text returns to the editor. The remaining queue is preserved and resumes automatically afterward. Use `/queue drop N` or `/queue clear` to remove pending prompts. Run `/queue` on its own for queue help.
 
 Clipboard images use `wl-paste` or `xclip` on Linux and shrink to at most 2000 pixels on the long edge when ImageMagick or `sips` is present. Sending a prompt attaches each marker's PNG, JPEG, GIF, or WebP file.
 
-### Conversation sections
+### Record numbers
 
-Numbered headings identify conversation sections, not display positions. Each accepted prompt starts a user section. The responses and tool activity answering it share an agent section, whose heading appears only on its first visible piece. Command and hook notices do not create numbered targets of their own.
+Record N is line N of the current JSONL file. The header is line 1, and records that chat does not show still count. Numbers in a derived file refer to that file, not to its source.
 
-Use `/copy N` to copy a numbered section. `/fork N` and `/rewind N` restore the point before a user section, with its prompt as an editable draft, or the point after an agent section. Without a target, `/copy` selects the latest section with copyable text, `/fork` keeps the current history, and `/rewind` restores the last prompt.
-
-IDs are local to a session and never renumbered. Forks and compaction preserve IDs on retained sections. Rewind does not reuse removed IDs. A compaction summary gets fresh IDs, so headings may have gaps or appear out of numeric order. Removed targets are unavailable rather than redirected to different content.
+Use `/copy N` to copy record N. `/fork N` opens a new session containing everything through N. `/rewind N` opens a new session ending just before user record N and restores that record's text as an editable draft. Without a number, `/copy` copies the latest text, `/fork` keeps the current history, and `/rewind` restores the last prompt. None changes the source file.
 
 ## Rendering
 

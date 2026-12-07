@@ -1,9 +1,9 @@
 <compaction_request>
-Write a continuation handoff for the conversation before the retained recent turns identified below. Those turns stay verbatim. Use them to judge what still matters, but do not recap them. Summarize only. Do not continue the task, answer its questions, or call tools.
+Write a continuation summary for the conversation before the retained recent turns identified below. Those turns stay verbatim. Use them to judge what still matters, but do not recap them. Summarize only. Do not continue the task, answer its questions, or call tools.
 
 The data below gives the retained prompt count and an excerpt of the first one. Count only user-authored prompts, not hook-only or image-only messages or this request. If the excerpt repeats, use the occurrence that starts the retained turns. The original user request is kept separately.
 
-Audit every user request and assistant commitment, including earlier handoffs. Keep older open work until it is done, cancelled, or superseded. Distinguish approved decisions from proposals, attempts from results, and verified facts from assumptions. Never invent facts.
+Audit every user request and assistant commitment, including earlier summaries. Keep older open work until it is done, cancelled, or superseded. Distinguish approved decisions from proposals, attempts from results, and verified facts from assumptions. Never invent facts.
 
 Use these sections, with terse bullets:
 
@@ -25,5 +25,5 @@ Only the milestones that explain the current state, in order.
 ## Remaining work
 Work the retained turns have not resolved, in order, with blockers and ownership when known. Do not add scope or assume permission.
 
-Be concise, but keep continuation-critical facts. Merge older handoffs rather than nesting them. Skip the system prompt, session_start context, and this request. Return only the handoff.
+Be concise, but keep continuation-critical facts. Merge older summaries rather than nesting them. Skip the system prompt, session_start context, and this request. Return only the summary.
 </compaction_request>

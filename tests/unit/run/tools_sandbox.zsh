@@ -258,10 +258,10 @@ jq -eRn --arg dir "$granted" '
   [inputs | fromjson] as $events |
   ($events | map(select(.type == "_tool_permission_request"))[0].access ==
     {read:[],write:[$dir],domains:["grant.example.com"]}) and
-  ([$events[] | select(.type == "_draft") | .sandbox_access] == ["requested","approved"]) and
+  ([$events[] | select(.type == "_execution_start") | .sandbox_access] == ["requested","approved"]) and
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 0 and .model_content[0].text == "granted\nexit 0" and .sandbox_access == "approved") and
-  ($events | any(.type == "_session_update") | not)
+  ($events | any(.type == "_session_switch") | not)
 ' <"$stream" >/dev/null || fail 'grant approval produced the wrong records'
 # Approved access belongs in the policy, not in overriding host-path mounts.
 jq -e --arg dir "$granted" --arg library "$SF_SHARE/lib" '
@@ -284,12 +284,17 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
     >"$stream" || fail 'session grant turn failed'
 jq -eRn '
   [inputs | fromjson] as $events |
-  ($events | any(.type == "_session_update")) and
+  ($events | any(.type == "_session_switch")) and
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 0 and .sandbox_access == "session" and
     (.model_content[0].text | startswith("kept\nexit 0\n<sandbox_notice>This access is granted")))
 ' <"$stream" >/dev/null || fail 'session grant produced the wrong records'
-head -1 "$session" | jq -e --arg dir "$granted" '.profile.sandbox.tools.shell ==
+jq -e '.profile.sandbox.tools.shell == {replace:true,filesystem:{denyWrite:["**/protected"]}}' \
+  <(head -n 1 "$session") >/dev/null || fail 'session grant mutated the source'
+typeset parent=$session
+session=$(jq -er 'select(.type == "_session_switch") | .path' "$stream")
+head -1 "$session" | jq -e --arg parent "$parent" --arg dir "$granted" '
+  .parent == {path:$parent,line:3} and .profile.sandbox.tools.shell ==
   {replace:true,filesystem:{denyWrite:["**/protected"],allowRead:[],allowWrite:[$dir]},
     network:{allowedDomains:["grant.example.com"]}}' >/dev/null ||
   fail 'session grant did not join the session profile'
@@ -312,7 +317,7 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
   SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- already' \
   sf_test_run again "$session" >"$stream" || fail 'repeated access request failed'
 jq -eRn '[inputs | fromjson] as $events |
-  ($events | all(.type != "_tool_permission_request" and .type != "_session_update")) and
+  ($events | all(.type != "_tool_permission_request" and .type != "_session_switch")) and
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 0 and .sandbox_access == "session" and
     (.model_content[0].text | contains("This access is granted for the rest of this session")))

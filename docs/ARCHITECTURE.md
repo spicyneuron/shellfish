@@ -20,28 +20,29 @@ A session JSONL file is the agent's only durable state. Its first line is a head
 
 ```text
 {"type":"session","format_version":1,"cwd":"~/project","created":"...","profile":{...},"model":{...}}
-{"type":"user","section":1,"content":[{"type":"text","text":"Fix the bug"}]}
-{"type":"assistant","section":2,"stop":"end","content":[{"type":"text","text":"Done."}]}
+{"type":"user","content":[{"type":"text","text":"Fix the bug"}]}
+{"type":"assistant","stop":"end","content":[{"type":"text","text":"Done."}]}
 ```
 
 The header freezes the resolved profile and model, each in its config file's shape, so together they resolve to the same header. The profile holds the system prompt text, the tool, command, and hook lists, and per-tool sandbox configuration. The model holds the merged provider, endpoint, and request settings. System prompt sources are frozen as text, while tools, commands, hooks, providers, manifests, and baseline policies remain live. Credentials, environment settings such as turn limits, and presentation settings remain external.
 
-Header paths use `@` for the bundled root, `~/` for HOME, or `/` for fixed absolute locations, so a session survives upgrades and moves with its home. If the project moves independently of HOME, update the header cwd.
+Header paths use `@` for the bundled root, `~/` for HOME, or `/` for fixed absolute locations, so a session survives upgrades and moves with its home. The header is never rewritten. Fork, rewind, compaction, and configuration changes derive new files with a `parent` containing the source path and its cutoff or snapshot line.
 
 | Durable record | Role |
 | --- | --- |
+| `command_context` | Command output staged for the next prompt |
 | `hook_result` | Lifecycle hook output |
 | `user` | User message: prompt text, then any attached images |
 | `assistant` | Complete assistant response with text, reasoning, and tool calls |
-| `tool_result` | The exact call identity and input plus its settled result |
-| `state_update` | Model-invisible named state update; the latest exact name wins and `null` clears it |
+| `tool_result` | A settled result referencing the call by `id` |
+| `state_update` | Model-invisible named state update. The latest exact name wins and `null` clears it |
 | `error` | Durable user-facing failure or cancellation, omitted from provider requests |
 
 Tool and hook results store model-visible output in `model_content`, a list of text and image parts. They omit the field when there is no model output.
 
 Provider deltas, hook activity, permission requests, and presentation state are transient. Clients may display them but never write them to the transcript.
 
-The core assigns stable numeric section IDs to dialogue. A prompt starts a user section, and the responses and tools answering it share an agent section. Hooks can annotate a section but do not create one. Clients display these identities rather than counting visible entries. See [Conversation sections](CONFIG.md#conversation-sections) for command targets and how IDs survive history changes.
+[Record numbers](CONFIG.md#record-numbers) are file line numbers. The system assigns no separate IDs.
 
 One session reader defines record validity and ordering, then derives pending work and provider messages from that transcript. Recovery and request construction do not maintain competing session models.
 
@@ -49,14 +50,15 @@ One session reader defines record validity and ordering, then derives pending wo
 
 One `shellfish run` process owns the complete transition from user message to final response. A session lock prevents overlapping turns and releases when the process exits. There is no resident agent process.
 
-On macOS and Linux, `shellfish run --background` starts an isolated one-turn process and returns the absolute session path once it starts. The acknowledgement does not mean the prompt was persisted or the turn completed; inspect the transcript for durable progress. Background output is not streamed.
+On macOS and Linux, `shellfish run --background` starts an isolated one-turn process and returns the absolute session path once it starts. The acknowledgement does not mean the prompt was persisted or the turn completed. Inspect the transcript for durable progress. Background output is not streamed.
 
 ```text
 open and recover session
-  -> run a command or submission hooks
+  -> run submission hooks, optionally switching to a child
   -> append user
   -> request and append assistant
   -> execute and append tool results while requested
+  -> apply steering at model stop or after the last result of a tool batch
   -> run stop hooks
   -> clean up
 ```
@@ -71,7 +73,7 @@ The core guarantees ordering, validation, persistence, recovery, and cleanup. Ev
 
 - **Providers** make inference API requests.
 - **Tools** let the model act.
-- **Commands** handle `/NAME` prompts instead of submitting them.
+- **Commands** handle user actions outside the turn. They can display text, stage model context, or derive a session.
 - **Hooks** add context and workflow policy at lifecycle boundaries.
 
 Commands, hooks, and providers are trusted and run with your permissions. Tools can be sandboxed. See [Component trust](COMPONENTS.md#environment-and-trust) for credential access and trust rules.
@@ -90,4 +92,8 @@ Hooks and tools communicate through JSON, stdout, stderr, and a small control ch
 
 Clients submit prompts and render what they receive. They own interaction and presentation, but rely on `shellfish run` for the agent loop and state. A client replays the durable transcript for history and reads live events from the turn it invoked; both use one presentation vocabulary. Clients never append to a session, recover one, or reinterpret its profile or model.
 
-Types without a leading underscore are durable records already appended by the turn owner. Types beginning with `_` are transient. If a live outcome becomes uncertain, the client discards its transient view and replays the file instead of guessing.
+Types without a leading underscore are durable records already appended by the turn owner. Types beginning with `_` are transient. `_session_load` announces a newly created session. `_session_switch` names the file to follow and may supply a `draft`. A turn may continue after a switch. If a live outcome becomes uncertain, the client discards its transient view and replays the file instead of guessing.
+
+On `run --jsonl`, stdin starts with a `user` record. While a turn is active, send another `user` record to steer or `{"type":"_tool_permission_response","id":"…","decision":"…"}` to answer an access request. A steer is accepted only when it appears as a durable `user` record on stdout. Queueing and cancelling to send a new prompt are client responsibilities.
+
+`SIGUSR1` or `SIGINT` cancels a turn with exit 130. `SIGHUP` and `SIGTERM` interrupt with exits 129 and 143. Exit 0 means the operation completed, including a submission denied by a hook. Exit 1 reports an execution failure and exit 2 reports invalid invocation or initial input.

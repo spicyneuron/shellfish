@@ -6,7 +6,7 @@ source "$SHELLFISH_SHARE_DIR/lib/compact.zsh" || exit 1
 
 typeset split transcript
 split=$(sf_compact_split) || sf_compact_fail 'Nothing to compact yet.'
-transcript="$SHELLFISH_TURN_STATE/compact-tools.jsonl"
+transcript="$SHELLFISH_COMMAND_STATE/derived"
 if ! jq -c -s --argjson split "$split" '
   . as $records |
   [to_entries[] |
@@ -16,10 +16,9 @@ if ! jq -c -s --argjson split "$split" '
         .model_content = [{type:"text",text:$cleared}] |
         .user_text = $cleared)
     else . end | .value] |
-  select(. != $records) | .[]
-' "$SHELLFISH_SESSION" >"$transcript"; then
+  select(. != $records) | .[] | if .type == "assistant" then del(.usage) else . end
+' "$SHELLFISH_COMMAND_STATE/source" >"$transcript"; then
   sf_compact_fail 'Could not clear tool results. Original session kept.'
 fi
 [[ -s $transcript ]] || sf_compact_fail 'No older tool results to clear.'
-sf_compact_handoff "$transcript" compact_tools ||
-  sf_compact_fail 'Could not create compacted session. Original session kept.'
+print -ru3 -- '{"transcript":true}'

@@ -2,7 +2,7 @@ emulate -R zsh
 setopt no_aliases no_bg_nice no_multios pipe_fail
 zmodload -F zsh/files b:zf_rm
 
-# Where sessions live, how one is named, and the two durable mutations.
+# Where sessions live and how records are appended.
 
 (( $+functions[sf_environment_dir] )) || source "$SF_ROOT/lib/environment.zsh"
 
@@ -69,30 +69,5 @@ sf_session_append() {
   if ! print -r -- "$record" >>"$session_path"; then
     sf_fail "cannot append session record: $session_path"
     return
-  fi
-}
-
-# Replace the header's profile and model with CONFIG's.
-sf_session_update() {
-  local session_path=$1 config=$2 temp error=''
-  temp=$(mktemp "${session_path:h}/.${session_path:t}.XXXXXX") || {
-    sf_fail "cannot prepare session update: $session_path"
-    return
-  }
-  chmod 600 "$temp" || error="cannot secure session update: $session_path"
-  if [[ -z $error ]]; then
-    sf_jq -cs --argjson config "$config" --arg share "$SF_SHARE" \
-        --arg home "${HOME:+${HOME:A}}" '
-      include "lib/profile";
-      .[0] += ($config | {profile, model} | header_store($share; $home)) |
-      if .[0] | canonical_session_header then .[] else error("invalid session update") end
-    ' "$session_path" >"$temp" 2>/dev/null || error='invalid session update'
-  fi
-  [[ -n $error ]] || mv -f -- "$temp" "$session_path" ||
-    error="cannot replace session: $session_path"
-  if [[ -n $error ]]; then
-    zf_rm -f -- "$temp" 2>/dev/null
-    sf_fail "$error"
-    return 1
   fi
 }

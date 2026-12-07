@@ -43,7 +43,7 @@ print -r -- '{"type":"assistant","stop":"end","content":[{"type":"text","text":"
 
 # Tool result preview.
 make_header >"$s_tool_res"
-print -r -- '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":2,"user_text":"shell\nerr\nexit 2","model_content":[{"type":"text","text":"err\nexit 2"}]}' >>"$s_tool_res"
+print -r -- '{"type":"tool_result","id":"c1","exit_code":2,"user_text":"shell\nerr\nexit 2","model_content":[{"type":"text","text":"err\nexit 2"}]}' >>"$s_tool_res"
 
 # Interrupted turn preview.
 make_header >"$s_failed"
@@ -67,7 +67,7 @@ print -r -- '{"type":"state_update","name":"preview/last","value":2}' >>"$s_stat
 make_header >"$s_hook_model"
 print -r -- '{"type":"hook_result","lifecycle":"stop","id":"1","model_content":[{"type":"text","text":"data"}]}' >>"$s_hook_model"
 make_header >"$s_tool_model"
-print -r -- '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,"model_content":[{"type":"text","text":"ok"}]}' >>"$s_tool_model"
+print -r -- '{"type":"tool_result","id":"c1","exit_code":0,"model_content":[{"type":"text","text":"ok"}]}' >>"$s_tool_model"
 
 # Summarize resume candidates.
 sf_resume_load "$s_empty" "$s_context" "$s_user" "$s_torn" "$s_assistant" "$s_tool_res" \
@@ -90,7 +90,7 @@ assert_equal '(unreadable)' "$SF_RESUME_PREVIEWS[8]"
 assert_equal 'STATE UPDATE preview/only' "$SF_RESUME_PREVIEWS[9]"
 assert_equal 'STATE UPDATE preview/last' "$SF_RESUME_PREVIEWS[10]"
 assert_equal stop "$SF_RESUME_PREVIEWS[11]"
-assert_equal shell "$SF_RESUME_PREVIEWS[12]"
+assert_equal 'Tool result c1' "$SF_RESUME_PREVIEWS[12]"
 
 # Render and accept a changed selection.
 zle() { :; }
@@ -159,6 +159,12 @@ rm -- "$directory/home.jsonl"
   assert_equal 2 "${#SF_RESUME_MATCHES}"
 )
 rm -- "$directory/homeless.jsonl"
+
+make_discovery_header "$(pwd -P)" child | jq -c --arg parent "$directory/first.jsonl" '
+  .parent={path:$parent,line:1}' >"$directory/child.jsonl"
+sf_resume_find 0
+[[ ${SF_RESUME_MATCHES[(Ie)$directory/child.jsonl]} != 0 ]]
+[[ ${SF_RESUME_MATCHES[(Ie)$directory/first.jsonl]} == 0 ]]
 (
   cd "$tmp"
   if sf_resume_find 0 2>/dev/null; then

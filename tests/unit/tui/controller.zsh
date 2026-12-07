@@ -26,11 +26,11 @@ chmod +x "$tmp/commands/example/run"
 print -r -- '{"description":"Example command","aliases":["e","example-alias"]}' \
   >"$tmp/commands/example/manifest.json"
 sf_tui_commands "$tmp/commands/example" @commands/help @commands/user_shell @commands/user_skill
-assert_equal '/example,/example-alias,/help,/queue,/quit,/refresh,/shell,/skill,/verbose' \
+assert_equal '/example,/example-alias,/help,/queue,/quit,/refresh,/resume,/shell,/skill,/verbose' \
   "${(j:,:)SF_TUI_COMMANDS}"
 SF_TUI_COMPLETIONS=( /example /example-alias )
 sf_tui_commands
-assert_equal '/queue,/quit,/refresh,/verbose' "${(j:,:)SF_TUI_COMMANDS}"
+assert_equal '/queue,/quit,/refresh,/resume,/verbose' "${(j:,:)SF_TUI_COMMANDS}"
 assert_equal 0 "${#SF_TUI_COMPLETIONS}"
 
 # File completion follows the header's stored working directory.
@@ -47,11 +47,9 @@ done
 for input in /refresh /r; do
   SF_TUI_ACTION=''
   sf_tui_client_command "$input" || fail "client command failed: $input"
-  assert_equal handoff "$SF_TUI_ACTION"
-  assert_equal "$SF_ENTRY --clear --session example.jsonl" "${(j: :)SF_TUI_HANDOFF}"
+  assert_equal refresh "$SF_TUI_ACTION"
 done
 SF_TUI_ACTION=''
-SF_TUI_HANDOFF=()
 sf_tui_client_command '/q extra' && fail 'client alias accepted arguments'
 
 # Replay complete session lines directly and reject invalid physical input.
@@ -81,25 +79,25 @@ assert_equal "cannot present session: $malformed" "$SF_TUI_ERROR"
 [[ $(<"$tmp/loading") == *$'\r\e[2K' ]] || fail 'failed resume left loading activity'
 assert_equal '' "$(jobs -p)"
 
-# Paging uses durable section IDs and expands all records in the target.
+# Paging expands a single record by file line.
 SF_TUI_SESSION="$tmp/pager.jsonl"
 {
   head -n 1 "$replay"
   print -rl -- \
-    '{"type":"user","section":10,"content":[{"type":"text","text":"Earlier prompt."}]}' \
-    '{"type":"assistant","section":12,"content":[{"type":"reasoning","text":"Reasoning.\nMore reasoning."}]}' \
-    '{"type":"tool_result","section":12,"id":"call","exit_code":0,"user_preview_lines":1,"user_text":"Tool\nPreview\nFull tool output."}' \
-    '{"type":"assistant","section":12,"content":[{"type":"text","text":"Answer."}]}' \
+    '{"type":"user","content":[{"type":"text","text":"Earlier prompt."}]}' \
+    '{"type":"assistant","content":[{"type":"reasoning","text":"Reasoning.\nMore reasoning."}]}' \
+    '{"type":"tool_result","id":"call","exit_code":0,"user_preview_lines":1,"user_text":"Tool\nPreview\nFull tool output."}' \
+    '{"type":"assistant","content":[{"type":"text","text":"Answer."}]}' \
     '{"type":"hook_result","id":"notice","user_text":"Unnumbered notice."}'
 } >"$SF_TUI_SESSION"
 functions[sf_tui_external_saved]=$functions[sf_tui_external]
 sf_tui_external() { cat -- "${@[-1]}"; }
 SF_TUI_PREVIEW=1 SF_TUI_PREVIEW_REASONING=1
-sf_tui_verbose 12 >"$tmp/paged" || fail 'cannot page section 12'
+sf_tui_verbose 4 >"$tmp/paged" || fail 'cannot page record 4'
 typeset paged=$(<"$tmp/paged")
-[[ $paged == *' 12 ─'*'More reasoning.'*'Full tool output.'*'Answer.'* &&
+[[ $paged == *' 4 ─'*'Full tool output.'* &&
    $paged != *'Earlier prompt.'* && $paged != *'Unnumbered notice.'* ]] ||
-  fail 'pager output was not limited to the expanded section' "$paged"
+  fail 'pager output was not limited to the expanded record' "$paged"
 assert_equal 1 "$SF_TUI_PREVIEW"
 assert_equal Hello "${(j:,:)SF_TUI_HISTORY}"
 functions[sf_tui_external]=$functions[sf_tui_external_saved]
@@ -110,7 +108,7 @@ SF_TUI_PREVIEW=full SF_TUI_PREVIEW_REASONING=full
 SF_TUI_SESSION="$tmp/session.jsonl"
 SF_TUI_STATE=working
 sf_tui_reset
-pump '{"type":"_draft","lifecycle":"session_start","id":"2","user_text":"Loading git environment…"}'
+pump '{"type":"_execution_start","lifecycle":"session_start","id":"2","user_text":"Loading git environment…"}'
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *'Loading git environment'* ]] ||
   fail 'hook activity did not reach the viewport'
@@ -171,24 +169,18 @@ functions[sf_tui_transport_reply]=$functions[sf_tui_transport_reply_saved]
 unfunction sf_tui_transport_reply_saved
 
 # Later activity closes an expired request.
-pump '{"type":"tool_result","id":"call_1","name":"shell","input":{"command":"pwd"},"exit_code":126,"model_content":[{"type":"text","text":"sandbox access approval timed out"}],"user_text":"Shell pwd\nsandbox access approval timed out"}'
+pump '{"type":"tool_result","id":"call_1","exit_code":126,"model_content":[{"type":"text","text":"sandbox access approval timed out"}],"user_text":"Shell pwd\nsandbox access approval timed out"}'
 assert_equal working "$SF_TUI_STATE"
 assert_equal '' "$SF_TUI_PERMISSION_ID"
 assert_equal 0 "$SF_TUI_PERMISSION_DEADLINE"
 
-# Capture a handoff request.
+# Switching updates the destination and saves its draft for replay.
 SF_TUI_STATE=working
 SF_TUI_PERMISSION_ID=''
-pump '{"type":"_handoff","argv":["/tmp/custom command","","arg"]}'
-assert_equal '/tmp/custom command,,arg' "${(j:,:)SF_TUI_HANDOFF}"
-
-# Apply session updates.
-pump "$(jq -c '
-  {type:"_session_update",profile,model:(.model | .provider = "/updated" |
-    .request.model = "new-model" | .context_window = null)}
-' "$SF_TEST_SESSIONS/header_only.jsonl")"
-assert_equal updated/new-model "$SF_TUI_IDENTITY"
-assert_equal updated/new-model "$SF_TUI_FOOTER"
+pump '{"type":"_session_switch","path":"/tmp/child.jsonl","draft":"revised prompt"}'
+assert_equal /tmp/child.jsonl "$SF_TUI_SESSION"
+assert_equal 'revised prompt' "$SF_TUI_SWITCH_DRAFT"
+SF_TUI_SWITCH='' SF_TUI_SWITCH_DRAFT='' SF_TUI_PROJECT_LINE=1
 
 # Ignore live state records without disturbing the turn.
 SF_TUI_STATE=working
@@ -213,43 +205,43 @@ assert_equal queued "${(j:,:)SF_TUI_QUEUE}"
 SF_TUI_HISTORY=()
 cancel_signals=0
 SF_TUI_STATE=working
-SF_TUI_STEER=0
+SF_TUI_IMMEDIATE=0
 SF_TUI_QUEUE=( later )
 BUFFER=now
 CURSOR=3
-sf_tui_steer
+sf_tui_immediate
 assert_equal cancelling "$SF_TUI_STATE"
 assert_equal 1 "$cancel_signals"
-assert_equal 1 "$SF_TUI_STEER"
+assert_equal 1 "$SF_TUI_IMMEDIATE"
 assert_equal now,later "${(j:,:)SF_TUI_QUEUE}"
 assert_equal '' "$BUFFER"
 assert_equal 0 "$CURSOR"
 assert_equal now "$SF_TUI_HISTORY[-1]"
 # Steering after Ctrl-C keeps the existing cancellation.
 BUFFER=again
-sf_tui_steer
+sf_tui_immediate
 assert_equal cancelling "$SF_TUI_STATE"
 assert_equal 1 "$cancel_signals"
 assert_equal again,now,later "${(j:,:)SF_TUI_QUEUE}"
 # Nothing to send leaves the turn running.
 SF_TUI_STATE=working
-SF_TUI_STEER=0
+SF_TUI_IMMEDIATE=0
 SF_TUI_QUEUE=()
 BUFFER=''
-sf_tui_steer
+sf_tui_immediate
 assert_equal working "$SF_TUI_STATE"
-assert_equal 0 "$SF_TUI_STEER"
+assert_equal 0 "$SF_TUI_IMMEDIATE"
 assert_equal 1 "$cancel_signals"
 # A permission prompt hides the draft, which is sent rather than restored.
 SF_TUI_STATE=permission
 SF_TUI_PERMISSION_DRAFT=hidden
 SF_TUI_PERMISSION_CURSOR=6
-sf_tui_steer
+sf_tui_immediate
 assert_equal cancelling "$SF_TUI_STATE"
 assert_equal hidden "${(j:,:)SF_TUI_QUEUE}"
 assert_equal '' "$BUFFER"
 SF_TUI_QUEUE=()
-SF_TUI_STEER=0
+SF_TUI_IMMEDIATE=0
 
 functions[sf_tui_transport_cancel]=$functions[sf_tui_transport_cancel_saved]
 functions[sf_tui_transport_stop]=$functions[sf_tui_transport_stop_saved]
@@ -292,11 +284,9 @@ assert_equal ignore "$REPLY"
 assert_equal '' "$SF_TUI_ACTION"
 sf_tui_submit /refresh
 assert_equal quit "$REPLY"
-assert_equal handoff "$SF_TUI_ACTION"
-assert_equal "$SF_ENTRY --clear --session $tmp/recover.jsonl" \
-  "${(j: :)SF_TUI_HANDOFF}"
+assert_equal refresh "$SF_TUI_ACTION"
+
 SF_TUI_ACTION=''
-SF_TUI_HANDOFF=()
 sf_tui_submit /q
 assert_equal quit "$SF_TUI_ACTION"
 SF_TUI_ACTION=''
@@ -308,7 +298,6 @@ sf_tui_reset
 sf_tui_terminal_reset
 SF_TUI_STATE=working
 SF_TUI_QUEUE=( first second )
-SF_TUI_HANDOFF=()
 SF_TUI_TRANSPORT_EOF=1
 SF_TUI_TRANSPORT_EXIT_STATUS=0
 sf_tui_turn_finish
@@ -323,7 +312,7 @@ for code in 0 130; do
   sf_tui_activity_start
   SF_TUI_SESSION="$tmp/recover.jsonl"
   SF_TUI_STATE=cancelling
-  SF_TUI_STEER=0
+  SF_TUI_IMMEDIATE=0
   SF_TUI_QUEUE=( first second )
   SF_TUI_TRANSPORT_EOF=1
   SF_TUI_TRANSPORT_EXIT_STATUS=$code
@@ -343,7 +332,7 @@ for code in 0 130; do
   sf_tui_activity_start
   SF_TUI_SESSION="$tmp/recover.jsonl"
   SF_TUI_STATE=cancelling
-  SF_TUI_STEER=1
+  SF_TUI_IMMEDIATE=1
   SF_TUI_QUEUE=( now later )
   SF_TUI_TRANSPORT_EOF=1
   SF_TUI_TRANSPORT_EXIT_STATUS=$code
@@ -352,14 +341,14 @@ for code in 0 130; do
   assert_equal queued "$SF_TUI_STATE"
   assert_equal now "$SF_TUI_SUBMITTED"
   assert_equal later "${(j:,:)SF_TUI_QUEUE}"
-  assert_equal 0 "$SF_TUI_STEER"
+  assert_equal 0 "$SF_TUI_IMMEDIATE"
 done
 # An uncertain cancellation discards the queue without continuing.
 sf_tui_reset
 sf_tui_terminal_reset
 SF_TUI_SESSION="$tmp/recover.jsonl"
 SF_TUI_STATE=cancelling
-SF_TUI_STEER=1
+SF_TUI_IMMEDIATE=1
 SF_TUI_QUEUE=( now )
 SF_TUI_TRANSPORT_EOF=1
 SF_TUI_TRANSPORT_EXIT_STATUS=1
@@ -367,7 +356,7 @@ SF_TUI_TRANSPORT_EXIT_DETAIL='provider failed'
 sf_tui_turn_finish
 assert_equal idle "$SF_TUI_STATE"
 assert_equal 0 "${#SF_TUI_QUEUE}"
-assert_equal 0 "$SF_TUI_STEER"
+assert_equal 0 "$SF_TUI_IMMEDIATE"
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *'Discarded 1 queued prompt'* ]] ||
   fail "uncertain cancellation hid the discarded queue: $SF_TUI_VIEWPORT_TEXT"
@@ -466,11 +455,11 @@ sf_tui_transcript 79 20
   fail 'blocked prompt claimed a numbered section'
 assert_equal '' "$SF_TUI_LAST_SECTION"
 # The accepted prompt owns the section assigned by the core.
-pump '{"type":"user","section":12,"content":[{"type":"text","text":"accepted"}]}'
+pump '{"type":"user","content":[{"type":"text","text":"accepted"}]}'
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *'Help notice'*'accepted'* ]] ||
   fail 'accepted prompt did not render from the core record'
-assert_equal 12 "$SF_TUI_LAST_SECTION"
+assert_equal "$SF_TUI_PROJECT_LINE" "$SF_TUI_LAST_SECTION"
 
 # Stop on failed permission replies.
 sf_tui_reset
@@ -497,16 +486,13 @@ sf_tui_terminal_reset
 SF_TUI_SESSION="$tmp/recover.jsonl"
 SF_TUI_STATE=working
 SF_TUI_ACTION=''
-SF_TUI_HANDOFF=()
 SF_TUI_QUEUE=( /refresh )
 SF_TUI_TRANSPORT_EOF=1
 SF_TUI_TRANSPORT_EXIT_STATUS=0
 sf_tui_turn_finish
-assert_equal handoff "$SF_TUI_ACTION"
-assert_equal "$SF_ENTRY --clear --session $tmp/recover.jsonl" \
-  "${(j: :)SF_TUI_HANDOFF}"
+assert_equal refresh "$SF_TUI_ACTION"
+
 SF_TUI_ACTION=''
-SF_TUI_HANDOFF=()
 
 # Creation names the session and renders its system context before live hooks.
 sf_tui_reset
@@ -520,11 +506,9 @@ assert_equal repaint "$REPLY"
 assert_equal early "${(j:,:)SF_TUI_QUEUE}"
 pump "$(jq -cn --arg path "$tmp/new.jsonl" '{type:"_session_load",path:$path}')" \
   '{"type":"session","profile":{"system":[{"text":"instructions"}]},"model":{"provider":"/test","request":{"model":"model"}}}' \
-  '{"type":"_draft","lifecycle":"session_start","id":"1","user_text":"setup · working"}'
+  '{"type":"_execution_start","lifecycle":"session_start","id":"1","user_text":"setup · working"}'
 assert_equal working "$SF_TUI_STATE"
 assert_equal "$tmp/new.jsonl" "$SF_TUI_SESSION"
-assert_equal "$SF_ENTRY run --jsonl --session $tmp/new.jsonl" \
-  "${(j: :)SF_TUI_TRANSPORT_COMMAND}"
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *instructions*'setup · working'* ]] ||
   fail 'startup did not render system context before live hook activity'

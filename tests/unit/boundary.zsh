@@ -31,7 +31,7 @@ typeset -a client_shared=(
   lib/scratch.zsh lib/session.zsh )
 # lib/session.zsh both names a session and mutates one. A client may name one.
 typeset -a core_only_symbols=(
-  sf_session_append sf_session_update )
+  sf_session_append )
 
 # Shared code never calls upward into a program.
 collect '\$SF_ROOT/libexec[^"'\'' ]*' $ROOT/lib/**/*(.N)
@@ -59,7 +59,7 @@ for token in $matches; do routes+=( ${(s:|:)${${token//[[:space:]]/}%\)}} ); don
 
 # Named routes are the whole public command surface; the rest are chat flags.
 typeset -a surface=( ${(o)${(M)routes:#[a-z]*}} )
-[[ ${(j: :)surface} == 'decide init request run' ]] ||
+[[ ${(j: :)surface} == 'command decide init request run' ]] ||
   fail "unexpected public command surface: $surface"
 
 # Programs the dispatcher reaches by path instead of by route name.

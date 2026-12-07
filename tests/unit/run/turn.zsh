@@ -14,25 +14,16 @@ jq -eRn -L "$ROOT" '
   include "lib/session";
   [inputs | fromjson] as $events |
   ($events | map(select(.type == "user" or .type == "assistant"))) as $durable |
-  $durable[0] == {type:"user",section:1,content:[{type:"text",text:"two\nwords"}]} and
-  ($durable[1] | .type == "assistant" and .section == 2 and .stop == "end" and
+  $durable[0] == {type:"user",content:[{type:"text",text:"two\nwords"}]} and
+  ($durable[1] | .type == "assistant" and .stop == "end" and
     (.usage | token_usage)) and
-  ($events | any(. == {type:"_assistant_start",section:2})) and
+  ($events | any(. == {type:"_assistant_start"})) and
   ($events | any(.type == "_assistant_message_delta"))
 ' <"$stream" >/dev/null || fail 'simple turn emitted the wrong objects'
 jq -c 'select(.type | startswith("_") | not)' "$stream" >"$tmp/emitted"
 tail -n +$(( prefix + 1 )) "$session" | jq -c . >"$tmp/appended"
 cmp -s "$tmp/emitted" "$tmp/appended" ||
   fail 'durable events differ from appended records'
-
-# IDs survive reopening, stay out of provider requests, and skip retired IDs.
-SF_TEST_PROVIDER_REQUEST="$tmp/sections-request" sf_test_run next "$session" >"$stream"
-jq -es '[.[] | select(has("section")) | .section] == [1,2,3,4]' "$session" >/dev/null
-jq -e 'all(.messages[]; has("section") | not)' "$tmp/sections-request" >/dev/null
-jq -c 'if .type == "session" then .section_floor=100 else . end' "$session" >"$tmp/reserved"
-mv "$tmp/reserved" "$session"
-sf_test_run reserved "$session" >"$stream"
-jq -es '[.[] | select(has("section")) | .section] == [1,2,3,4,101,102]' "$session" >/dev/null
 
 # Complete calls execute in assistant order and all settle before continuation.
 typeset provider="$tmp/provider/run" tool="$tmp/ordered/run" order="$tmp/order"
@@ -41,8 +32,9 @@ cat >"$provider" <<'ZSH'
 #!/usr/bin/env zsh
 request=$(cat)
 if jq -e '.messages | any(.type == "tool_result")' <<<"$request" >/dev/null; then
-  jq -e '
-    .messages[-4:] == [
+  jq -e --arg steer "${EXPECTED_STEER-}" '
+    (if $steer == "" then .messages[-4:]
+     else select(.messages[-1].content[0].text == $steer) | .messages[-5:-1] end) == [
       {type:"tool_call",id:"call_1",name:"ordered",input:{value:"first"}},
       {type:"tool_result",call_id:"call_1",name:"ordered",content:[{type:"text",text:"first"}],exit_code:0},
       {type:"tool_call",id:"call_2",name:"ordered",input:{value:"second"}},
@@ -79,27 +71,53 @@ sf_test_session "$session"
 sf_test_run ordered "$session" >"$stream" || fail 'ordered tool turn failed'
 jq -eRn '
   [inputs | fromjson] as $events |
-  [$events[] | select(.type | IN("assistant","_draft","state_update","tool_result")) |
+  [$events[] | select(.type | IN("assistant","_execution_start","state_update","tool_result")) |
     if .type == "assistant" then [.type,.stop]
     elif .type == "state_update" then [.type,.name]
     else [.type,.id,.name,.exit_code?] end] == [
       ["assistant","tool_calls"],
-      ["_draft","call_1","ordered",null],
+      ["_execution_start","call_1","ordered",null],
       ["state_update","tool/first"],
-      ["tool_result","call_1","ordered",0],
-      ["_draft","call_2","ordered",null],
+      ["tool_result","call_1",null,0],
+      ["_execution_start","call_2","ordered",null],
       ["state_update","tool/second"],
-      ["tool_result","call_2","ordered",0],
+      ["tool_result","call_2",null,0],
       ["assistant","end"]
     ] and
-  ($events | map(select(.type == "tool_result") | .input)) ==
-    [{value:"first"},{value:"second"}] and
+  ($events | all(.[] | select(.type == "tool_result"); (has("input") or has("name")) | not)) and
   ($events | map(select(.type == "tool_result") | [.user_text,.model_content[0].text])) ==
     [["Ordered first","first"],["Ordered second","second"]]
 ' <"$stream" >/dev/null || fail 'tool calls did not settle in order'
 assert_canonical_session "$session"
 
+# Steers received during a response wait through its whole tool batch.
+sf_test_session "$tmp/steered-tools.jsonl"
+steer='{"type":"user","content":[{"type":"text","text":"redirect"}]}'
+: >"$order"
+EXPECTED_STEER=redirect sf_test_run original "$tmp/steered-tools.jsonl" "$steer" >"$stream"
+jq -es 'map(.type) | map(select(startswith("_") | not)) ==
+  ["user","assistant","state_update","tool_result","state_update","tool_result","user","assistant"]
+' "$stream" >/dev/null || fail 'steer split a tool batch'
+
+# At model stop, steering arrives before the stop hook and counts toward the same request limit.
+sf_test_frozen_profile
+typeset stop_hook="$tmp/stop"
+sf_test_hook "$stop_hook" '{"on":"stop"}' <<'ZSH'
+#!/usr/bin/env zsh
+[[ $1 == 2 ]] || exit 1
+cat >/dev/null
+print -r -u3 -- '{"state_update":[{"name":"steer/stopped","value":true}]}'
+ZSH
+sf_test_bind_hooks stop "$stop_hook"
+sf_test_session "$tmp/steered-stop.jsonl"
+sf_test_run original "$tmp/steered-stop.jsonl" "$steer" >"$stream"
+jq -es 'map(.type) | map(select(startswith("_") | not)) ==
+  ["user","assistant","user","assistant","state_update"]
+' "$stream" >/dev/null || fail 'stop hooks ran before steering'
+
 # Unknown tools and calls beyond the per-request limit settle as denials.
+sf_test_frozen_profile
+
 typeset limited_provider="$tmp/limited-provider/run"
 mkdir -p "${limited_provider:h}"
 cat >"$limited_provider" <<'ZSH'

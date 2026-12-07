@@ -120,15 +120,15 @@ def test_external_draft_and_pager():
             assert all(word in full for word in words)
             assert "─ user " in full and "─ agent " in full
             paged.unlink()
-            session.send(f"/v {records[1]['section']}\r".encode())
+            session.send(b"/v 2\r")
             terminal.wait_for("selected pager output",
                               lambda: paged.exists() and words[-1] in paged.read_text())
             selection = paged.read_text()
             assert "─ user " in selection and "─ agent " not in selection
             paged.unlink()
             session.send(b"/verbose 999999999\r")
-            terminal.wait_for("missing section", lambda:
-                              "Cannot view section 999999999." in terminal.everything())
+            terminal.wait_for("missing record", lambda:
+                              "Cannot view record 999999999." in terminal.everything())
             assert not paged.exists()
             session.send(b"/queue\r")
             terminal.wait_for("queue help", lambda: "/queue drop N" in terminal.everything()

@@ -90,7 +90,10 @@ jq -ce "$SF_PROVIDER_JQ"'
       .out[-1].content += [{type:"tool_use",
         id:$message.id,name:$message.name,input:$message.input}]
     else
-      flush_results | .out += [($message | regular_message)]
+      flush_results | ($message | regular_message) as $next |
+      if $next.role == "user" and .out[-1].role == "user" then
+        .out[-1].content += $next.content
+      else .out += [$next] end
     end
   ) | flush_results | .out | blocks) as $messages |
   ($request * {model:$request.model,messages:$messages,stream:true} +

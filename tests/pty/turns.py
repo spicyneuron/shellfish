@@ -48,7 +48,7 @@ def test_activity_input_does_not_delay_interrupt():
         session.close()
 
 
-def test_steer_cancels_and_sends_draft():
+def test_send_now_cancels_and_sends_draft():
     session = start_delayed_turn()
     try:
         mark = len(session.output)
@@ -63,8 +63,36 @@ def test_steer_cancels_and_sends_draft():
         assert prompts == ["delay response", "steer now", "later"], prompts
         assert records[-1]["type"] == "assistant", records
         assert records[2] == {
-            "type": "error", "section": 2, "user_text": "Cancelled.",
+            "type": "error", "user_text": "Cancelled.",
         }, records
+    finally:
+        session.close()
+
+
+def test_steer_waits_for_model_stop():
+    session = Session(explicit_session=True, env={"SF_TEST_PROVIDER_DELAY": "0.08"})
+    try:
+        session.send(b"original prompt with enough words to stream slowly\r")
+        path, _ = session.wait_session_records(2, path=session.explicit_session)
+        session.send(b"steer this turn\x1d")
+        _, records = session.wait_session_records(5, path=path)
+        assert [r["type"] for r in records] == [
+            "session", "user", "assistant", "user", "assistant"
+        ], records
+        assert records[3]["content"][0]["text"] == "steer this turn"
+    finally:
+        session.close()
+
+
+def test_cancel_restores_uncommitted_steer():
+    session = start_delayed_turn()
+    try:
+        mark = len(session.output)
+        session.send(b"keep this steer\x1d\x03")
+        session.wait_after(mark, "Cancelled.")
+        session.wait_screen(mark, "❯ keep this steer")
+        _, records = session.wait_session_records(3, path=session.explicit_session)
+        assert [r["type"] for r in records] == ["session", "user", "error"], records
     finally:
         session.close()
 
@@ -83,7 +111,7 @@ def test_interrupt_preserves_queue_until_send_now():
             for record in records if record["type"] == "user"
         ]
         assert prompts == ["delay response"], prompts
-        assert records[-1] == {"type": "error", "section": 2, "user_text": "Cancelled."}, records
+        assert records[-1] == {"type": "error", "user_text": "Cancelled."}, records
 
         session.send(b"\x1b[13;5u")
         _, records = session.wait_session_records(7, path=path)
@@ -113,7 +141,7 @@ def test_interrupt_drains_partial_recovery():
         session.send(b"\x03")
         session.wait_after(mark, "Cancelled.", timeout=2)
         _, records = session.wait_session_records(4, path=path)
-        assert records[-1] == {"type": "error", "section": 2, "user_text": "Cancelled."}
+        assert records[-1] == {"type": "error", "user_text": "Cancelled."}
         recovered = records[-2]
         assert recovered["type"] == "assistant" and recovered["stop"] == "cancelled"
         assert any(
@@ -129,6 +157,8 @@ if __name__ == "__main__":
         test_tool_uses_manifest_display,
         test_activity_input_does_not_delay_interrupt,
         test_interrupt_drains_partial_recovery,
-        test_steer_cancels_and_sends_draft,
+        test_send_now_cancels_and_sends_draft,
         test_interrupt_preserves_queue_until_send_now,
+        test_steer_waits_for_model_stop,
+        test_cancel_restores_uncommitted_steer,
     ])

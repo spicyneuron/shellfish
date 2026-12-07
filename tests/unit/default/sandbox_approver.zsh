@@ -40,7 +40,7 @@ sf_session_append "$session" '{"type":"hook_result","lifecycle":"stop","id":"2",
 sf_session_append "$session" '{"type":"assistant","stop":"end","content":[{"type":"text","text":"revised answer"}]}'
 sf_session_append "$session" '{"type":"user","content":[{"type":"text","text":"run the local setup"},{"type":"image","url":"data:image/png;base64,iVBORw0KGgo="}]}'
 sf_session_append "$session" '{"type":"assistant","stop":"tool_calls","content":[{"type":"text","text":"I will inspect it."},{"type":"tool_call","id":"call_6","name":"shell","input":{"command":"inspect"}}],"usage":{"input_tokens":100,"output_tokens":20}}'
-sf_session_append "$session" '{"type":"tool_result","id":"call_6","name":"shell","input":{"command":"inspect"},"exit_code":0,"user_text":"display only","user_preview_lines":2,"model_content":[{"type":"text","text":"inspection"},{"type":"image","url":"data:image/png;base64,iVBORw0KGgo="}]}'
+sf_session_append "$session" '{"type":"tool_result","id":"call_6","exit_code":0,"user_text":"display only","user_preview_lines":2,"model_content":[{"type":"text","text":"inspection"},{"type":"image","url":"data:image/png;base64,iVBORw0KGgo="}]}'
 sf_session_append "$session" '{"type":"hook_result","lifecycle":"post_tool_use","id":"3","model_content":[{"type":"text","text":"inspection constraint"}],"user_text":"display only"}'
 sf_session_append "$session" '{"type":"state_update","name":"inspection","value":"hidden state"}'
 sf_session_append "$session" '{"type":"hook_result","lifecycle":"post_tool_use","id":"4","user_text":"display only"}'
@@ -110,8 +110,7 @@ jq -e -s --argjson request "$request" \
     ["assistant","tool_result","hook_result","assistant","hook_result"] and
   $context.recent_timeline[0].content[1] ==
     {type:"tool_call",id:"call_6",name:"shell",input:{command:"inspect"}} and
-  $context.recent_timeline[1] == {type:"tool_result",id:"call_6",name:"shell",
-    input:{command:"inspect"},exit_code:0,model_content:[
+  $context.recent_timeline[1] == {type:"tool_result",id:"call_6",exit_code:0,model_content:[
       {type:"text",text:"inspection"},{type:"text",text:"[image omitted]"}]} and
   $context.recent_timeline[2] == {type:"hook_result",lifecycle:"post_tool_use",id:"3",
     model_content:[{type:"text",text:"inspection constraint"}]} and
@@ -150,7 +149,7 @@ for batch in settled interrupted; do
     elif .type == "hook_result" and .id == "4" then
       .,
       (if $batch == "settled" then
-        {type:"tool_result",id:"call_6b",name:"shell",input:{command:"inspect more"},
+        {type:"tool_result",id:"call_6b",
           exit_code:0,model_content:[{type:"text",text:"second inspection"}]}
       else
         {type:"error",user_text:"Inspection interrupted."},
@@ -168,8 +167,7 @@ for batch in settled interrupted; do
       $timeline[1].id == "call_6" and
       $timeline[2] == {type:"hook_result",lifecycle:"post_tool_use",id:"3",
         model_content:[{type:"text",text:"inspection constraint"}]} and
-      $timeline[3] == {type:"tool_result",id:"call_6b",name:"shell",
-        input:{command:"inspect more"},exit_code:0,model_content:[{type:"text",text:"second inspection"}]} and
+      $timeline[3] == {type:"tool_result",id:"call_6b",exit_code:0,model_content:[{type:"text",text:"second inspection"}]} and
       all($timeline[]; .type != "user")
     else
       $context.latest_user_message == {type:"user",content:[{type:"text",text:"continue setup"}]} and
@@ -186,7 +184,7 @@ jq -c '
     range(1; 41) as $i | "s\($i)" as $id |
     {type:"assistant",stop:"tool_calls",content:[
       {type:"tool_call",id:$id,name:"shell",input:{command:"step"}}]},
-    {type:"tool_result",id:$id,name:"shell",input:{command:"step"},exit_code:0,
+    {type:"tool_result",id:$id,exit_code:0,
       model_content:[{type:"text",text:("x" * 3000)}]}
   else empty end
 ' "$parent_session" >"$session"
@@ -421,7 +419,7 @@ typeset stop_mode stop_session="$tmp/stop.jsonl"
 session=$stop_session
 jq -c 'select(.type != "hook_result" or .lifecycle != "permission_request")' \
   "$parent_session" >"$session"
-sf_session_append "$session" '{"type":"tool_result","id":"call_7","name":"shell","input":{"command":"setup","request_sandbox_access":{"unrestricted":true,"reason":"needed"}},"exit_code":0,"model_content":[{"type":"text","text":"Setup succeeded."}]}'
+sf_session_append "$session" '{"type":"tool_result","id":"call_7","exit_code":0,"model_content":[{"type":"text","text":"Setup succeeded."}]}'
 sf_session_append "$session" '{"type":"assistant","stop":"end","content":[{"type":"text","text":"Finished the requested setup."}]}'
 assert_canonical_session "$session"
 stop_review() {

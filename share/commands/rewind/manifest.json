@@ -1,1 +1,1 @@
-{"description":"Rewind before a user section or after an agent section (default: last prompt)","arguments":"[N]","user_text":"${output.stderr}"}
+{"description":"Rewind before user record N (default: last prompt)","arguments":"[N]","user_text":"${output.stderr}"}

@@ -48,6 +48,7 @@ shellfish init                    # Write starter config into ~/.shellfish
 shellfish                         # Start a new session
 shellfish --continue              # Reopen the most recent session
 shellfish --resume                # Pick a session from this directory
+shellfish command SESSION fork N  # Branch through record N without running a turn
 shellfish --session PATH          # Open one session directly
 
 shellfish --model MODEL           # Use models/MODEL.jsonc instead of the default
@@ -72,7 +73,7 @@ shellfish run --json --session "$session" "Inspect the tests next"
 
 ## Configuration
 
-Shellfish includes a default agent with bundled prompts, tools, commands, and hooks. See [Setup](docs/CONFIG.md#setup) for editable starter configuration and [Chat controls](docs/CONFIG.md#chat) for editor keys and queued prompts.
+Shellfish includes a default agent with bundled prompts, tools, commands, and hooks. See [Setup](docs/CONFIG.md#setup) for editable starter configuration and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
 
 The Shellfish directory (typically `~/.shellfish/`) holds your editable configuration:
 

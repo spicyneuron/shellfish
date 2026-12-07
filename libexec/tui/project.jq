@@ -58,16 +58,15 @@ def hook_class: if has("model_content") then "context" else "notice" end;
 # The core marks sandbox requests so that no template can hide them. The
 # client draws the badge; an empty template still shows the tool name.
 def result_text:
-  if has("sandbox_access") then .user_text // .name else .user_text // "" end;
+  .user_text // .name // "";
 def badge:
   if .sandbox_access == "session" then "approved for session" else .sandbox_access // "" end;
-# A hook's deny is policy, not failure; commands deny every prompt they handle.
 def failed: if .exit_code != 0 then "1" else "" end;
-def section: [.section // empty | tostring];
+def line: [.record_line // empty | tostring];
 
 def message_actions($role; $text):
   if ($text | test("[^\n]")) then
-    [["message_start", $role] + section, ["message_delta", "0", "text", $text, ""],
+    [["message_start", $role] + line, ["message_delta", "0", "text", $text, ""],
      ["message_end"]]
   else [] end;
 
@@ -85,7 +84,7 @@ def response_actions($drawn):
   . as $response |
   [.content | to_entries[] | select(.value.type | IN("text", "reasoning")) | .key] as $readable |
   ([.content[] | select(.type == "reasoning" and (.text | test("[^\n]")))] | length) as $thoughts |
-  (if $drawn == null then [["message_start", "agent"] + section] else [] end) +
+  (if $drawn == null then [["message_start", "agent"] + line] else [] end) +
   [.content | to_entries[] | . as $block |
     if (.value.type | IN("text", "reasoning")) then
       ($readable | index($block.key)) as $n |
@@ -108,16 +107,17 @@ def record_actions($mode; $window; $drawn):
   elif .type == "user" then
     .content[0].text as $text |
     message_actions("user"; $text) +
-    # Live prompts enter history when submitted.
-    if $mode == "load" and ($text | test("[^\n]")) then [["prompt", $text]] else [] end
+    [["prompt", $text, $mode]]
   elif .type == "error" then
     (.user_text | split("\n")) as $lines |
     [["error", $lines[0], ($lines[1:] | join("\n"))]]
   elif .type == "tool_result" then
-    [["execution_end", .id, "tool", result_text, preview, "", badge, failed] + section]
+    [["execution_end", .id, "tool", result_text, preview, "agent", badge, failed] + line]
   elif .type == "hook_result" then
     [["execution_end", .id, hook_class, result_text, preview,
-      (if has("section") then "agent" elif .lifecycle == "session_start" then "system" else "" end)] + section]
+      (if .lifecycle == "session_start" then "system" else "" end), "", ""] + line]
+  elif .type == "command_context" then
+    [["notice", .user_text, (.record_line // "" | tostring)]]
   elif .type == "session" then
     [.cwd // empty | ["cwd", .]] + commands_actions + details_actions + model_actions +
     if $mode == "load" then message_actions("system"; .profile.system[0].text // "") else [] end
@@ -127,13 +127,13 @@ def record_actions($mode; $window; $drawn):
 
 # $drawn already includes this event.
 def event_actions($window; $drawn):
-  if .type == "_assistant_start" then [["message_start", "agent"] + section]
+  if .type == "_assistant_start" then [["message_start", "agent"] + line]
   elif .type | IN("_assistant_message_delta", "_assistant_reasoning_delta") then
     [["message_delta", ($drawn | length - 1 | tostring), delta_kind, .text, ""]]
   # A tool draft names its tool.
-  elif .type == "_draft" then
+  elif .type == "_execution_start" then
     [["execution_update", .id, (if has("name") then "tool" else "notice" end), result_text,
-      preview, badge] + section]
+      preview, badge]]
   # Bound operation and access separately so neither hides the other.
   elif .type == "_tool_permission_request" then
     (.access.unrestricted // false) as $bypass |
@@ -151,8 +151,8 @@ def event_actions($window; $drawn):
   elif .type == "_tool_permission_update" then
     [["permission_update", .id, .decision, (.timeout | tostring)]]
   elif .type == "_tool_permission_end" then [["permission_end", .id]]
-  elif .type == "_handoff" then [["handoff"] + .argv]
-  elif .type == "_session_update" then commands_actions + model_actions
+  elif .type == "_session_switch" then [["switch", .path] + [.draft // empty]]
+  elif .type == "_notice" then [["notice", .user_text]]
   elif .type == "_session_load" then [["session", .path]]
   else error("unsupported event: " + (.type | tostring))
   end;
@@ -163,7 +163,9 @@ def nul_safe: gsub("\u0000"; "�");
 [inputs | fromjson] |
 reduce .[] as $line (
   {mode: $mode, window: (if $window == "" then null else ($window | tonumber) end),
-   drawn: $drawn, actions: []};
+   drawn: $drawn, line: $line_no, actions: []};
+  ($line.type | startswith("_") | not) as $durable |
+  if $durable and .line != null then .line += 1 else . end |
   . as $state |
   # A live message stays open from its start until a record or a load.
   ($line |
@@ -173,18 +175,21 @@ reduce .[] as $line (
     elif (.type // "" | startswith("_")) and .type != "_session_load" then $state.drawn
     else null end) as $drawn |
   ($line |
-    if (.type // "" | startswith("_")) then event_actions($state.window; $drawn)
-    else record_actions($state.mode; $state.window; $state.drawn) end) as $emitted |
+    if .type == "_assistant_start" and $state.line != null then
+      .record_line = ($state.line + 1) | event_actions($state.window; $drawn)
+    elif $durable | not then event_actions($state.window; $drawn)
+    else .record_line = $state.line | record_actions($state.mode; $state.window; $state.drawn) end) as $emitted |
   .actions += $emitted |
   .drawn = $drawn |
-  if $line.type == "_session_load" then .mode = "load"
-  elif $line.type | IN("session", "_session_update") then
+  if $line.type == "_session_load" then .mode = "load" | .line = 0
+  elif $line.type == "_session_switch" then .line = null | .drawn = null
+  elif $line.type == "session" then
     .window = ($line.model.context_window // null)
   else . end
 ) |
 # The state for the next batch leads, then fields are NUL-joined and each
 # action ends with a record separator.
-([.mode, (.window // "" | tostring), (.drawn | tojson)] | join("\u0000")), "\u001e",
+([.mode, (.window // "" | tostring), (.drawn | tojson), (.line | tojson)] | join("\u0000")), "\u001e",
 (.actions[] |
   if any(.[]; type != "string") then error("invalid action field")
   else ([.[] | nul_safe] | join("\u0000")), "\u001e" end)

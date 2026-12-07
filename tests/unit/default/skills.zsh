@@ -107,63 +107,23 @@ control="$tmp/command.jsonl"
 skill_command() {
   session="$tmp/command-session.jsonl"
   (cd "$project" && sf_test_session "$session")
-  HOME="$home" SHELLFISH_DIR="$config" sf_test_run "$1" "$session" >"$control"
+  HOME="$home" SHELLFISH_DIR="$config" "$ROOT/bin/shellfish" command "$session" skill "$1" >"$control"
 }
-skill_command $'/skill\thidden \n'
+skill_command $'hidden \n'
 jq -e -s '
-  map(.type) == ["session","hook_result"] and .[1].action == "deny" and
+  map(.type) == ["session","command_context"] and
   .[1].user_text == "**Loaded skill** hidden" and
-  (.[1].model_content[0].text | startswith("<context script=\"user_skill\">\n<skill name=\"hidden\"") and
+  (.[1].model_content[0].text | startswith("<skill name=\"hidden\"") and
     contains("# hidden instructions") and (contains("description:") | not))
 ' "$session" >/dev/null || fail '/skill did not stage a user-only skill'
 skill_error() {
   skill_command "$1"
-  jq -e -s --arg message "$2" 'map(.type) == ["session","hook_result"] and .[1].action == "deny" and
-    (.[1].user_text | rtrimstr("\n")) == $message and
-    (.[1] | has("model_content") | not)' "$session" >/dev/null ||
-    fail "/skill did not withhold the prompt and show: $2"
+  jq -e --arg message "$2" '.type == "_notice" and (.user_text | rtrimstr("\n")) == $message' \
+    "$control" >/dev/null || fail "/skill did not show: $2"
 }
-skill_error /skill 'usage: /skill NAME'
-skill_error $'/skill hidden\treview\nthis diff' 'usage: /skill NAME'
-skill_error '/skill missing' 'skill is not available: missing'
-
-# Compaction hands off the next prompt as a draft. Sending it in the compacted
-# session should deliver the staged skill once without rerunning the command.
-(
-  export HOME="$home" SHELLFISH_DIR="$config"
-  sf_test_hook "$tmp/summary-provider" <<'ZSH'
-#!/bin/zsh
-cat >"${0:h}/request.json"
-print -r -- '{"type":"assistant","stop":"end","content":[{"type":"text","text":"Acknowledged."}]}'
-ZSH
-  SF_TEST_PROFILE=$(jq -c --arg hook "$ROOT/share/hooks/autocompact" '.hooks=[$hook]' \
-    <<<"$SF_TEST_PROFILE")
-  SF_TEST_MODEL=$(jq -c --arg provider "$tmp/summary-provider" \
-    '.provider=$provider | .context_window=100' <<<"$SF_TEST_MODEL")
-  session="$tmp/skill-compaction.jsonl"
-  (cd "$project" && sf_test_session "$session")
-  jq -cn '
-    {type:"user",section:1,content:[{type:"text",text:"First task"}]},
-    {type:"assistant",section:2,stop:"end",content:[]},
-    {type:"user",section:3,content:[{type:"text",text:("Recent task " + ("x" * 82000))}]},
-    {type:"assistant",section:4,stop:"end",content:[],usage:{input_tokens:80,output_tokens:2}}
-  ' >>"$session"
-  sf_test_run '/skill hidden' "$session" >"$control"
-  jq -e -s 'map(.type) == ["hook_result"] and .[0].action == "deny"' "$control" >/dev/null ||
-    fail '/skill ran submission hooks or inference'
-
-  prompt='Review this diff'
-  sf_test_run "$prompt" "$session" >"$control"
-  child=$(jq -er --arg prompt "$prompt" \
-    'select(.type == "_handoff" and .argv[-2:] == ["--draft",$prompt]) | .argv[2]' "$control") ||
-    fail 'autocompact did not hand off the next prompt'
-  sf_test_run "$prompt" "$child" >"$control"
-  jq -e --arg prompt "$prompt" '
-    .messages[-1].content | map(.text) | join("") |
-    endswith($prompt) and ([scan("# hidden instructions")] | length == 1)
-  ' "$tmp/summary-provider/request.json" >/dev/null ||
-    fail 'the next prompt did not receive exactly one copy of the staged skill'
-)
+skill_error '' 'usage: /skill NAME'
+skill_error $'hidden\treview\nthis diff' 'usage: /skill NAME'
+skill_error missing 'skill is not available: missing'
 
 # The frozen allowlist applies to the tool from every source.
 SF_TEST_PROFILE=$(jq -c '.config.skills=["shared","personal","hidden","missing","shared"]' \
@@ -185,7 +145,7 @@ for name in config-only hidden skill-creator missing; do
 done
 
 SF_TEST_PROFILE=$(jq -c '.config.skills=[]' <<<"$SF_TEST_PROFILE")
-skill_error '/skill hidden' 'skill is not available: hidden'
+skill_error hidden 'skill is not available: hidden'
 session="$tmp/no-skills.jsonl"
 (cd "$project" && sf_test_session "$session")
 export SHELLFISH_SESSION="$session"

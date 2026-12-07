@@ -2,7 +2,7 @@ emulate -R zsh
 setopt no_aliases no_bg_nice no_multios pipe_fail
 
 # One handler for live and loaded presentation actions. Workflow actions
-# (session, permission, handoff) belong to the controller and never arrive here.
+# (session, permission, switch) belong to the controller and never arrive here.
 sf_tui_action() {
   local type=$1
   shift

@@ -47,12 +47,13 @@ sf_resume_find() {
         --argjson limit "$limit" --args '
         include "lib/profile";
         [inputs | fromjson? // null] as $headers |
+        [$headers[].parent.path | strings] as $superseded |
         [$ARGS.positional | to_entries[] |
           select($headers[.key] |
             type == "object" and .type == "session" and .format_version == 1 and
             (try (.cwd | expand_path(""; $home)) catch null) == $cwd and
             (.model.request.model | type == "string")) |
-          .value] |
+          .value | select(IN($superseded[]) | not)] |
         (if $limit > 0 then .[0:$limit] else . end) |
         (.[] | ., "\u0000"), "ok", "\u0000"
       ' "${candidates[@]}" 2>/dev/null)

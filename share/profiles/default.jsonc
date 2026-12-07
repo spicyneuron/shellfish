@@ -28,7 +28,6 @@
   "commands": [
     "help",
     "new",
-    "resume",
     "fork",
     "rewind",
     "compact",

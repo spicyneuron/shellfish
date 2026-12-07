@@ -6,13 +6,15 @@ source "$SF_ROOT/lib/session.zsh"
 source "$SF_ROOT/lib/profile.zsh"
 source "$SF_ROOT/lib/provider.zsh"
 source "$SF_ROOT/lib/scratch.zsh"
+source "$SF_ROOT/libexec/run/derive.zsh"
 source "$SF_ROOT/libexec/run/hooks.zsh"
 source "$SF_ROOT/libexec/run/tools.zsh"
 source "$SF_ROOT/libexec/run/sandbox.zsh"
+source "$SF_ROOT/libexec/run/input.zsh"
 
 typeset -gA SF_RUN=(
   answer '' assistant '' jsonl 0 permission_count 0 signal_status 0
-  commands '[]' hook_id 1 hooks '[]' lifecycles '' tools '[]' write_failed 0
+  turn_id 1 hook_id 1 hooks '[]' lifecycles '' tools '[]' write_failed 0
 )
 
 # The log's next effect and what that effect needs, from one reduction.
@@ -45,36 +47,11 @@ sf_run_emit() {
 sf_run_append() {
   local session=$1 record=$2
   (( ! SF_RUN[write_failed] )) || { sf_fail 'session writing has stopped'; return; }
-  if [[ -n ${3-} ]]; then
-    record=$(jq -ce --argjson section "$3" '. + {section:$section}' <<<"$record") ||
-      { sf_fail 'cannot assign section'; return; }
-  fi
   if ! sf_session_append "$session" "$record"; then
     SF_RUN[write_failed]=1
     return 1
   fi
   sf_run_emit "$record" || { sf_fail 'cannot emit session record'; return; }
-}
-
-sf_run_section() {
-  (( SF_RUN[next_section] <= 999999999 )) || { sf_fail 'section IDs exhausted'; return; }
-  REPLY=$SF_RUN[next_section]
-  (( SF_RUN[next_section] += 1 ))
-}
-
-sf_run_assistant_emit() {
-  local event=$1
-  if [[ $event == '{"type":"_assistant_start"}' ]]; then
-    event="{\"type\":\"_assistant_start\",\"section\":$SF_RUN[agent_section]}"
-  fi
-  sf_run_emit "$event"
-}
-
-sf_run_update() {
-  local session=$1 config=$2
-  sf_session_update "$session" "$config" || return
-  sf_run_emit "$(jq -c '{type:"_session_update"} + .' <<<"$config")" ||
-    { sf_fail 'cannot emit session update'; return; }
 }
 
 typeset -gr SF_RUN_REDUCTIONS=$(<"$SF_ROOT/libexec/run/turn.jq")
@@ -92,8 +69,8 @@ sf_run_reduce() {
 # Reduce the log to its next effect. Before the turn, BODY reads what opening needs.
 sf_run_step() {
   local session=$1
-  local body=${2:-'($log | session_records) as $r | step($r; $share; $home; $tools; $max_capture)'}
-  sf_run_reduce "$body" --rawfile log "$session" ||
+  local body=${2:-'($log | session_records) as $r | step($r; $share; $home; $tools; $max_capture; $turn)'}
+  sf_run_reduce "$body" --rawfile log "$session" --argjson turn "$SF_RUN[turn_id]" ||
     { sf_fail "cannot read session: $session"; return; }
   SF_RUN_STEP=( "${reply[@]}" )
 }
@@ -105,9 +82,9 @@ sf_run_settle() {
   local session=$1 message=$2 reason=$3 record
   sf_run_reduce '
     settle($log; $share; $home; $tools; $max_capture; $active; $ARGS.positional;
-      $section; $reason; $message)
+      $reason; $message)
   ' --rawfile log "$session" --argjson active "${${SF_COMPONENT[values]:+true}:-false}" \
-    --argjson section "${SF_RUN[agent_section]:-0}" --arg reason "$reason" --arg message "$message" \
+    --arg reason "$reason" --arg message "$message" \
     --jsonargs "${SF_PROVIDER_PARTIAL_EVENTS[@]}" ||
     { sf_fail 'cannot settle the turn'; return; }
   for record in "${reply[@]}"; do
@@ -116,7 +93,6 @@ sf_run_settle() {
 }
 
 # Component manifests are read once per run, so edits apply to the next.
-# Commands run at user_prompt_submit. Every component reads the profile config.
 sf_run_components() {
   local profile=$1
   sf_profile_components "$profile" || return
@@ -125,14 +101,14 @@ sf_run_components() {
     ($components | to_entries[] | entry(.key; .value | tojson)),
     entry("config"; $profile.config // {} | tojson),
     entry("lifecycles"; $components |
-      [.hooks[].manifest.on] + if .commands == [] then [] else ["user_prompt_submit"] end |
+      [.hooks[].manifest.on] |
       unique | join(" ")),
     ("ok" | field)
   ' || { sf_fail 'cannot prepare components'; return; }
   SF_RUN+=( "${reply[@]}" )
 }
 
-sf_run_open() {
+sf_run_inspect() {
   local session=$1
   integer catalog_ready=${2:-0}
   [[ $session == /* && -f $session && ! -L $session && -r $session ]] || {
@@ -146,19 +122,14 @@ sf_run_open() {
   SF_RUN[user_approval_timeout]=$SF_RUN_STEP[user_approval_timeout]
   SF_RUN[turn_id]=$SF_RUN_STEP[turn_id]
   SF_RUN[hook_id]=$SF_RUN_STEP[hook_id]
-  SF_RUN[next_section]=$SF_RUN_STEP[next_section]
-  SF_RUN[agent_section]=0
   if (( ! catalog_ready )); then
     sf_run_components "$SF_RUN[profile]" || return
   fi
-  [[ $SF_RUN_STEP[pending] == true ]] || return 0
-  SF_RUN[agent_section]=$SF_RUN_STEP[agent_section]
-  if (( ! SF_RUN[agent_section] )); then
-    sf_run_section || return
-    SF_RUN[agent_section]=$REPLY
-  fi
-  sf_run_settle "$session" 'Turn interrupted.' 'tool call outcome unknown' || return
-  SF_RUN[agent_section]=0
+}
+
+sf_run_recover() {
+  [[ $SF_RUN_STEP[pending] != true ]] ||
+    sf_run_settle "$1" 'Turn interrupted.' 'tool call outcome unknown'
 }
 
 sf_run_interrupt() {
@@ -178,13 +149,17 @@ sf_run_status() {
 }
 
 sf_run_turn() {
-  local user_record=$1 session=$2 prompt=$3 config context_command
+  local user_record=$1 prompt=$2
   local id name authorization outcome message failure='' turn_state
   local -A hook_result completed
-  integer begun=0 run_status catalog_ready=${4:-0}
+  local -a steering=()
+  integer input_closed=$(( ! SF_RUN[jsonl] )) requests=0
+  integer begun=0 run_status catalog_ready=${3:-0}
 
   {
-    sf_run_open "$session" $catalog_ready || { print -r -u2 -- "$SF_ERROR"; return 1; }
+    sf_run_inspect "$session" $catalog_ready && sf_run_recover "$session" || {
+      print -r -u2 -- "$SF_ERROR"; return 1
+    }
     begun=1
     [[ -d $SF_RUN[cwd] && -x $SF_RUN[cwd] ]] ||
       failure="session working directory is unavailable: $SF_RUN[cwd]"
@@ -202,66 +177,41 @@ sf_run_turn() {
     fi
     if [[ -z $failure ]]; then
       case $hook_result[action] in
-        handoff)
-          if sf_run_emit "$(jq -cn --argjson argv "$hook_result[payload]" '{type:"_handoff",argv:$argv}')"; then
-            return 0
-          fi
-          failure='cannot emit handoff'
-          ;;
-        session_update)
-          config=$(jq -cn --argjson profile "$hook_result[payload]" \
-            --argjson model "$SF_RUN[model]" '{profile:$profile,model:$model}') ||
-            failure='invalid session update'
-          if [[ -z $failure ]]; then
-            sf_run_update "$session" "$config" && return 0
-            failure=$SF_ERROR
-          fi
+        switch)
+          sf_run_switch "$hook_result[path]" && sf_run_recover "$session" || failure=$SF_ERROR
           ;;
         deny) return 0 ;;
       esac
     fi
     if [[ -z $failure ]]; then
-      if sf_run_section; then
-        sf_run_append "$session" "$user_record" "$REPLY" || failure=$SF_ERROR
-      else
-        failure=$SF_ERROR
-      fi
+      sf_run_append "$session" "$user_record" || failure=$SF_ERROR
     fi
     while [[ -z $failure ]] && (( ! SF_RUN[signal_status] )); do
       sf_run_step "$session" || { failure=$SF_ERROR; break; }
+      if (( requests )) && [[ $SF_RUN_STEP[next] != tool ]]; then
+        if sf_run_steering "$session"; then
+          (( ! REPLY )) || continue
+        else
+          failure=$SF_ERROR
+          break
+        fi
+      fi
       case $SF_RUN_STEP[next] in
         request)
-          if (( SF_RUN_STEP[requests] >= SF_RUN[max_requests] )); then
+          if (( requests >= SF_RUN[max_requests] )); then
             failure="provider request limit reached: $SF_RUN[max_requests]"
             break
           fi
           SF_PROVIDER_PLAN=( request "$SF_RUN_STEP[request]"
             command "$SF_RUN_STEP[provider]/run" cwd "$SF_RUN[cwd]" )
-          context_command=$SF_RUN_STEP[provider]/context_window
-          if (( SF_RUN_STEP[requests] == 0 )) && [[ $SF_RUN_STEP[context_window] != true &&
-              -f $context_command && -x $context_command ]]; then
-            sf_provider_context_window "$context_command" "$SF_RUN[max_capture]" ||
-              { sf_run_status $? "$SF_ERROR"; break; }
-            SF_RUN[model]=$(jq -c --argjson window "$REPLY" \
-              '.context_window=$window' <<<"$SF_RUN[model]") &&
-              config=$(jq -cn --argjson profile "$SF_RUN[profile]" --argjson model "$SF_RUN[model]" \
-                '{profile:$profile,model:$model}') || {
-              failure='cannot update model context window'
-              break
-            }
-            sf_run_update "$session" "$config" || { failure=$SF_ERROR; break; }
-          fi
-          if (( ! SF_RUN[agent_section] )); then
-            sf_run_section || { failure=$SF_ERROR; break; }
-            SF_RUN[agent_section]=$REPLY
-          fi
-          sf_provider_run sf_run_assistant_emit || {
+          (( ++requests ))
+          sf_provider_run sf_run_emit || {
             run_status=$?
             (( ! SF_RUN[signal_status] )) || run_status=$SF_RUN[signal_status]
             sf_run_status $run_status "$SF_ERROR"
             break
           }
-          sf_run_append "$session" "$REPLY" "$SF_RUN[agent_section]" || { failure=$SF_ERROR; break; }
+          sf_run_append "$session" "$REPLY" || { failure=$SF_ERROR; break; }
           ;;
         tool)
           SF_TOOL_PLAN=( "${(@kv)SF_RUN_STEP}" )
@@ -283,6 +233,10 @@ sf_run_turn() {
             else
               sf_run_authorize "$session" "$turn_state" || { failure=$SF_ERROR; break; }
               authorization=$reply[1]
+              if [[ -n $SF_TOOL_PLAN[config] ]]; then
+                sf_run_derive "$session" "$(wc -l <"$session")" "$session" "$SF_TOOL_PLAN[config]" &&
+                  sf_run_switch "$REPLY" || { failure=$SF_ERROR; break; }
+              fi
               if [[ $authorization == denied ]]; then
                 outcome=$reply[2]
               fi
@@ -312,7 +266,7 @@ sf_run_turn() {
         user)
           # The latest response called no tools, so stop hooks may continue it.
           sf_run_hooks "$session" stop "$SF_RUN_STEP[text]" "$turn_state" \
-            "$SF_RUN_STEP[requests]" || { failure=$SF_ERROR; break; }
+            "$requests" || { failure=$SF_ERROR; break; }
           hook_result=( "${reply[@]}" )
           [[ $hook_result[action] != deny ]] || continue
           SF_RUN[answer]=$SF_RUN_STEP[text]

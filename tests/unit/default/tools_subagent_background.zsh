@@ -20,7 +20,7 @@ background_child="$tmp/.subagent-$background_id.jsonl"
 jq -e -s --arg id "$background_id" '
   ([.[] | select(.type == "state_update" and .name == ("subagents/" + $id)) |
     .value]) == [true] and
-  ([.[] | select(.type == "tool_result" and .name == "subagent")] | last |
+  ([.[] | select(.type == "tool_result")] | last |
     .model_content[0].text | fromjson) == {agent_id:$id,working:true,settled:false}
 ' "$background_parent" >/dev/null || fail 'background start result is wrong'
   jq -e -s 'any(.[]; .type == "assistant") | not' "$background_child" >/dev/null ||
@@ -60,7 +60,7 @@ jq -e -s --arg id "$background_id" '
   sf_test_run 'inspect child' "$background_parent" >"$stream" ||
     fail 'settled background inspection failed'
   jq -e -s '
-    [.[] | select(.type == "tool_result" and .name == "subagent")] | last |
+    [.[] | select(.type == "tool_result")] | last |
       .model_content[0].text | fromjson |
       .working == false and .settled == true and .answer == "child answer"
   ' "$background_parent" >/dev/null || fail 'settled background inspection is wrong'
@@ -70,7 +70,7 @@ jq -e -s --arg id "$background_id" '
   jq -e -s --arg id "$background_id" '
     ([.[] | select(.type == "state_update" and .name == ("subagents/" + $id)) |
       .value]) == [true] and
-    ([.[] | select(.type == "tool_result" and .name == "subagent")] | last |
+    ([.[] | select(.type == "tool_result")] | last |
       .model_content[0].text | fromjson) == {agent_id:$id,working:true,settled:false}
   ' "$background_parent" >/dev/null || fail 'background continuation result is wrong'
   if print -r -- "{\"operation\":\"continue\",\"agent_id\":\"$background_id\",\"task\":\"overlap\"}" |
@@ -89,7 +89,7 @@ jq -e -s --arg id "$background_id" '
   sf_test_run 'inspect child' "$background_parent" >"$stream" ||
     fail 'background continuation inspection failed'
   jq -e -s '
-    [.[] | select(.type == "tool_result" and .name == "subagent")] | last |
+    [.[] | select(.type == "tool_result")] | last |
       .model_content[0].text | fromjson | .settled == true
   ' "$background_parent" >/dev/null || fail 'background continuation did not settle'
 fi

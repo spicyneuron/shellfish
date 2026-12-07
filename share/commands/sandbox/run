@@ -5,7 +5,7 @@ setopt extended_glob no_aliases no_multios pipe_fail
 
 typeset body tool operation candidate value header grants updated profile
 typeset grant resolved matched=''
-typeset action access label message user section field
+typeset action access label message user group field
 typeset usage='usage: /sandbox [TOOL [{+read|+write|+domain|-read|-write|-domain} VALUE]]'
 body=$(cat)
 body=${body##[[:space:]]#}
@@ -54,9 +54,9 @@ case $operation in
 esac
 label=${access%s}
 case $access in
-  read) section=filesystem; field=allowRead ;;
-  write) section=filesystem; field=allowWrite ;;
-  domains) section=network; field=allowedDomains ;;
+  read) group=filesystem; field=allowRead ;;
+  write) group=filesystem; field=allowWrite ;;
+  domains) group=network; field=allowedDomains ;;
 esac
 [[ -n $candidate ]] || {
   print -u2 -r -- "$usage"
@@ -67,8 +67,8 @@ jq -e '.profile.sandbox.enabled' <<<"$header" >/dev/null || {
   print -u2 -r -- 'session sandbox is disabled'
   exit 0
 }
-grants=$(jq -ce --arg tool "$tool" --arg section "$section" --arg field "$field" \
-  '.profile.sandbox.tools[$tool][$section][$field] // [] | select(type == "array")' \
+grants=$(jq -ce --arg tool "$tool" --arg group "$group" --arg field "$field" \
+  '.profile.sandbox.tools[$tool][$group][$field] // [] | select(type == "array")' \
   <<<"$header") || exit 1
 
 if [[ $access == domains ]]; then
@@ -128,8 +128,8 @@ fi
 updated=$(jq -c --arg action "$action" --arg value "$value" --arg matched "$matched" '
   if $action == "add" then . + [$value] else map(select(. != $matched)) end
 ' <<<"$grants") || exit 1
-profile=$(jq -c --arg tool "$tool" --arg section "$section" --arg field "$field" --argjson grants "$updated" '
-  .profile | .sandbox.tools[$tool][$section][$field]=$grants
+profile=$(jq -c --arg tool "$tool" --arg group "$group" --arg field "$field" --argjson grants "$updated" '
+  .profile | .sandbox.tools[$tool][$group][$field]=$grants
 ' <<<"$header") || exit 1
 if [[ $action == add ]]; then
   message="The user added a session sandbox $label grant for $tool: $value"
@@ -138,6 +138,6 @@ else
   message="The user removed a session sandbox $label grant for $tool: $value"
   user="**Sandbox** $tool $label grant removed"
 fi
-jq -cn --argjson profile "$profile" '{action:"session_update",profile:$profile}' >&3 || exit 1
+jq -cn --argjson profile "$profile" '{profile:$profile}' >&3 || exit 1
 print -rn -- "$message"
 print -rnu2 -- "$user"$'\n'"$value"

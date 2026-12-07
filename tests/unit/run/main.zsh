@@ -198,7 +198,7 @@ print -r -- "$image_record" |
   zsh -f "$entry" run --jsonl --session "$stream_session" >/dev/null ||
   fail 'JSONL run rejected an image prompt'
 jq -es --argjson record "$image_record" \
-  '[.[] | select(.type == "user")] | last | del(.section) == $record' "$stream_session" >/dev/null ||
+  '[.[] | select(.type == "user")] | last | . == $record' "$stream_session" >/dev/null ||
   fail 'the image prompt was not persisted exactly'
 jq -e '.messages[-1].content ==
   [{type:"text",text:"look"},{type:"image",url:"data:image/png;base64,iVBORw0KGgo="}]' \
@@ -229,7 +229,7 @@ jq -cn '{type:"user",content:[{type:"text",text:("é" * 600)}]}' |
   zsh -f "$entry" run --jsonl --session "$stream_session" >/dev/null 2>&1 &&
   fail 'run measured the content limit in characters'
 
-# Context discovery replaces the complete frozen profile before inference.
+# Context discovery is frozen in the header before inference.
 typeset context_provider="$tmp/context-provider"
 typeset context_session="$tmp/context.jsonl" context_stream="$tmp/context.stream"
 mkdir "$context_provider"
@@ -251,9 +251,9 @@ print -r -- '{"type":"user","content":[{"type":"text","text":"context"}]}' |
   fail 'context discovery run failed'
 jq -eRn '
   [inputs | fromjson] as $events |
-  ($events | map(.type) | index("_session_update")) as $update |
+  ($events | map(.type) | index("session")) as $header |
   ($events | map(.type) | index("_assistant_start")) as $start |
-  $update < $start and $events[$update].model.context_window == 4321
+  $header < $start and $events[$header].model.context_window == 4321
 ' <"$context_stream" >/dev/null || fail 'context discovery emitted the wrong order'
 head -n 1 "$context_session" | jq -e \
   '.model.context_window == 4321' >/dev/null ||

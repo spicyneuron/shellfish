@@ -8,14 +8,13 @@ source "${0:A:h:h:h}/_helpers.zsh"
 sf_test_source libexec/tui/render/view.zsh libexec/tui/project.zsh
 
 typeset header=$(head -n 1 "$SF_TEST_SESSIONS/complete.jsonl")
-typeset update=$(jq -c '{type:"_session_update",profile,model:(.model | .context_window = 200)}' \
-  <<<"$header")
 
 # Join one action per line for comparison; a trailing empty field shows as "|".
 actions() { print -rl -- ${(@)${(@)SF_TUI_ACTIONS//$'\0'/ | }% } }
 
 project() {
   local mode=$1
+  SF_TUI_PROJECT_LINE=null
   shift
   sf_tui_project "$mode" "$@" || fail "the projector rejected: $*"
   REPLY=$(actions)
@@ -91,7 +90,7 @@ message_end
 message_start | user
 message_delta | 0 | text | Hello |
 message_end
-prompt | Hello' "$REPLY"
+prompt | Hello | load' "$REPLY"
 project live "$briefed" '{"type":"user","content":[{"type":"text","text":"Hello"}]}'
 assert_equal 'cwd | /fixture
 commands
@@ -99,30 +98,31 @@ details |  |  |  |  |  |
 identity | test/fake-model
 message_start | user
 message_delta | 0 | text | Hello |
-message_end' "$REPLY"
+message_end
+prompt | Hello | live' "$REPLY"
 
 # Tool calls update one execution and settle it with their own preview hints.
 project live \
-  '{"type":"_draft","id":"call_1","name":"shell","user_text":"shell · make test","user_preview_lines":2}' \
-  '{"type":"tool_result","id":"call_1","name":"shell","input":{"command":"make test"},"exit_code":0,"user_text":"shell · make test\nok","model_content":[{"type":"text","text":"ok"}],"user_preview_lines":"full"}'
+  '{"type":"_execution_start","id":"call_1","name":"shell","user_text":"shell · make test","user_preview_lines":2}' \
+  '{"type":"tool_result","id":"call_1","exit_code":0,"user_text":"shell · make test\nok","model_content":[{"type":"text","text":"ok"}],"user_preview_lines":"full"}'
 assert_equal 'execution_update | call_1 | tool | shell · make test | 2 |
 execution_end | call_1 | tool | shell · make test
-ok | full |  |  |' "$REPLY"
+ok | full | agent |  |' "$REPLY"
 
 # No template can hide a sandbox request or its outcome.
 project live \
-  '{"type":"_draft","id":"call_2","name":"shell","sandbox_access":"requested"}' \
-  '{"type":"_draft","id":"call_2","name":"shell","sandbox_access":"approved"}' \
-  '{"type":"tool_result","id":"call_2","name":"shell","input":{},"exit_code":0,"sandbox_access":"approved"}'
+  '{"type":"_execution_start","id":"call_2","name":"shell","sandbox_access":"requested"}' \
+  '{"type":"_execution_start","id":"call_2","name":"shell","sandbox_access":"approved"}' \
+  '{"type":"tool_result","id":"call_2","user_text":"shell","exit_code":0,"sandbox_access":"approved"}'
 assert_equal 'execution_update | call_2 | tool | shell | default | requested
 execution_update | call_2 | tool | shell | default | approved
-execution_end | call_2 | tool | shell | default |  | approved |' "$REPLY"
+execution_end | call_2 | tool | shell | default | agent | approved |' "$REPLY"
 project load \
-  '{"type":"tool_result","id":"call_2","name":"shell","input":{},"exit_code":126,"sandbox_access":"denied"}'
-assert_equal 'execution_end | call_2 | tool | shell | default |  | denied | 1' "$REPLY"
+  '{"type":"tool_result","id":"call_2","user_text":"shell","exit_code":126,"sandbox_access":"denied"}'
+assert_equal 'execution_end | call_2 | tool | shell | default | agent | denied | 1' "$REPLY"
 project load \
-  '{"type":"tool_result","id":"call_2","name":"shell","input":{},"exit_code":0,"sandbox_access":"session"}'
-assert_equal 'execution_end | call_2 | tool | shell | default |  | approved for session |' "$REPLY"
+  '{"type":"tool_result","id":"call_2","user_text":"shell","exit_code":0,"sandbox_access":"session"}'
+assert_equal 'execution_end | call_2 | tool | shell | default | agent | approved for session |' "$REPLY"
 
 # A request shows its operation separately from the requested access.
 project live \
@@ -135,22 +135,22 @@ domains example.com | look | 120 | listed' "$REPLY"
 
 # Normal tool execution carries no sandbox badge.
 project live \
-  '{"type":"_draft","id":"call_3","name":"skill","user_text":"Skill code-principles"}' \
-  '{"type":"tool_result","id":"call_3","name":"skill","input":{"name":"code-principles"},"exit_code":0,"user_text":"Skill code-principles"}'
+  '{"type":"_execution_start","id":"call_3","name":"skill","user_text":"Skill code-principles"}' \
+  '{"type":"tool_result","id":"call_3","exit_code":0,"user_text":"Skill code-principles"}'
 assert_equal 'execution_update | call_3 | tool | Skill code-principles | default |
-execution_end | call_3 | tool | Skill code-principles | default |  |  |' "$REPLY"
+execution_end | call_3 | tool | Skill code-principles | default | agent |  |' "$REPLY"
 
 # Hook context is reference material; a hook notice speaks only to the reader.
 # Drafts and results carry their own preview hints.
 project live \
-  '{"type":"_draft","lifecycle":"pre_tool_use","id":"1","user_text":"guard · checking","user_preview_lines":1}' \
+  '{"type":"_execution_start","lifecycle":"pre_tool_use","id":"1","user_text":"guard · checking","user_preview_lines":1}' \
   '{"type":"hook_result","lifecycle":"pre_tool_use","id":"1","user_text":"guard · ok","user_preview_lines":"full"}' \
   '{"type":"hook_result","lifecycle":"session_start","id":"2","user_text":"project · read","model_content":[{"type":"text","text":"context"}]}' \
   '{"type":"hook_result","lifecycle":"session_start","id":"3","model_content":[{"type":"text","text":"Git branch: main"}]}'
 assert_equal 'execution_update | 1 | notice | guard · checking | 1 |
-execution_end | 1 | notice | guard · ok | full |
-execution_end | 2 | context | project · read | default | system
-execution_end | 3 | context |  | default | system' "$REPLY"
+execution_end | 1 | notice | guard · ok | full |  |  |
+execution_end | 2 | context | project · read | default | system |  |
+execution_end | 3 | context |  | default | system |  |' "$REPLY"
 
 # Hook headings follow their lifecycle, live or on replay.
 project load \
@@ -158,21 +158,21 @@ project load \
   '{"type":"hook_result","lifecycle":"user_prompt_submit","id":"2","model_content":[{"type":"text","text":"prompt"}]}' \
   '{"type":"hook_result","lifecycle":"pre_tool_use","id":"3","model_content":[{"type":"text","text":"before"}]}' \
   '{"type":"hook_result","lifecycle":"stop","id":"4","model_content":[{"type":"text","text":"later"}]}'
-assert_equal 'execution_end | 1 | context |  | default | system
-execution_end | 2 | context |  | default |
-execution_end | 3 | context |  | default |
-execution_end | 4 | context |  | default |' "$REPLY"
+assert_equal 'execution_end | 1 | context |  | default | system |  |
+execution_end | 2 | context |  | default |  |  |
+execution_end | 3 | context |  | default |  |  |
+execution_end | 4 | context |  | default |  |  |' "$REPLY"
 project load \
   '{"type":"hook_result","lifecycle":"session_start","id":"5","user_text":"startup notice"}'
-assert_equal 'execution_end | 5 | notice | startup notice | default | system' "$REPLY"
+assert_equal 'execution_end | 5 | notice | startup notice | default | system |  |' "$REPLY"
 project load \
   '{"type":"hook_result","lifecycle":"session_start","id":"6","user_text":"reference image","model_content":[{"type":"image","url":"data:image/png;base64,iVBORw0KGgo="}]}'
-assert_equal 'execution_end | 6 | context | reference image | default | system' "$REPLY"
+assert_equal 'execution_end | 6 | context | reference image | default | system |  |' "$REPLY"
 
 # A command denies the prompt it handles; that is not a failure.
 project load \
   '{"type":"hook_result","lifecycle":"user_prompt_submit","id":"6","user_text":"**Shell** pwd","action":"deny"}'
-assert_equal 'execution_end | 6 | notice | **Shell** pwd | default |' "$REPLY"
+assert_equal 'execution_end | 6 | notice | **Shell** pwd | default |  |  |' "$REPLY"
 
 # Permissions show the tool name, raw input, and configured timeout.
 project live \
@@ -203,9 +203,7 @@ assert_equal 'cwd | /fixture
 commands
 details |  |  |  |  |  |
 identity | test/fake-model' "$REPLY"
-project live "$update"
-assert_equal 'commands
-identity | test/fake-model' "$REPLY"
+project load "$(jq -c '.model.context_window=200' <<<"$header")"
 project live '{"type":"_assistant_start"}' \
   '{"type":"assistant","stop":"end","content":[],"usage":{"input_tokens":75,"cached_tokens":15,"output_tokens":5}}'
 assert_equal 'message_start | agent
@@ -228,9 +226,9 @@ identity | test/fake-model' "$REPLY"
 project load '{"type":"_session_load","path":"/sessions/live.jsonl"}'
 assert_equal 'session | /sessions/live.jsonl' "$REPLY"
 
-# A handoff carries its argument vector.
-project live '{"type":"_handoff","argv":["shellfish","--clear"]}'
-assert_equal 'handoff | shellfish | --clear' "$REPLY"
+# A switch names one session file and can supply a draft.
+project live '{"type":"_session_switch","path":"/sessions/child.jsonl","draft":"Try again"}'
+assert_equal 'switch | /sessions/child.jsonl | Try again' "$REPLY"
 
 # A loaded tool call carries ordering only, so the renderer can close the
 # block before it.
@@ -256,35 +254,10 @@ sf_tui_project live 'not json' || project_status=$?
 assert_equal 1 "$project_status"
 assert_equal 0 "${#SF_TUI_ACTIONS}"
 
-# Copy targets and headings use the same IDs, even around empty replies and notices.
-sf_test_tmp projection-sections
-sf_test_source libexec/tui/render/main.zsh
-typeset -a numbered=(
-  '{"type":"user","section":1,"content":[{"type":"text","text":"first"}]}'
-  '{"type":"assistant","section":2,"stop":"end","content":[]}'
-  '{"type":"hook_result","lifecycle":"user_prompt_submit","id":"1","user_text":"Help notice"}'
-  '{"type":"user","section":10,"content":[{"type":"text","text":"second"}]}'
-  '{"type":"assistant","section":12,"stop":"end","content":[{"type":"text","text":"answer"}]}'
-)
-{ head -n 1 "$SF_TEST_SESSIONS/complete.jsonl"; print -rl -- "${numbered[@]}"; } >"$tmp/numbered.jsonl"
-assert_canonical_session "$tmp/numbered.jsonl"
-sf_tui_reset
-typeset -gi COLUMNS=80
-project load "${numbered[@]}"
-typeset action
-typeset -a fields
-for action in "${SF_TUI_ACTIONS[@]}"; do
-  fields=( "${(@ps:\0:)action}" )
-  [[ $fields[1] == prompt ]] || sf_tui_action "${fields[@]}"
-done
-sf_tui_transcript 79 50
-[[ $SF_TUI_VIEWPORT_TEXT == *' 1 ─'*' 10 ─'*' 12 ─'*answer* &&
-   $SF_TUI_VIEWPORT_TEXT != *' 2 ─'* ]] || fail 'headings renumbered core sections' "$SF_TUI_VIEWPORT_TEXT"
-mkdir "$tmp/bin"
-print -rl -- '#!/bin/sh' 'cat >"$COPY_TARGET"' >"$tmp/bin/pbcopy"
-chmod +x "$tmp/bin/pbcopy"
-print -rn -- 12 | COPY_TARGET="$tmp/copied" PATH="$tmp/bin:$PATH" \
-  SHELLFISH_SESSION="$tmp/numbered.jsonl" "$ROOT/share/commands/copy/run" 2>"$tmp/copy.err"
-assert_equal answer "$(<"$tmp/copied")"
-
+# Hidden records still count toward visible headings.
+SF_TUI_PROJECT_LINE=0
+sf_tui_project load "$header" \
+  '{"type":"state_update","name":"probe","value":true}' \
+  '{"type":"user","content":[{"type":"text","text":"numbered"}]}' || fail 'could not project record numbers'
+[[ $(actions) == *'message_start | user | 3'* ]] || fail 'heading did not use the file line'
 print -r -- ok

@@ -6,24 +6,22 @@ zmodload -F zsh/files b:zf_rm
 (( $+functions[sf_scratch] )) || source "$SF_ROOT/lib/scratch.zsh"
 (( $+functions[sf_run_component_begin] )) || source "$SF_ROOT/libexec/run/component.zsh"
 
-# Model, command catalog and arguments, a usage result for missing or
-# unexpected arguments, then directory, capture limit, draft and
-# component for each hook. An unmatched hook has no capture limit.
+# Plan the matching lifecycle hooks.
 sf_run_hook_project() {
   local lifecycle=$1 input=$2
   sf_jq_fields -rn --argjson model "$SF_RUN[model]" --argjson hooks "$SF_RUN[hooks]" \
-    --argjson commands "$SF_RUN[commands]" --arg lifecycle "$lifecycle" --arg input "$input" \
-    --argjson max_capture "$SF_RUN[max_capture]" --arg id "$SF_RUN[hook_id]" '
+    --arg lifecycle "$lifecycle" --arg input "$input" \
+    --argjson max_capture "$SF_RUN[max_capture]" '
       include "lib/fields";
       include "lib/profile";
       def planned($input):
         .command[:-4] as $directory | .manifest as $manifest |
         if $manifest.match == null or ($input | test($manifest.match.pattern)) then
-          # The script name is the path below hooks/ or commands/, as profiles write it.
+          # Use the configured hook name in model context.
           {template:$manifest.user_text, input:$input,
            script:($directory |
-             if test("/(hooks|commands)/") then sub(".*/(hooks|commands)/"; "") else split("/") | last end),
-           draft:({type:"_draft",lifecycle:$lifecycle,
+             if test("/hooks/") then sub(".*/hooks/"; "") else split("/") | last end),
+           draft:({type:"_execution_start",lifecycle:$lifecycle,
              user_text:render_template($manifest.user_text; {input:$input})} +
              ($manifest | with_entries(select(.key == "user_preview_lines")))),
            max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024
@@ -32,27 +30,7 @@ sf_run_hook_project() {
            (.draft | if .user_text == "" then "" else tojson end), tojson]
         else [$directory, "", "", ""] end | .[] | field;
       ($model.request.model | field),
-      # A name ends at whitespace or the end of the prompt.
-      ([if $lifecycle == "user_prompt_submit" then first($commands[] | . as $component |
-        (.name, .manifest.aliases[]?) | ("/" + .) as $prefix |
-        $input[$prefix | length:] as $rest |
-        select(($input | startswith($prefix)) and ($rest == "" or ($rest | test("^[[:space:]]")))) |
-        [$component, ($rest | sub("^[[:space:]]+"; ""))]) else empty end] | first) as $command |
-      if $command == null then
-        ("" | field), ("" | field), ("" | field),
-        ($hooks[] | select(.manifest.on == $lifecycle) | planned($input))
-      else
-        ([$commands[] | {name} + (.manifest |
-          {aliases, arguments, description} | with_entries(select(.value != null)))] | tojson | field),
-        ($command[1] | field),
-        $command[0].manifest as $manifest |
-        if ($manifest.arguments == null and $command[1] != "") or
-           ($manifest.requires_arguments and $command[1] == "") then
-          ({type:"hook_result", id:$id, lifecycle:$lifecycle, action:"deny",
-            user_text:("usage: /" + $command[0].name +
-              (if $manifest.arguments then " " + $manifest.arguments else "" end))} | tojson | field)
-        else ("" | field), ($command[0] | planned($command[1])) end
-      end,
+      ($hooks[] | select(.manifest.on == $lifecycle) | planned($input)),
       ("ok" | field)
     '
 }
@@ -60,7 +38,7 @@ sf_run_hook_project() {
 # The last action wins. It is validated when the hook settles.
 sf_run_hook_line() {
   local line
-  sf_run_component_line "$1" action argv profile reason content || return
+  sf_run_component_line "$1" action path reason content || return
   [[ -n $REPLY ]] || return 0
   line=$REPLY
   if [[ $(jq 'has("content")' <<<"$line") == true ]]; then
@@ -74,20 +52,17 @@ sf_run_hook_complete() {
   local lifecycle=$1 outcome=$2 command=$3
   local -A settled
   print -rl -- "$outcome" "${content[@]}" | sf_jq_fields -cs --argjson component "$SF_COMPONENT[values]" \
-    --argjson control "$control" --arg lifecycle "$lifecycle" --arg id "$SF_RUN[hook_id]" \
-    --argjson section "${SF_RUN[agent_section]:-0}" '
+    --argjson control "$control" --arg lifecycle "$lifecycle" --arg id "$SF_RUN[hook_id]" '
     include "lib/fields";
     include "lib/session";
     include "lib/profile";
     .[0] as $outcome | .[1:] as $content |
-    ({user_prompt_submit:["deny","handoff","session_update"],
+    ({user_prompt_submit:["deny","switch"],
       permission_request:["approve","deny"],pre_tool_use:["deny"],
       stop:["deny"]}[$lifecycle] // []) as $actions |
     if $control == {} or ($control | (.action | IN($actions[])) and
-      if .action == "handoff" then keys == ["action","argv"] and
-        (.argv | type == "array" and length > 0 and all(.[]; type == "string"))
-      elif .action == "session_update" then keys == ["action","profile"] and
-        (.profile | type == "object")
+      if .action == "switch" then keys == ["action","path"] and
+        (.path | nul_free_string and startswith("/"))
       elif (.action | IN("approve", "deny")) then keys == ["action"] or
         (keys == ["action","reason"] and (.reason | type == "string"))
       else keys == ["action"] end) then . else error("invalid control") end |
@@ -98,17 +73,16 @@ sf_run_hook_complete() {
           (if endswith("\n") then "" else "\n" end) + "</context>") | text_part] + $content)} +
       (if $control.action == "deny" then $control else {} end) |
       with_entries(select(.value != "" and .value != [])) |
-      (if $section > 0 then .section = $section else . end) |
       if (has("user_text") or has("model_content") or has("action")) | not then entry("result"; "")
       elif canonical_hook_result then entry("result"; tojson)
       else error("invalid hook result") end,
       entry("model_feedback"; has("model_content") | tostring)),
     entry("action"; $control.action // ""), entry("reason"; $control.reason // ""),
-    entry("payload"; $control | .argv // .profile | if . == null then "" else tojson end),
+    entry("path"; $control.path // ""),
     ("ok" | field)
   ' || { sf_fail "$lifecycle hook returned invalid control or result: $command"; return; }
   settled=( "${reply[@]}" )
-  action=$settled[action] reason=$settled[reason] payload=$settled[payload]
+  action=$settled[action] reason=$settled[reason] switch_path=$settled[path]
   if [[ -n $settled[result] ]]; then
     sf_run_append "$SF_COMPONENT[session]" "$settled[result]" || return
     (( SF_RUN[hook_id] += 1 ))
@@ -124,29 +98,20 @@ sf_run_hooks() {
   if [[ $1 == --poll ]]; then watch=( "$1" "$2" ); shift 2; fi
   local session=$1 lifecycle=$2 input_text=$3 turn_state=$4
   shift 4
-  local command input config_dir directory error='' control action='' reason='' payload=''
-  local catalog draft
+  local command input config_dir directory error='' control action='' reason='' switch_path=''
+  local draft
   local -a environment content plan
   local -A SF_COMPONENT=()
   integer i max_capture model_feedback=0 max_content=$SF_RUN[max_content] content_bytes=0
 
-  reply=( action '' reason '' payload '' )
+  reply=( action '' reason '' path '' )
   [[ " $SF_RUN[lifecycles] " == *" $lifecycle "* ]] || return 0
   sf_run_hook_project "$lifecycle" "$input_text" || {
     sf_fail "cannot inspect $lifecycle hooks"
     return
   }
   plan=( "${reply[@]}" )
-  if [[ -n $plan[4] ]]; then
-    sf_run_append "$session" "$plan[4]" || return
-    (( SF_RUN[hook_id] += 1 ))
-    reply=( action deny reason '' payload '' )
-    return 0
-  fi
-  (( ${#plan} > 4 )) || { reply=( action '' reason '' payload '' ); return 0; }
-  catalog=$plan[2]
-  # A prompt naming a command runs only that command, with its arguments as input.
-  [[ -z $catalog ]] || input_text=$plan[3]
+  (( ${#plan} > 1 )) || { reply=( action '' reason '' path '' ); return 0; }
   sf_environment_load || return
   config_dir=$REPLY
   sf_scratch hook-input || { sf_fail "cannot prepare $lifecycle hook input"; return; }
@@ -163,7 +128,6 @@ sf_run_hooks() {
     "SHELLFISH_DIR=$config_dir"
     "SHELLFISH_SHARE_DIR=$SF_SHARE"
   )
-  [[ -z $catalog ]] || environment+=( "SHELLFISH_COMMANDS=$catalog" )
   if [[ $lifecycle != session_start ]]; then
     environment+=( "SHELLFISH_TURN_ID=$SF_RUN[turn_id]" "SHELLFISH_TURN_STATE=$turn_state" )
   else
@@ -172,7 +136,7 @@ sf_run_hooks() {
   if ! print -rn -- "$input_text" >"$input"; then
     error="cannot prepare $lifecycle hook input"
   else
-    for (( i = 5; i <= ${#plan}; i += 4 )); do
+    for (( i = 2; i <= ${#plan}; i += 4 )); do
       command=$plan[i]
       [[ -d $command && -x $command/run ]] || {
         error="hook command is not executable: $command"
@@ -184,8 +148,7 @@ sf_run_hooks() {
       content=() content_bytes=0
       sf_scratch -d hook || { error='cannot prepare hook capture'; break; }
       directory=$REPLY
-      # A command's prompt is never submitted.
-      [[ -n $catalog ]] && control='{"action":"deny"}' || control='{}'
+      control='{}'
       sf_run_component_begin "$session" "$plan[i+3]"
       # The preceding hook only advanced the ID if it wrote a result.
       if [[ -n $draft ]] && ! sf_run_emit "{\"id\":\"$SF_RUN[hook_id]\",${draft#\{}"; then
@@ -223,5 +186,5 @@ sf_run_hooks() {
     error='stop hook denied without model feedback'
   fi
   [[ -z $error ]] || { sf_fail "$error"; return; }
-  reply=( action "$action" reason "$reason" payload "$payload" )
+  reply=( action "$action" reason "$reason" path "$switch_path" )
 }

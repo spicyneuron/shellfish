@@ -51,7 +51,6 @@ def test_help_notice_keeps_one_separator():
             assert idle[end + 1:divider] == [""], terminal.dump()
 
             session.send(b"/help\r")
-            session.wait_session_records(3)
             terminal.wait_for("full help notice",
                               lambda: all(alias in terminal.everything()
                                           for alias in ("/quit, /q", "/refresh, /r")))
@@ -62,8 +61,9 @@ def test_help_notice_keeps_one_separator():
             assert lines[end + 1:help_row] == [""], terminal.dump()
             assert not any(line.startswith("─ user ") for line in lines), terminal.dump()
             session.send(b"numbered prompt\r")
-            _, records = session.wait_session_records(5)
-            assert [r["section"] for r in records if r["type"] in ("user", "assistant")] == [1, 2]
+            _, records = session.wait_session_records(4)
+            assert [r["type"] for r in records][-2:] == ["user", "assistant"]
+            terminal.wait_for("file line in heading", lambda: " 3 ─" in terminal.everything())
         finally:
             session.close()
 

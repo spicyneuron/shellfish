@@ -90,14 +90,14 @@ for scenario in protocol capture capture_override encoded silent; do
         sf_test_run component "$session" >"$stream" || fail "$kind $scenario failed"
     fi
     jq -eRn --arg scenario "$scenario" --arg kind "$kind" --arg result_type "$result_type" '
-      [inputs | fromjson | select(.type | IN("_draft","state_update","hook_result","tool_result"))] as $e |
+      [inputs | fromjson | select(.type | IN("_execution_start","state_update","hook_result","tool_result"))] as $e |
       [$e[] | select(.type == $result_type)] as $results |
       def model($text): if $kind == "hook" then
         "<context script=\"project/instructions\">\n" + $text + "\n</context>" else $text end;
       (if $kind == "tool" or $scenario != "silent" then
         ($results | length) == 1 else ($results | length) == 0 end) and
       if $scenario == "protocol" then
-        [$e[].type] == ["_draft","state_update","state_update",$result_type] and
+        [$e[].type] == ["_execution_start","state_update","state_update",$result_type] and
         [$e[1],$e[2]] == [{type:"state_update",name:"component/a",value:1},{type:"state_update",name:"component/b",value:2}] and
         $e[0].user_text == "Running\n|" and
         $results[0].user_text == "Running\nliteral ${input}|stderr" and
@@ -114,7 +114,7 @@ for scenario in protocol capture capture_override encoded silent; do
           contains("stderr-tail") and (contains("[output truncated]") | not)) and
         ($results[0].model_content[0].text | length > 1024)
       elif $scenario == "encoded" then
-        [$e[].type] == ["_draft",$result_type] and
+        [$e[].type] == ["_execution_start",$result_type] and
         $e[0].user_text == "Quoted \"value\" \\ \u001e\t\n" and
         $results[0].user_text == "Quoted \"value\" \\ \u001e\tstderr\n" and
         $results[0].model_content[0].text == model("encoded") and

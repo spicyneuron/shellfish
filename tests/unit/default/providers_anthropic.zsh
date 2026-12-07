@@ -132,6 +132,15 @@ jq -e '
   (.messages[2].content | map(.is_error)) == [false,true]
 ' "$PROVIDER_TEST_BODY" >/dev/null || fail 'anthropic did not regroup a call batch'
 
+jq -c '.messages += [{type:"user",content:[{type:"text",text:"Change course"}]}]' \
+  "$batch_request" >"$tmp/steer.json"
+ANTHROPIC_API_KEY=test zsh -f "$run" <"$tmp/steer.json" >"$res"
+jq -e '
+  (.messages | map(.role)) == ["user","assistant","user"] and
+  (.messages[2].content | map(.type)) == ["tool_result","tool_result","text"] and
+  .messages[2].content[-1].text == "Change course"
+' "$PROVIDER_TEST_BODY" >/dev/null || fail 'steering did not follow the Anthropic tool results'
+
 # Prompt and tool result images.
 jq -c '.messages[0].content += [{type:"image",url:"data:image/png;base64,iVBORw0KGgo="}] |
   .messages[3].content = [{type:"text",text:"shot"},

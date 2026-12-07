@@ -16,51 +16,36 @@ while [[ ! -e ${SHELLFISH_SESSION:h}/permission-release ]]; do sleep 0.02; done
 """
 
 
-def test_sandbox_updates_without_reload():
+def test_sandbox_switches_to_derived_sessions():
     with tempfile.TemporaryDirectory() as grant:
         session = Session(commands=["sandbox"])
 
-        # The header update can land after the rendered result.
-        def wait_grant(kind, value):
-            end = time.monotonic() + 3
-            while time.monotonic() < end:
-                records = [json.loads(line) for line in path.read_text().splitlines()]
-                grants = records[0]["profile"]["sandbox"]["tools"].get("shell", {})
-                section, field = {
-                    "read": ("filesystem", "allowRead"),
-                    "write": ("filesystem", "allowWrite"),
-                    "domains": ("network", "allowedDomains"),
-                }[kind]
-                if value in grants.get(section, {}).get(field, []):
-                    return records, grants
-                session.pump()
-            raise AssertionError(f"session header did not gain {kind} grant {value}")
-
         try:
             path, _ = session.wait_session_records(1)
+            before = path.read_bytes()
             mark = len(session.output)
             session.send(f"/sandbox shell +write {grant}\r".encode())
             session.wait_after(mark, "Sandbox shell write grant added", timeout=5)
             session.wait_ready(mark, timeout=5)
             assert "Project:" not in session.visible(mark)
             grant_path = str(Path(grant).resolve())
-            records, _ = wait_grant("write", grant_path)
+            child, records = session.wait_session_records(2, parent=path)
+            assert path.read_bytes() == before
+            assert records[0]["parent"] == {"path": str(path), "line": 1}
             granted = f"The user added a session sandbox write grant for shell: {grant_path}"
             assert len(records) == 2
             result = records[1]
-            assert result.pop("id")
             assert result == {
-                "type": "hook_result",
-                "lifecycle": "user_prompt_submit",
+                "type": "command_context",
                 "user_text": f"**Sandbox** shell write grant added\n{grant_path}",
-                "user_preview_lines": "full",
-                "model_content": [{"type": "text", "text": f'<context script="sandbox">\n{granted}\n</context>'}],
+                "model_content": [{"type": "text", "text": granted}],
             }
             mark = len(session.output)
             session.send(b"/sandbox shell +domain github.com\r")
             session.wait_after(mark, "Sandbox shell domain grant added", timeout=5)
             session.wait_ready(mark, timeout=5)
-            _, grants = wait_grant("domains", "github.com")
+            _, records = session.wait_session_records(3, parent=child)
+            grants = records[0]["profile"]["sandbox"]["tools"]["shell"]
             assert grants["network"]["allowedDomains"] == ["github.com"]
             assert grants["filesystem"]["allowWrite"] == [grant_path]
         finally:
@@ -181,7 +166,8 @@ def test_permission_grant_for_session():
         session.wait_after(mark, "read " + granted)
         session.wait_after(mark, "2. approve for [t]his session")
         session.send(b"t")
-        _, records = session.wait_session_records(5, path=session.explicit_session)
+        _, records = session.wait_session_records(5, parent=session.explicit_session)
+        assert records[0]["parent"] == {"path": str(session.explicit_session), "line": 3}
         session.wait_after(mark, "[sandbox access approved for session]")
         results = [record for record in records if record.get("type") == "tool_result"]
         assert len(results) == 1
@@ -225,7 +211,7 @@ def test_permission_stop_cancels_pending_tools():
                 None,
                 None,
             ]
-            assert records[-1] == {"type": "error", "section": 2, "user_text": "Cancelled."}
+            assert records[-1] == {"type": "error", "user_text": "Cancelled."}
             session.wait_after(mark, "Cancelled.")
         finally:
             session.close()
@@ -237,5 +223,5 @@ if __name__ == "__main__":
         test_permission_review_runs_with_prompt,
         test_permission_grant_for_session,
         test_permission_stop_cancels_pending_tools,
-        test_sandbox_updates_without_reload,
+        test_sandbox_switches_to_derived_sessions,
     ])

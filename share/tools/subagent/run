@@ -23,14 +23,11 @@ read_outcome() {
   local body=$1
   shift
   jq -c -s --arg id "$agent_id" "$@" '
-    if length < 2 or .[0].type != "session" or
-       (any(.[1:][]; . == {type:"state_update",name:"subagent",value:true}) | not) or
-       (all(.[]; .type | IN("session","state_update","hook_result","user",
-         "assistant","tool_result","error")) | not) then
+    if .[0].type != "session" or .[0].parent == null then
       error("invalid subagent session")
     else
       ([to_entries[] | select(.value.type == "user" or
-        .value == {type:"state_update",name:"subagent",value:true}) | .key] | last) as $turn |
+        .value == {type:"state_update",name:"subagent",value:true}) | .key] | last // length) as $turn |
       .[$turn:] as $records |
       reduce $records[] as $record
         ({settled:false,answer:null};
@@ -44,16 +41,15 @@ read_outcome() {
               $record.lifecycle == "stop" and $record.action == "deny" then
            {settled:false,answer:null}
          else . end) |
-      . + {agent_id:$id,last_record:$records[-1].type}
+      . + {agent_id:$id,last_record:($records[-1].type // "session")}
     end |
   '"$body" "$child"
 }
 
-# Removes this tool from a session header, since subagents cannot delegate, and
-# every command, since commands are user actions and the model writes the task.
+# Subagents cannot delegate.
 typeset detach='if .type == "session" then
   .profile.tools |= map(select(split("/") | last != $self)) |
-  .profile.commands = [] else . end'
+  .profile.sandbox.tools |= del(.[$self]) else . end'
 
 input=$(cat) || fail 'cannot read input'
 zmodload zsh/system || fail 'cannot load session locking'
@@ -107,9 +103,7 @@ if [[ $operation == list ]]; then
   exit 0
 fi
 
-# The marker is feature-owned state, appended only after session_start settles.
-if jq -e 'select(.type == "state_update" and .name == "subagent")' \
-    "$SHELLFISH_SESSION" >/dev/null 2>&1; then
+if [[ ${SHELLFISH_SESSION:t} == .subagent-*.jsonl ]] && jq -e '.parent != null' <<<"$header" >/dev/null; then
   fail 'a subagent cannot delegate'
 fi
 
@@ -170,13 +164,17 @@ if [[ $operation == start ]]; then
   if [[ $fork == true ]]; then
     # The last user starts the invoking turn. Nothing from that turn is inherited.
     transcript=$(mktemp "$parent_dir/.subagent-fork.XXXXXX") || fail 'cannot prepare fork'
-    if ! jq -ce -s --arg self "$self" '
+    if ! jq -ce -s --arg self "$self" --arg parent "$SHELLFISH_SESSION" \
+          --arg created "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" '
           if length == 0 or .[0].type != "session" then
             error("invalid parent session")
           else
             . as $records |
             ([$records | to_entries[] | select(.value.type == "user") | .key] | last) as $turn |
-            $records[0:($turn // length)][] | '"$detach"'
+            ($turn // length) as $cut |
+            ($records[0:$cut][] | if .type == "session" then
+               .parent={path:$parent,line:$cut} | .created=$created else . end | '"$detach"'),
+            {type:"state_update",name:"subagent",value:true}
           end
         ' "$SHELLFISH_SESSION" >"$transcript" 2>/dev/null; then
       rm -f -- "$transcript"
@@ -195,16 +193,10 @@ if [[ $operation == start ]]; then
     [[ -n $profile ]] || profile=$(jq -ce '.profile | objects' <<<"$header") ||
       fail 'cannot read parent profile'
     "$SHELLFISH_EXECUTABLE" run --session-create --session-out "$child" \
-      --profile "$profile" --model "$model" >/dev/null || fail 'cannot create subagent session'
-    transcript=$(mktemp "$parent_dir/.subagent-header.XXXXXX") || fail 'cannot prepare subagent session'
-    if ! jq -c --arg self "$self" "$detach" "$child" >"$transcript" ||
-        ! mv -f -- "$transcript" "$child"; then
-      rm -f -- "$transcript"
-      fail 'cannot prepare subagent session'
-    fi
+      --session-parent "$SHELLFISH_SESSION" --without-tool "$self" \
+      --profile "$profile" --model "$model" >/dev/null ||
+      fail 'cannot create subagent session'
   fi
-  print -r -- '{"type":"state_update","name":"subagent","value":true}' >>"$child" ||
-    fail 'cannot mark child session'
   print -r -u3 -- "$(jq -cn --arg name "subagents/$agent_id" \
     '{state_update:[{name:$name,value:true}]}')" || fail 'cannot record subagent'
 fi

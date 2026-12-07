@@ -194,7 +194,7 @@ print -r -- 'def canonical_request(:' >"$tmp/lib/provider.jq"
 )
 
 cp "$session" "$tmp/invalid-transition.jsonl"
-print -r -- '{"type":"user","content":[{"type":"text","text":"duplicate"}]}' \
+print -r -- '{"type":"tool_result","id":"missing","exit_code":0}' \
   >>"$tmp/invalid-transition.jsonl"
 zsh -f "$entry" request <"$tmp/invalid-transition.jsonl" >/dev/null 2>&1 &&
   fail 'request accepted an invalid record transition'

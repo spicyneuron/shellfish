@@ -167,11 +167,11 @@ jq -eRn '
   ($events | map(select(.type == "hook_result"))[0] |
     .model_content[0].text == "<context script=\"pre\">\npre context\n</context>" and .user_text == "pre display") and
   ($events | map(select(.type == "tool_result"))[0].model_content[0].text | contains("pre denied")) and
-  ([$events[] | select((.type == "_draft" and .name == "shell") or
+  ([$events[] | select((.type == "_execution_start" and .name == "shell") or
       (.type == "hook_result" and .lifecycle == "post_tool_use")) |
     if .type == "hook_result" then "post" else "running" end] ==
     ["post","running","post"]) and
-  ($events | map(select(.type == "_draft" and .name == "shell"))[0].user_text ==
+  ($events | map(select(.type == "_execution_start" and .name == "shell"))[0].user_text ==
     "**Shell** " + $command + "\n") and
   ($events | map(select(.type == "tool_result"))[1] |
     .user_text == "**Shell** " + $command + "\noutput\nexit 0" and
@@ -217,9 +217,9 @@ jq -eRn '
   ($events | map(select(.type == "hook_result"))[0] |
     .lifecycle == "permission_request" and
     .model_content[0].text == "<context script=\"permission\">\nreview context\n</context>" and .user_text == "review display") and
-  ([$events[] | select(.type | IN("hook_result","_draft")) | [.type, .sandbox_access]] ==
-    [["_draft","requested"],["hook_result",null],["_draft","approved"]]) and
-  ($events | map(select(.type == "_draft"))[1].user_text == "**Shell** print -rn -- approved\n") and
+  ([$events[] | select(.type | IN("hook_result","_execution_start")) | [.type, .sandbox_access]] ==
+    [["_execution_start","requested"],["hook_result",null],["_execution_start","approved"]]) and
+  ($events | map(select(.type == "_execution_start"))[1].user_text == "**Shell** print -rn -- approved\n") and
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 0 and .sandbox_access == "approved" and
     .user_text == "**Shell** print -rn -- approved\napproved\nexit 0")
@@ -299,9 +299,9 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_BYPASS=true \
 [[ ! -e $tool_marker ]] || fail 'denied unrestricted access executed the tool'
 jq -eRn --arg command "print -r -- ran >${(q)tool_marker}" '
   [inputs | fromjson] as $events |
-  ([$events[] | select(.type == "_draft") | .sandbox_access] == ["requested"]) and
+  ([$events[] | select(.type == "_execution_start") | .sandbox_access] == ["requested"]) and
   ($events | map(select(.type == "hook_result"))[0] ==
-    {type:"hook_result",section:2,lifecycle:"permission_request",id:"1",action:"deny",reason:"review denied"}) and
+    {type:"hook_result",lifecycle:"permission_request",id:"1",action:"deny",reason:"review denied"}) and
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 126 and .sandbox_access == "denied" and
     .model_content[0].text == "<sandbox_notice>\nSandbox access denied. The tool was not run.\nReason: review denied\n</sandbox_notice>" and

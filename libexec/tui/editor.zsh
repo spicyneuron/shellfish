@@ -111,7 +111,6 @@ sf_tui_heartbeat_ready() {
   fi
   sf_tui_heartbeat_tick || tick_status=$?
   (( ! tick_status )) && return 0
-  (( tick_status != 2 )) || sf_tui_handoff_exec
   # Only an active turn can keep draining after a tick failure.
   [[ $SF_TUI_STATE == (working|permission|cancelling) ]] || sf_tui_heartbeat_stop
   return $tick_status
@@ -152,10 +151,7 @@ sf_tui_heartbeat_tick() {
     fi
     zle -R
     sf_tui_terminal_sync_end
-    if [[ $SF_TUI_ACTION == handoff ]]; then
-      sf_tui_terminal_sync_end force
-      return 2
-    elif [[ $SF_TUI_ACTION == quit ]]; then
+    if [[ $SF_TUI_ACTION == (quit|refresh|resume) ]]; then
       zle accept-line
       return 0
     elif [[ $SF_TUI_STATE == queued ]]; then
@@ -308,16 +304,16 @@ sf_tui_edit_draft() {
 }
 
 sf_tui_verbose() {
-  local section=$1 file pager=${PAGER:-less -R}
+  local target=$1 file pager=${PAGER:-less -R}
   [[ -n $SF_TUI_SESSION ]] || return 1
   file=$(mktemp "${TMPDIR:-/tmp}/shellfish-verbose.XXXXXX") || return 1
   {
     # Rendering the snapshot in a subshell leaves the live projection intact.
     (
       SF_TUI_PREVIEW=full SF_TUI_PREVIEW_REASONING=full
-      sf_tui_load "$SF_TUI_SESSION" "$section" || exit 1
+      sf_tui_load "$SF_TUI_SESSION" "$target" || exit 1
       sf_tui_rows_prepare $(( COLUMNS > 1 ? COLUMNS - 1 : 80 )) || exit 1
-      [[ -z $section ]] || (( ${#SF_TUI_ROW_TEXT} + ${#SF_TUI_LIVE_ROW_TEXT} )) || exit 1
+      [[ -z $target ]] || (( ${#SF_TUI_ROW_TEXT} + ${#SF_TUI_LIVE_ROW_TEXT} )) || exit 1
       print -rl -- "${SF_TUI_ROW_TEXT[@]}" "${SF_TUI_LIVE_ROW_TEXT[@]}"
     ) >"$file" || return 1
     sf_tui_external ${(@Q)${(z)pager}} "$file"
@@ -547,7 +543,7 @@ sf_tui_input() {
     return 0
   fi
   case $widget in
-    sf_tui_accept|sf_tui_send|sf_tui_insert_newline|sf_tui_up|sf_tui_down|sf_tui_interrupt|sf_tui_escape|sf_tui_complete|sf_tui_complete_back|sf_tui_paste_image|sf_tui_edit_draft)
+    sf_tui_accept|sf_tui_send|sf_tui_steer|sf_tui_insert_newline|sf_tui_up|sf_tui_down|sf_tui_interrupt|sf_tui_escape|sf_tui_complete|sf_tui_complete_back|sf_tui_paste_image|sf_tui_edit_draft)
       "$widget" "$@"
       ;;
     *)
@@ -610,7 +606,7 @@ sf_tui_send() {
     sf_tui_accept
     return
   fi
-  sf_tui_steer || return 1
+  sf_tui_immediate || return 1
   zle -R
 }
 
@@ -619,17 +615,16 @@ sf_tui_escape() {
   zle -R
 }
 
-sf_tui_handoff_exec() {
-  sf_tui_heartbeat_stop
-  [[ $SF_TUI_STATE == idle ]] || sf_tui_transport_stop
-  zle -I
-  print
-  # ZLE can overwrite tty settings as it exits; restore in the new process.
-  exec zsh -f -c 'stty "$1" < /dev/tty; shift; exec -- "$@"' handoff \
-    "$SF_TUI_TTY" "${SF_TUI_HANDOFF[@]}" \
-    </dev/tty >/dev/tty 2>/dev/tty
-  print -u2 -r -- 'Cannot execute handoff.'
-  exit 1
+sf_tui_steer() {
+  local record
+  [[ $SF_TUI_STATE == working && -n $BUFFER && -z $SF_TUI_STEER_PENDING &&
+     -n $SF_TUI_TRANSPORT_INPUT_FD && $SF_TUI_RUN_ACTIVE == 1 ]] || return 0
+  record=$(sf_tui_user_record "$BUFFER") || return 1
+  sf_tui_transport_steer "$record"
+  SF_TUI_STEER_PENDING=$BUFFER
+  sf_tui_record_prompt "$BUFFER"
+  BUFFER='' CURSOR=0
+  zle -R
 }
 
 sf_tui_bind() {
@@ -654,6 +649,7 @@ sf_tui_bind() {
     '^[^M' sf_tui_insert_newline
     '^[[13;2u' sf_tui_insert_newline
     '^X' sf_tui_send
+    '^]' sf_tui_steer
     '^G' sf_tui_edit_draft
     '^[[13;5u' sf_tui_send
     '^[[13;9u' sf_tui_send

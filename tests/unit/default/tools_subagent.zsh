@@ -14,18 +14,18 @@ child="$tmp/.subagent-$id.jsonl"
 assert_canonical_session "$child"
 jq -e -s '
   .[0].profile.sandbox.enabled and .[0].profile.tools == [] and
-  (.[1:] | map(.type)) == ["state_update","user","assistant"] and
-  .[1] == {type:"state_update",name:"subagent",value:true} and
-  .[2].content[0].text == "child task" and
-  .[3].content[0].text == "child answer"
-' "$child" >/dev/null || fail 'child profile, marker, or answer is wrong'
+  (.[1:] | map(.type)) == ["user","assistant"] and
+  .[0].parent.line > 1 and
+  .[1].content[0].text == "child task" and
+  .[2].content[0].text == "child answer"
+' "$child" >/dev/null || fail 'child lineage, profile, or answer is wrong'
 jq -e -n --slurpfile parent "$session" --slurpfile child "$child" '
   ($parent[0].model.provider | split("/") | last) as $provider |
   ($child[0].model | del(.provider)) == ($parent[0].model | del(.provider)) and
   ($child[0].model.provider | endswith("/" + $provider))
 ' >/dev/null || fail 'child did not inherit the parent model'
 jq -e -s --arg id "$id" '
-  ([.[] | select(.type == "tool_result" and .name == "subagent")] | last) as $result |
+  ([.[] | select(.type == "tool_result")] | last) as $result |
   ($result.model_content[0].text | fromjson) ==
     {agent_id:$id,exit_code:0,answer:"child answer"} and
   ([.[] | select(.type == "state_update" and .name == ("subagents/" + $id)) | .value]) == [true]
@@ -50,7 +50,7 @@ assert_canonical_session "$failed"
 jq -e -s '
   ([.[] | select(.type == "state_update" and (.name | startswith("subagents/"))) |
     .value]) == [true] and
-  ([.[] | select(.type == "tool_result" and .name == "subagent")] | last | .exit_code) != 0
+  ([.[] | select(.type == "tool_result")] | last | .exit_code) != 0
 ' "$failed" >/dev/null || fail 'failed child was not reported'
 
 typeset inspected
@@ -76,7 +76,7 @@ jq -e -s '
 jq -e -s --arg id "$id" '
   ([.[] | select(.type == "state_update" and .name == ("subagents/" + $id)) |
     .value]) == [true] and
-  ([.[] | select(.type == "tool_result" and .name == "subagent") |
+  ([.[] | select(.type == "tool_result") |
     .model_content[0].text | fromjson | select(.agent_id == $id and .answer == "child answer")] |
     length) == 3
 ' "$session" >/dev/null || fail 'continuation results were not durable'
@@ -183,18 +183,15 @@ fi
 # A public parent fork carries the association; the copied parent can use it
 # without copying the associated child file.
 typeset copied_parent fork_actions="$tmp/fork-actions"
-SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  SHELLFISH_TURN_STATE="$tmp" "$ROOT/share/commands/fork/run" \
-  3>"$fork_actions" </dev/null >/dev/null ||
-  fail 'parent fork failed'
-copied_parent=$(jq -r 'select(.action == "handoff") | .argv[2]' "$fork_actions")
+"$ROOT/bin/shellfish" command "$session" fork >"$fork_actions" || fail 'parent fork failed'
+copied_parent=$(jq -r 'select(.type == "_session_switch") | .path' "$fork_actions")
 [[ -f $copied_parent ]] || fail 'parent fork did not create a session'
 assert_canonical_session "$copied_parent"
 sf_test_run 'continue child' "$copied_parent" >"$stream" ||
   fail 'copied parent could not continue its associated child'
 assert_canonical_session "$copied_parent"
 jq -e -s --arg id "$id" '
-  ([.[] | select(.type == "tool_result" and .name == "subagent") |
+  ([.[] | select(.type == "tool_result") |
     .model_content[0].text | fromjson | select(.agent_id == $id and .answer == "child answer")] |
     length) == 4
 ' "$copied_parent" >/dev/null || fail 'copied parent lost its subagent association'
@@ -203,24 +200,24 @@ jq -e -s --arg id "$id" '
 typeset cut_parent="$tmp/cut-parent.jsonl" cut_actions="$tmp/cut-actions" cut_copy mode
 for mode in fork rewind; do
   sf_test_session "$cut_parent"
-  print -r -- '{"type":"user","section":1,"content":[{"type":"text","text":"one"}]}' >>"$cut_parent"
+  print -r -- '{"type":"user","content":[{"type":"text","text":"one"}]}' >>"$cut_parent"
   print -r -- '{"type":"state_update","name":"subagents/a","value":true}' >>"$cut_parent"
-  print -r -- '{"type":"assistant","section":2,"content":[{"type":"text","text":"started"}],"stop":"end"}' >>"$cut_parent"
-  print -r -- '{"type":"user","section":3,"content":[{"type":"text","text":"two"}]}' >>"$cut_parent"
+  print -r -- '{"type":"assistant","content":[{"type":"text","text":"started"}],"stop":"end"}' >>"$cut_parent"
+  print -r -- '{"type":"user","content":[{"type":"text","text":"two"}]}' >>"$cut_parent"
   print -r -- '{"type":"state_update","name":"subagents/b","value":true}' >>"$cut_parent"
-  print -r -- '{"type":"assistant","section":4,"content":[{"type":"text","text":"later"}],"stop":"end"}' >>"$cut_parent"
-  print -rn -- 3 | SHELLFISH_SESSION="$cut_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    SHELLFISH_TURN_STATE="$tmp" "$ROOT/share/commands/$mode/run" 3>|"$cut_actions" >/dev/null ||
+  print -r -- '{"type":"assistant","content":[{"type":"text","text":"later"}],"stop":"end"}' >>"$cut_parent"
+  cut=4
+  [[ $mode != rewind ]] || cut=5
+  "$ROOT/bin/shellfish" command "$cut_parent" "$mode" "$cut" >|"$cut_actions" ||
     fail "$mode at a later turn failed"
-  cut_copy=$(jq -r 'select(.action == "handoff") | .argv[2]' "$cut_actions")
-  [[ $mode == fork && $cut_copy != $cut_parent || $mode == rewind && $cut_copy == $cut_parent ]] ||
-    fail "$mode handed off to the wrong session"
+  cut_copy=$(jq -er 'select(.type == "_session_switch") | .path' "$cut_actions")
+  [[ $cut_copy != "$cut_parent" ]] || fail "$mode mutated the parent"
   assert_canonical_session "$cut_copy"
   jq -e -s '
     [.[] | select(.type == "user") | .content[0].text] == ["one"] and
     [.[] | select(.type == "state_update") | [.name, .value]] == [["subagents/a", true]]
   ' "$cut_copy" >/dev/null || fail "$mode kept the wrong subagent state"
-  jq -e '.action == "handoff" and .argv[-2:] == ["--draft", "two"]' "$cut_actions" >/dev/null ||
+  jq -e --arg mode "$mode" 'if $mode == "rewind" then .draft == "two" else has("draft") | not end' "$cut_actions" >/dev/null ||
     fail "$mode did not restore the removed prompt"
 done
 
@@ -306,7 +303,7 @@ for phase in pending denied finished failed; do
 done
 print -r -- "$id" >"$SF_AGENT_ID_FILE"
 
-# Without a profile, a fresh child uses the parent's, minus this tool and commands.
+# Without a profile, a fresh child uses the parent's, minus this tool.
 typeset own_result own_id
 own_result=$(print -r -- '{"operation":"start","task":"child task"}' |
   SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
@@ -318,7 +315,7 @@ jq -e -n --slurpfile parent "$session" --slurpfile child "$tmp/.subagent-$own_id
   $child[0].profile.tools == [] and
   ($child[0].model | del(.provider)) == ($parent[0].model | del(.provider)) and
   ($child[0].model.provider | endswith("/" + ($parent[0].model.provider | split("/") | last))) and
-  ($child[1:] | map(.type)) == ["state_update","user","assistant"]
+  ($child[1:] | map(.type)) == ["user","assistant"]
 ' >/dev/null || fail 'parent-profile child did not copy the parent profile'
 
 # Commands are user actions, so a task naming one reaches the child's model.
@@ -339,10 +336,9 @@ for mark_input in '{"operation":"start","task":"/mark"}' \
   [[ ! -e $SF_AGENT_MARKER ]] || fail "subagent ran a command: $mark_input"
   jq -e '.answer == "child answer"' <<<"$mark_result" >/dev/null ||
     fail "command task did not reach the child model: $mark_input"
-  jq -e -s '.[0].profile.commands == [] and
-    ([.[] | select(.type == "user") | .content[0].text] == ["/mark"])' \
+  jq -e -s '[.[] | select(.type == "user") | .content[0].text] == ["/mark"]' \
     "$tmp/.subagent-$(jq -r '.agent_id' <<<"$mark_result").jsonl" >/dev/null ||
-    fail "child kept commands: $mark_input"
+    fail "child did not store the task: $mark_input"
 done
 
 # A fork inherits only the settled parent prefix, including its effective state.
@@ -360,7 +356,7 @@ fork_id=$(jq -r -s '[.[] | select(.type == "state_update" and (.name | startswit
 fork_child="$tmp/.subagent-$fork_id.jsonl"
 assert_canonical_session "$fork_child"
 jq -e -s --slurpfile parent "$fork_parent" '
-  .[0] == ($parent[0] | .profile.tools = []) and
+  (.[0] | del(.parent,.created)) == ($parent[0] | .profile.tools = [] | del(.created)) and
   (.[1:4] == $parent[1:4]) and
   .[4] == {type:"state_update",name:"subagent",value:true} and
   (.[5:] | map(.type)) == ["user","assistant"] and

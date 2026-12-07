@@ -85,6 +85,6 @@ sf_test_profile child-stop "{\"hooks\":[\"$tmp/stop-hook\"]}"
 
 sf_test_frozen_profile
 SF_TEST_MODEL=$(jq -c --arg provider "$provider" '.provider=$provider' <<<"$SF_TEST_MODEL")
-SF_TEST_PROFILE=$(jq -c --arg tool "$agent" '.tools=[$tool] |
+SF_TEST_PROFILE=$(jq -c --arg tool "$agent" '.tools=[$tool] | .commands=["@commands/fork","@commands/rewind"] |
   .config.subagent={profiles:{child:"Test child","child-stop":"Test child with a stop hook"},
     models:{alt:"Alternate test model"}}' <<<"$SF_TEST_PROFILE")

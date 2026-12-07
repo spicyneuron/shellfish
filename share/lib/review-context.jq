@@ -20,7 +20,7 @@
     if .type == "assistant" then
       del(.usage) | .content |= map(select(.type != "reasoning"))
     elif .type == "user" then .content |= omit_images
-    elif (.type == "tool_result" or .type == "hook_result") and has("model_content") then
+    elif (.type | IN("tool_result", "hook_result", "command_context")) and has("model_content") then
       .model_content |= omit_images
     else . end
   ] as $timeline |

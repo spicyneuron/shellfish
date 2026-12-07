@@ -6,8 +6,10 @@ zmodload zsh/zselect
 sf_run_permission_poll() {
   local response choice
   (( ! SF_RUN[write_failed] )) || { permission_error='session writing has stopped'; return 1; }
-  while (( ! permission_closed )) && zselect -r 0 -t 0 >/dev/null 2>&1; do
-    if ! IFS= read -r response; then permission_closed=1; break; fi
+  while true; do
+    sf_run_input permission || { permission_error=$SF_ERROR; return 1; }
+    response=$REPLY
+    [[ -n $response ]] || break
     choice=$(jq -r --arg id "$permission_id" --argjson access "$SF_TOOL_PLAN[access]" '
       if type == "object" and .type == "_tool_permission_response" and
         (.id | type == "string") and (.decision | IN("approve", "approve_session", "deny", "hold"))
@@ -51,7 +53,7 @@ sf_run_permission() {
   local permission_reason='' permission_error='' permission_default=deny
   local permission_default_reason='' request
   float permission_deadline=$(( EPOCHREALTIME + SF_RUN[user_approval_timeout] ))
-  integer permission_closed=$(( ! SF_RUN[jsonl] )) permission_held=0 reviewing=0
+  integer permission_held=0 reviewing=0
   local -A review
   (( SF_RUN[permission_count] += 1 ))
   permission_id="permission_$SF_RUN[permission_count]"
@@ -91,7 +93,7 @@ sf_run_permission() {
     fi
     while [[ -z $permission_decision && -z $permission_error ]]; do
       sf_run_permission_poll || break
-      if (( permission_closed )); then
+      if (( input_closed )); then
         permission_decision=$permission_default
         permission_reason=${permission_default_reason:-no client to approve sandbox access}
         break
@@ -151,20 +153,18 @@ sf_run_access_prepare() {
 
 # Extend this call and keep its access when approved for the session.
 sf_run_access_grant() {
-  local session=$1 authorization=$2 access=$SF_TOOL_PLAN[access] config
+  local authorization=$1 access=$SF_TOOL_PLAN[access]
   SF_TOOL_PLAN[policy]=$(jq -c --argjson access "$access" '
     .filesystem.allowRead = ((.filesystem.allowRead // []) + $access.read | unique) |
     .filesystem.allowWrite = ((.filesystem.allowWrite // []) + $access.write | unique) |
     .network.allowedDomains = ((.network.allowedDomains // []) + $access.domains | unique)
   ' <<<"$SF_TOOL_PLAN[policy]") || { sf_fail 'cannot resolve sandbox access'; return; }
   [[ $authorization == session ]] || return 0
-  config=$(jq -c --arg name "$SF_TOOL_PLAN[name]" --argjson policy "$SF_TOOL_PLAN[policy]" \
+  SF_TOOL_PLAN[config]=$(jq -c --arg name "$SF_TOOL_PLAN[name]" --argjson policy "$SF_TOOL_PLAN[policy]" \
       --argjson model "$SF_RUN[model]" '
     .sandbox.tools[$name] = $policy |
     {profile:., model:$model}
   ' <<<"$SF_RUN[profile]") || { sf_fail 'cannot keep sandbox access'; return; }
-  sf_run_update "$session" "$config" || return
-  SF_RUN[profile]=$(jq -c .profile <<<"$config")
 }
 
 # reply holds none or the settled access, followed by any refusal outcome.
@@ -197,7 +197,7 @@ sf_run_authorize() {
       if [[ $(jq -r '.unrestricted // false' <<<"$SF_TOOL_PLAN[access]") == true ]]; then
         SF_TOOL_PLAN[sandbox]=false
       else
-        sf_run_access_grant "$session" "$authorization" || return 1
+        sf_run_access_grant "$authorization" || return 1
       fi
     fi
   fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook display, startup pacing, and handoff in the chat UI."""
+"""Hook display, startup pacing, and session switching in the chat UI."""
 import json
 import os
 import sys
@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _session import Session, assert_terminal_restored, run  # noqa: E402
+from _session import Session, run  # noqa: E402
 
 SWITCH_HOOK = r"""#!/usr/bin/env zsh
 emulate -R zsh
@@ -20,8 +20,9 @@ IFS= read -r submitted
 read_status=$?
 [[ "$read_status:$submitted" == '1:/switch' ]] || exit 0
 jq -cn --arg path "${SHELLFISH_SESSION:h}/switched.jsonl" \
-  --arg executable "$SHELLFISH_EXECUTABLE" \
-  '{action:"handoff",argv:[$executable,"--session-out",$path]}' >&3
+  '{action:"switch",path:$path}' >&3
+"$SHELLFISH_EXECUTABLE" run --session-create --session-from "$SHELLFISH_SESSION" \
+  --session-out "${SHELLFISH_SESSION:h}/switched.jsonl"
 """
 
 SLOW_HOOK = r"""#!/usr/bin/env zsh
@@ -183,71 +184,27 @@ def test_blocked_prompt_notice_is_unnumbered():
         session.close()
 
 
-def test_prompt_hook_hands_off_to_another_session():
+def test_prompt_hook_switches_within_the_turn():
     session = Session(explicit_session=True, hooks={"switch": SWITCH_HOOK})
     try:
         switched = session.explicit_session.parent / "switched.jsonl"
-        mark = len(session.output)
         session.send(b"/switch\r")
-        session.wait_ready(mark)
-        session.send(b"first switched turn\r")
-        _, records = session.wait_session_records(1, path=switched)
-        assert len(records) >= 1, records
+        _, records = session.wait_session_records(3, path=switched)
+        assert records[1]["content"][0]["text"] == "/switch", records
+        session.send(b"follow up\r")
+        _, records = session.wait_session_records(5, path=switched)
+        assert records[3]["content"][0]["text"] == "follow up", records
         original = [
             json.loads(line)
             for line in session.explicit_session.read_text().splitlines()
         ]
-        # The silent redirect leaves the original session at its header.
+        # Switching leaves the original session at its header.
         assert [record["type"] for record in original] == ["session"], original
     finally:
         session.close()
 
 
-def test_handoff_runs_command_on_path_and_restores_terminal():
-    with tempfile.TemporaryDirectory() as directory:
-        command = Path(directory) / "sf-handoff-probe"
-        marker = Path(directory) / "ran"
-        command.write_text("#!/bin/sh\nprintf ran >\"$1\"\n")
-        command.chmod(0o755)
-        hook = """#!/bin/sh
-cat >/dev/null
-jq -cn --arg path '%s' '{action:"handoff",argv:["sf-handoff-probe",$path]}' >&3
-""" % marker
-        session = Session(hooks={"probe": hook},
-                          env={"PATH": directory + os.pathsep + os.environ["PATH"]})
-        try:
-            session.send(b"probe\r")
-            end = time.monotonic() + 5
-            while not marker.exists() and time.monotonic() < end:
-                session.pump()
-            assert marker.exists(), session.visible()[-1000:]
-            assert_terminal_restored(session.fd, session.initial_tty)
-        finally:
-            session.close()
-
-
-def test_failed_handoff_restores_terminal():
-    hook = """#!/bin/sh
-cat >/dev/null
-printf '%s\\n' '{"action":"handoff","argv":["sf-missing-handoff-command"]}' >&3
-"""
-    session = Session(hooks={"missing": hook})
-    try:
-        session.send(b"missing\r")
-        end = time.monotonic() + 5
-        result = None
-        while result is None and time.monotonic() < end:
-            result = os.waitid(os.P_PID, session.pid,
-                               os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            session.pump()
-        assert result is not None, session.visible()[-1000:]
-        assert result.si_status == 127, result
-        assert_terminal_restored(session.fd, session.initial_tty)
-    finally:
-        session.close()
-
-
-def test_prompt_hook_hands_off_to_new_session():
+def test_new_command_reuses_frozen_config():
     # Freeze the source profile before changing ambient config.
     session = Session(explicit_session=True, commands=["new"])
     try:
@@ -267,41 +224,40 @@ def test_prompt_hook_hands_off_to_new_session():
         session.close()
 
 
-def test_fork_restores_removed_user_prompt_as_draft():
+def test_fork_keeps_its_target_record():
     session = Session(explicit_session=True, commands=["fork"])
-    fork = session.explicit_session.with_name("explicit_fork_1.jsonl")
     try:
         session.send(b"original prompt\r")
         session.wait_session_records(3, path=session.explicit_session)
-        mark = len(session.output)
-        session.send(b"/fork 1\r")
-        session.wait_after(mark, "❯ original prompt", view=session.typed)
-        session.send(b" edited\r")
-        _, records = session.wait_session_records(3, path=fork)
-        assert fork.stat().st_mode & 0o777 == 0o600
-        assert records[-2]["content"][0]["text"] == "original prompt edited", records
+        before = session.explicit_session.read_bytes()
+        session.send(b"/fork 3\r")
+        child, records = session.wait_session_records(3, parent=session.explicit_session)
+        assert records[0]["parent"] == {"path": str(session.explicit_session), "line": 3}
+        assert session.explicit_session.read_bytes() == before
+        assert child.stat().st_mode & 0o777 == 0o600
     finally:
         session.close()
 
 
-def test_rewind_truncates_session_and_restores_prompt_as_draft():
+def test_rewind_derives_session_and_restores_prompt_as_draft():
     session = Session(explicit_session=True, commands=["rewind"])
     path = session.explicit_session
     try:
         session.send(b"original prompt\r")
         session.wait_session_records(3, path=path)
+        before = path.read_bytes()
         mark = len(session.output)
         session.send(b"/rewind\r")
         session.wait_after(mark, "❯ original prompt", view=session.typed)
-        _, records = session.wait_session_records(1, path=path)
+        child, records = session.wait_session_records(1, parent=path)
+        assert records[0]["parent"] == {"path": str(path), "line": 1}
         assert [r["type"] for r in records] == ["session"], records
         session.send(b" edited\r")
-        _, records = session.wait_session_records(3, path=path)
-        assert path.stat().st_mode & 0o777 == 0o600
+        _, records = session.wait_session_records(3, path=child)
+        assert child.stat().st_mode & 0o777 == 0o600
         assert [r["type"] for r in records] == ["session", "user", "assistant"], records
         assert records[1]["content"][0]["text"] == "original prompt edited", records
-        assert records[0]["section_floor"] == 2
-        assert [records[1]["section"], records[2]["section"]] == [3, 4]
+        assert path.read_bytes() == before
     finally:
         session.close()
 
@@ -312,10 +268,8 @@ if __name__ == "__main__":
         test_startup_cancellation_retains_the_transcript,
         test_slow_prompt_hook_keeps_ui_active,
         test_blocked_prompt_notice_is_unnumbered,
-        test_prompt_hook_hands_off_to_another_session,
-        test_handoff_runs_command_on_path_and_restores_terminal,
-        test_failed_handoff_restores_terminal,
-        test_prompt_hook_hands_off_to_new_session,
-        test_fork_restores_removed_user_prompt_as_draft,
-        test_rewind_truncates_session_and_restores_prompt_as_draft,
+        test_prompt_hook_switches_within_the_turn,
+        test_new_command_reuses_frozen_config,
+        test_fork_keeps_its_target_record,
+        test_rewind_derives_session_and_restores_prompt_as_draft,
     ])

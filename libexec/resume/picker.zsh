@@ -62,7 +62,8 @@ sf_resume_load() {
         (([.content[]? |
           if .type == "text" then .text
           else empty end] | last) // "AGENT")
-      elif .type == "tool_result" then (.user_text // .name | plain)
+      elif .type == "tool_result" then (.user_text // ("Tool result " + .id) | plain)
+      elif .type == "command_context" then (.user_text | plain)
       elif .type == "error" then .user_text
       else "(no summary)" end;
     [inputs] as $lines |

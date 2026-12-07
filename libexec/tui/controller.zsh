@@ -3,7 +3,10 @@ setopt no_aliases no_bg_nice no_multios pipe_fail
 
 source "$SF_ROOT/lib/profile.zsh"
 
-typeset -ga SF_TUI_HANDOFF=() SF_TUI_QUEUE=()
+typeset -ga SF_TUI_QUEUE=()
+typeset -g SF_TUI_SWITCH='' SF_TUI_SWITCH_DRAFT='' SF_TUI_SWITCH_NOTICE=''
+typeset -g SF_TUI_STEER_PENDING=''
+typeset -gi SF_TUI_AWAIT_PROMPT=0 SF_TUI_RUN_ACTIVE=0 SF_TUI_SWITCH_HAS_DRAFT=0
 typeset -g SF_TUI_SESSION='' SF_TUI_CWD=$PWD
 typeset -g SF_TUI_ACTION='' SF_TUI_SUBMITTED=''
 typeset -g SF_TUI_STATE=idle SF_TUI_PERMISSION_ID=''
@@ -16,10 +19,11 @@ typeset -g SF_TUI_PERMISSION_DEFAULT=''
 typeset -gi SF_TUI_PERMISSION_DEADLINE=0
 typeset -gi SF_TUI_EXIT_STATUS=0
 typeset -gi SF_TUI_ERROR_SETTLED=0
-typeset -gi SF_TUI_CREATING=0 SF_TUI_STEER=0
+typeset -gi SF_TUI_CREATING=0 SF_TUI_IMMEDIATE=0
 typeset -g SF_TUI_TTY=''
 # Canonical names are completed. Each can have a short alias.
-typeset -grA SF_TUI_CLIENT_ALIASES=( /quit /q /refresh /r /queue '' /verbose /v )
+typeset -grA SF_TUI_CLIENT_ALIASES=( /quit /q /refresh /r /resume '' /queue '' /verbose /v )
+typeset -ga SF_TUI_COMMAND_NAMES=()
 typeset -ga SF_TUI_COMMANDS=( ${(ok)SF_TUI_CLIENT_ALIASES} )
 
 # Arguments are the session header's stored command paths.
@@ -27,6 +31,7 @@ sf_tui_commands() {
   local reference profile names
   local -a directories=()
   SF_TUI_COMPLETIONS=()
+  SF_TUI_COMMAND_NAMES=()
   SF_TUI_COMMANDS=( ${(ok)SF_TUI_CLIENT_ALIASES} )
   for reference in "$@"; do
     sf_cli_path "$reference" || return 0
@@ -35,9 +40,10 @@ sf_tui_commands() {
   profile=$(jq -cn --args '{tools:[],hooks:[],commands:$ARGS.positional}' \
     "${directories[@]}") || return 0
   sf_profile_components "$profile" || return 0
-  names=$(jq -r '.commands[] | .name, (.manifest.aliases[]? | select(length > 1))' \
+  names=$(jq -r '.commands[] | .name, .manifest.aliases[]?' \
     <<<"$REPLY") || return 0
-  [[ -z $names ]] || SF_TUI_COMMANDS+=( ${${(f)names}/#//} )
+  [[ -z $names ]] || SF_TUI_COMMAND_NAMES=( ${${(f)names}/#//} )
+  SF_TUI_COMMANDS+=( ${SF_TUI_COMMAND_NAMES:#/?} )
   SF_TUI_COMMANDS=( ${(ou)SF_TUI_COMMANDS} )
 }
 
@@ -83,8 +89,10 @@ sf_tui_client_command() {
       ;;
     /refresh)
       [[ -n $SF_TUI_SESSION ]] || return 1
-      SF_TUI_HANDOFF=( "$SF_ENTRY" --clear --session "$SF_TUI_SESSION" )
-      SF_TUI_ACTION=handoff
+      SF_TUI_ACTION=refresh
+      ;;
+    /resume)
+      SF_TUI_ACTION=resume
       ;;
     *) return 1 ;;
   esac
@@ -105,7 +113,7 @@ sf_tui_submit() {
         if sf_tui_verbose "$target"; then
           REPLY=repaint
         else
-          target=${target:+section $target}
+          target=${target:+record $target}
           reply=( "Cannot view ${target:-expanded output}." )
           REPLY=notice
         fi
@@ -153,7 +161,7 @@ sf_tui_submit() {
 }
 
 # Cancel the turn, then send the draft or the next queued prompt.
-sf_tui_steer() {
+sf_tui_immediate() {
   local draft=$BUFFER
   REPLY=redraw
   [[ $SF_TUI_STATE == (working|permission|cancelling) ]] || return 0
@@ -166,7 +174,7 @@ sf_tui_steer() {
     BUFFER=''
     CURSOR=0
   fi
-  SF_TUI_STEER=1
+  SF_TUI_IMMEDIATE=1
 }
 
 sf_tui_cancel() {
@@ -207,8 +215,6 @@ sf_tui_apply() {
     commands) sf_tui_commands "${@:2}" ;;
     cwd) ! sf_cli_path "$2" || SF_TUI_CWD=$REPLY ;;
     session)
-      [[ -n $SF_TUI_SESSION ]] || SF_TUI_TRANSPORT_COMMAND=(
-        "$SF_ENTRY" run --jsonl --session "$2" )
       SF_TUI_SESSION=$2
       ;;
     permission)
@@ -243,10 +249,27 @@ sf_tui_apply() {
       [[ $SF_TUI_STATE != permission || $2 != $SF_TUI_PERMISSION_ID ]] ||
         sf_tui_permission_close
       ;;
-    prompt) sf_tui_record_prompt "$2" ;;
-    handoff)
-      (( ! ${#SF_TUI_HANDOFF} )) || return 1
-      SF_TUI_HANDOFF=( "${@:2}" )
+    prompt)
+      if [[ $3 == load ]]; then
+        sf_tui_record_prompt "$2"
+      elif (( SF_TUI_AWAIT_PROMPT )); then
+        SF_TUI_AWAIT_PROMPT=0
+      elif [[ $2 == "$SF_TUI_STEER_PENDING" ]]; then
+        SF_TUI_STEER_PENDING=''
+      fi
+      ;;
+    switch)
+      SF_TUI_SESSION=$2
+      SF_TUI_SWITCH=$2
+      SF_TUI_SWITCH_DRAFT=${3-}
+      SF_TUI_SWITCH_HAS_DRAFT=$(( $# > 2 ))
+      ;;
+    notice)
+      if [[ -n $SF_TUI_SWITCH ]]; then
+        SF_TUI_SWITCH_NOTICE=$2
+      elif [[ -n $2 ]]; then
+        sf_tui_execution_end "notice-${3:-0}" notice "$2" full "" "" "" "${3-}"
+      fi
       ;;
     error)
       sf_tui_action "$@" || return 1
@@ -282,20 +305,42 @@ sf_tui_pending_next() {
   # Reloading is the only recovery from invalid live output.
   sf_tui_transport_stop
   sf_tui_discard_queue
+  sf_tui_restore_steer
   sf_tui_stop 'turn sent invalid JSONL'
   return 0
+}
+
+sf_tui_restore_steer() {
+  [[ -n $SF_TUI_STEER_PENDING ]] || return 0
+  BUFFER=$SF_TUI_STEER_PENDING${BUFFER:+$'\n'$BUFFER}
+  CURSOR=${#BUFFER}
+  SF_TUI_STEER_PENDING=''
 }
 
 sf_tui_turn_finish() {
   local heading detail exit_detail
   integer exit_status cancelled=0 settled_error=$SF_TUI_ERROR_SETTLED
-  integer creating=$SF_TUI_CREATING steer=$SF_TUI_STEER resumable
+  integer creating=$SF_TUI_CREATING steer=$SF_TUI_IMMEDIATE resumable
   sf_tui_transport_result || return 1
   exit_status=$reply[1]
   exit_detail=$reply[2]
   SF_TUI_ERROR_SETTLED=0
   SF_TUI_CREATING=0
-  SF_TUI_STEER=0
+  SF_TUI_IMMEDIATE=0
+  sf_tui_restore_steer
+  # Replay at EOF so the snapshot cannot overlap later durable events.
+  if [[ -n $SF_TUI_SWITCH ]]; then
+    local switch_to=$SF_TUI_SWITCH
+    SF_TUI_SWITCH=''
+    [[ $SF_TUI_STATE != permission ]] || sf_tui_permission_close
+    sf_tui_reload "$switch_to" || return 1
+    if (( SF_TUI_SWITCH_HAS_DRAFT )); then
+      BUFFER=$SF_TUI_SWITCH_DRAFT
+      CURSOR=${#BUFFER}
+    fi
+    [[ -z $SF_TUI_SWITCH_NOTICE ]] || sf_tui_apply notice "$SF_TUI_SWITCH_NOTICE"
+    SF_TUI_SWITCH_DRAFT='' SF_TUI_SWITCH_NOTICE='' SF_TUI_SWITCH_HAS_DRAFT=0
+  fi
   if (( creating && ! exit_status )) && [[ -z $SF_TUI_SESSION ]]; then
     exit_status=1
     exit_detail='Create exited without loading a session.'
@@ -321,6 +366,7 @@ sf_tui_turn_finish() {
         heading='Session creation failed.'
       else
         heading='Turn failed.'
+        (( SF_TUI_RUN_ACTIVE )) || heading='Command failed.'
       fi
       detail=${exit_detail:-"Exited with status $exit_status."}
     fi
@@ -348,12 +394,7 @@ sf_tui_turn_finish() {
   else
     SF_TUI_STATE=idle
     sf_tui_permission_reset
-    if (( ${#SF_TUI_HANDOFF} )); then
-      sf_tui_discard_queue
-      SF_TUI_ACTION=handoff
-    else
-      sf_tui_dequeue
-    fi
+    sf_tui_dequeue
   fi
 }
 
@@ -396,14 +437,24 @@ sf_tui_user_record() {
 }
 
 sf_tui_turn() {
-  local prompt=$1 input
+  local prompt=$1 input name args
+  local -a SF_TUI_TRANSPORT_COMMAND
 
   [[ $SF_TUI_STATE == idle ]] || return 1
-  input=$(sf_tui_user_record "$prompt") || return 1
-  SF_TUI_HANDOFF=()
+  name=${prompt%%[[:space:]]*}
+  if [[ $name == /* ]] && (( ${SF_TUI_COMMAND_NAMES[(Ie)$name]} )); then
+    args=${prompt#$name}
+    args=${args#${args%%[^[:space:]]*}}
+    SF_TUI_TRANSPORT_COMMAND=( "$SF_ENTRY" command "$SF_TUI_SESSION" "${name#/}" "$args" )
+    SF_TUI_AWAIT_PROMPT=0 SF_TUI_RUN_ACTIVE=0
+  else
+    input=$(sf_tui_user_record "$prompt") || return 1
+    SF_TUI_TRANSPORT_COMMAND=( "$SF_ENTRY" run --jsonl --session "$SF_TUI_SESSION" )
+    SF_TUI_AWAIT_PROMPT=1 SF_TUI_RUN_ACTIVE=1
+  fi
   SF_TUI_ERROR_SETTLED=0
   SF_TUI_CREATING=0
-  SF_TUI_STEER=0
+  SF_TUI_IMMEDIATE=0
   SF_TUI_ACTIVITY_FRAME=0
   SF_TUI_ACTIVITY=${SF_TUI_ACTIVITY_FRAMES[1]}
   SF_TUI_STATE=working
@@ -422,6 +473,7 @@ sf_tui_permission_reply() {
   sf_tui_transport_stop
   sf_tui_editor_permission restore
   sf_tui_permission_reset
+  sf_tui_restore_steer
   sf_tui_stop 'cannot answer permission'
   return 1
 }
@@ -449,7 +501,7 @@ sf_tui_permission_close() {
 
 # Replay an existing session through the same projector as a live turn.
 sf_tui_load() {
-  local session=$1 section=${2-} line selected
+  local session=$1 target=${2-} line
   local -a loaded=()
   integer endings=0
   [[ -f $session && ! -L $session && -r $session && -s $session ]] || {
@@ -461,10 +513,12 @@ sf_tui_load() {
     SF_TUI_ERROR="cannot read incomplete session: $session"
     return 1
   }
-  if [[ -n $section ]]; then
-    selected=$(jq -ce --argjson section "$section" 'select(.section == $section)' \
-      -- "$session" 2>/dev/null) || return 1
-    loaded=( "${(@f)selected}" )
+  SF_TUI_PROJECT_DRAWN=null SF_TUI_CONTEXT_WINDOW='' SF_TUI_PROJECT_LINE=0
+  if [[ -n $target ]]; then
+    line=$(sed -n "${target}{p;q;}" "$session") || return 1
+    [[ -n $line ]] || return 1
+    loaded=( "$line" )
+    SF_TUI_PROJECT_LINE=$(( target - 1 ))
   else
     while IFS= read -r line; do loaded+=( "$line" ); done <"$session"
   fi
@@ -473,6 +527,14 @@ sf_tui_load() {
     SF_TUI_ERROR="cannot present session: $session"
     return 1
   }
+}
+
+sf_tui_reload() {
+  sf_tui_terminal_sync_end force
+  zle -I
+  zmodload zsh/terminfo && echoti clear || return 1
+  sf_tui_terminal_reset
+  sf_tui_load "$1"
 }
 
 # Loading runs before ZLE, so its activity has a separate terminal lifetime.
@@ -509,7 +571,7 @@ sf_tui_controller() {
   SF_TUI_QUEUE=()
   SF_TUI_EXIT_STATUS=0
   SF_TUI_CREATING=0
-  SF_TUI_STEER=0
+  SF_TUI_IMMEDIATE=0
   [[ $session_mode != startup ]] || SF_TUI_CREATING=1
   sf_tui_terminal_reset
   zmodload zsh/zle || { SF_TUI_ERROR='cannot load ZLE'; return 1; }
@@ -557,7 +619,7 @@ sf_tui_controller() {
   } always { stty "$saved_tty" 2>/dev/null || true }
   if [[ $SF_TUI_ACTION == failed ]]; then
     exit_status=1
-  elif [[ $SF_TUI_ACTION != (handoff|quit) ]]; then
+  elif [[ $SF_TUI_ACTION != (refresh|resume|quit) ]]; then
     editor_error="Chat editor exited unexpectedly (status $editor_status, state $SF_TUI_STATE)."
     [[ -z $SF_TUI_ERROR ]] || editor_error="$SF_TUI_ERROR"$'\n'"$editor_error"
     SF_TUI_ERROR=$editor_error
@@ -567,12 +629,13 @@ sf_tui_controller() {
   sf_tui_terminal_sync_end force
   [[ $SF_TUI_STATE == idle ]] || sf_tui_transport_stop
   print
-  if [[ $SF_TUI_ACTION == handoff ]]; then
-    sf_tui_paste_cleanup
-    exec -- "${SF_TUI_HANDOFF[@]}"
-    SF_TUI_ERROR='cannot execute handoff'
-    return 1
-  fi
+  case $SF_TUI_ACTION in
+    refresh) exec "$SF_ENTRY" --clear --session "$SF_TUI_SESSION" ;;
+    resume)
+      builtin cd -- "$SF_TUI_CWD" && exec "$SF_ENTRY" --resume
+      return 1
+      ;;
+  esac
   if [[ $SF_TUI_ACTION == quit ]]; then
     [[ -z $SF_TUI_SESSION ]] || sf_tui_chat_end "$SF_TUI_SESSION"
     return $SF_TUI_EXIT_STATUS

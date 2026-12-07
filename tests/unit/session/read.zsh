@@ -18,8 +18,8 @@ cat >"$records" <<'JSONL'
 {"type":"assistant","stop":"tool_calls","content":[{"type":"reasoning","text":"think","opaque":{"signature":"abc"}},{"type":"text","text":"Inspecting that."},{"type":"tool_call","id":"call_1","name":"shell","input":{"command":"ls"}},{"type":"tool_call","id":"call_2","name":"shell","input":{"command":"pwd"}}],"usage":{"input_tokens":100,"output_tokens":20}}
 {"type":"hook_result","lifecycle":"pre_tool_use","id":"2","model_content":[{"type":"text","text":"<context script=\"policy\">\nPOLICY\n</context>"}]}
 {"type":"state_update","name":"git/identity","value":"first"}
-{"type":"tool_result","id":"call_1","name":"shell","input":{"command":"ls"},"exit_code":0,"user_text":"shell\nout","model_content":[{"type":"text","text":"out"}]}
-{"type":"tool_result","id":"call_2","name":"shell","input":{"command":"pwd"},"exit_code":0,"model_content":[{"type":"text","text":"/tmp"}]}
+{"type":"tool_result","id":"call_1","exit_code":0,"user_text":"shell\nout","model_content":[{"type":"text","text":"out"}]}
+{"type":"tool_result","id":"call_2","exit_code":0,"model_content":[{"type":"text","text":"/tmp"}]}
 {"type":"assistant","stop":"end","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":120,"output_tokens":4}}
 JSONL
 
@@ -82,9 +82,9 @@ print -r -- '[
     {"type":"tool_call","id":"c1","name":"shell","input":{}},
     {"type":"tool_call","id":"c2","name":"shell","input":{}}]},
   {"type":"hook_result","lifecycle":"pre_tool_use","id":"1","model_content":[{"type":"text","text":"PRE"}]},
-  {"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,"model_content":[{"type":"text","text":"one"}]},
+  {"type":"tool_result","id":"c1","exit_code":0,"model_content":[{"type":"text","text":"one"}]},
   {"type":"hook_result","lifecycle":"post_tool_use","id":"2","model_content":[{"type":"text","text":"POST"}]},
-  {"type":"tool_result","id":"c2","name":"shell","input":{},"exit_code":0,"model_content":[{"type":"text","text":"two"}]}
+  {"type":"tool_result","id":"c2","exit_code":0,"model_content":[{"type":"text","text":"two"}]}
 ]' | messages | jq -e '
   .[3].content[0].text ==
     "<hook name=\"pre_tool_use\">\nPRE\n</hook>\n\n<hook name=\"post_tool_use\">\nPOST\n</hook>\n\none" and
@@ -189,20 +189,16 @@ typeset -a invalid=(
        {"type":"tool_call","id":"c1","name":"shell","input":{}},
        {"type":"tool_call","id":"c1","name":"shell","input":{"command":"ls"}}]}]'
   'a result without a call' '[{"type":"user","content":[{"type":"text","text":"a"}]},
-     {"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0}]'
+     {"type":"tool_result","id":"c1","exit_code":0}]'
   'a result settled out of order' '[{"type":"user","content":[{"type":"text","text":"a"}]},
      {"type":"assistant","stop":"tool_calls","content":[
        {"type":"tool_call","id":"c1","name":"shell","input":{}},
        {"type":"tool_call","id":"c2","name":"shell","input":{}}]},
-     {"type":"tool_result","id":"c2","name":"shell","input":{},"exit_code":0}]'
-  'a result restating its input' '[{"type":"user","content":[{"type":"text","text":"a"}]},
-     {"type":"assistant","stop":"tool_calls","content":[
-       {"type":"tool_call","id":"c1","name":"shell","input":{"command":"ls","request_sandbox_access":{"unrestricted":true,"reason":"needed"}}}]},
-     {"type":"tool_result","id":"c1","name":"shell","input":{"command":"ls"},"exit_code":0}]'
+     {"type":"tool_result","id":"c2","exit_code":0}]'
   'a result without an exit code' '[{"type":"user","content":[{"type":"text","text":"a"}]},
      {"type":"assistant","stop":"tool_calls","content":[
        {"type":"tool_call","id":"c1","name":"shell","input":{}}]},
-     {"type":"tool_result","id":"c1","name":"shell","input":{}}]'
+     {"type":"tool_result","id":"c1"}]'
   'a hook name' '[{"type":"hook_result","lifecycle":"stop","id":"1","name":"observe"}]'
   'a hook exit code' '[{"type":"hook_result","lifecycle":"stop","id":"1","exit_code":0}]'
   'a hook without a lifecycle' '[{"type":"hook_result","id":"1"}]'
@@ -226,39 +222,19 @@ typeset -a invalid=(
   'a prompt with a remote image' '[{"type":"user","content":[
      {"type":"text","text":"a"},{"type":"image","url":"https://example.test/a.png"}]}]'
   'an empty prompt' '[{"type":"user","content":[]}]'
-  'consecutive user requests' '[{"type":"user","content":[{"type":"text","text":"a"}]},
-     {"type":"user","content":[{"type":"text","text":"b"}]}]'
+
   'a user request during a tool sequence' '[{"type":"user","content":[{"type":"text","text":"a"}]},
      {"type":"assistant","stop":"tool_calls","content":[
        {"type":"tool_call","id":"c1","name":"shell","input":{}}]},
      {"type":"user","content":[{"type":"text","text":"b"}]}]'
   'a response without a request' '[{"type":"assistant","stop":"end","content":[]}]'
   'an invalid prefix under a valid tail' '[{"type":"user","content":[{"type":"text","text":"a"}]},
-     {"type":"user","content":[{"type":"text","text":"b"}]},
+     {"type":"tool_result","id":"missing","exit_code":0},
      {"type":"assistant","stop":"end","content":[]}]'
 )
 for (( index = 1; index <= ${#invalid}; index += 2 )); do
   if print -r -- "$invalid[index + 1]" | accepts >/dev/null 2>&1; then
     fail "the reader accepted $invalid[index]"
-  fi
-done
-
-# Numbered records keep one agent ID through tools and never reach providers.
-typeset numbered='[
-  {"type":"user","section":12,"content":[{"type":"text","text":"go"}]},
-  {"type":"assistant","section":13,"stop":"tool_calls","content":[
-    {"type":"tool_call","id":"c1","name":"shell","input":{}}]},
-  {"type":"tool_result","section":13,"id":"c1","name":"shell","input":{},"exit_code":0},
-  {"type":"assistant","section":13,"stop":"end","content":[]}
-]'
-print -r -- "$numbered" | accepts | jq -e '.agent_section == 13' >/dev/null
-print -r -- "$numbered" | messages | jq -e 'all(.[]; has("section") | not)' >/dev/null
-for invalid_section in '.[0].section=0' '.[0].section=1.5' '.[1].section=12' \
-    '.[2].section=14' '.[3].section=14' \
-    '. + [{type:"user",section:12,content:[{type:"text",text:"again"}]}]' \
-    '. + [{type:"user",section:12.0,content:[{type:"text",text:"again"}]}]'; do
-  if jq "$invalid_section" <<<"$numbered" | accepts >/dev/null 2>&1; then
-    fail "the reader accepted an invalid section: $invalid_section"
   fi
 done
 
@@ -269,9 +245,9 @@ settling() {
       {"type":"tool_call","id":"c1","name":"shell","input":{}}]},'"$1"']'
 }
 
-settling '{"type":"tool_result","id":"c1","name":"shell","input":{},"user_text":"shown","model_content":[{"type":"text","text":"out"}],"exit_code":0}' |
+settling '{"type":"tool_result","id":"c1","user_text":"shown","model_content":[{"type":"text","text":"out"}],"exit_code":0}' |
   accepts >/dev/null || fail 'the reader rejected a fully described tool result'
-settling '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0}' |
+settling '{"type":"tool_result","id":"c1","exit_code":0}' |
   messages | jq -e '.[-1].content == []' >/dev/null ||
   fail 'a tool result without model output did not produce an empty parts list'
 
@@ -280,7 +256,7 @@ print -r -- '[{"type":"user","content":[{"type":"text","text":"a"}]},
   {"type":"assistant","stop":"tool_calls","content":[
     {"type":"tool_call","id":"c1","name":"shell","input":{}}]},
   {"type":"hook_result","lifecycle":"pre_tool_use","id":"1","model_content":[{"type":"text","text":"note"}]},
-  {"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,
+  {"type":"tool_result","id":"c1","exit_code":0,
    "model_content":[{"type":"text","text":"shot"},
      {"type":"image","url":"data:image/png;base64,iVBORw0KGgo="}]}]' | messages | jq -e '
   .[-1].content == [{type:"text",text:"<hook name=\"pre_tool_use\">\nnote\n</hook>\n\nshot"},
@@ -299,7 +275,7 @@ for lifecycle in user_prompt_submit post_tool_use stop; do
       [{type:"assistant",stop:"end",content:[]}, $hook + {action:"deny"}]
     else $user + [{type:"assistant",stop:"tool_calls",content:[
       {type:"tool_call",id:"c1",name:"shell",input:{}}]},
-      {type:"tool_result",id:"c1",name:"shell",input:{},exit_code:0,model_content:[{type:"text",text:"out"}]},$hook]
+      {type:"tool_result",id:"c1",exit_code:0,model_content:[{type:"text",text:"out"}]},$hook]
     end
   ' | messages | jq -e --arg lifecycle "$lifecycle" '
     (if $lifecycle == "user_prompt_submit" then .[0] else .[-1] end) |
@@ -323,14 +299,14 @@ for content in '"text"' '[]' '[{"type":"image","url":"https://example.com/a.png"
 done
 
 typeset -a malformed_results=(
-  'an out-of-range exit code' '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":256}'
-  'raw capture fields' '{"type":"tool_result","id":"c1","name":"shell","input":{},"stdout":"out","stderr":"","exit_code":0}'
-  'a result without input' '{"type":"tool_result","id":"c1","name":"shell","content":"out","exit_code":0}'
-  'a hook lifecycle on a tool result' '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,"lifecycle":"stop"}'
-  'string model content' '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,"model_content":"out"}'
-  'empty model content' '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,"model_content":[]}'
-  'a remote image' '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,"model_content":[{"type":"image","url":"https://example.com/a.png"}]}'
-  'an unsupported image format' '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0,"model_content":[{"type":"image","url":"data:image/svg+xml;base64,PHN2Zz4="}]}'
+  'an out-of-range exit code' '{"type":"tool_result","id":"c1","exit_code":256}'
+  'raw capture fields' '{"type":"tool_result","id":"c1","stdout":"out","stderr":"","exit_code":0}'
+  'a result restating its call' '{"type":"tool_result","id":"c1","name":"shell","input":{},"exit_code":0}'
+  'a hook lifecycle on a tool result' '{"type":"tool_result","id":"c1","exit_code":0,"lifecycle":"stop"}'
+  'string model content' '{"type":"tool_result","id":"c1","exit_code":0,"model_content":"out"}'
+  'empty model content' '{"type":"tool_result","id":"c1","exit_code":0,"model_content":[]}'
+  'a remote image' '{"type":"tool_result","id":"c1","exit_code":0,"model_content":[{"type":"image","url":"https://example.com/a.png"}]}'
+  'an unsupported image format' '{"type":"tool_result","id":"c1","exit_code":0,"model_content":[{"type":"image","url":"data:image/svg+xml;base64,PHN2Zz4="}]}'
 )
 for (( index = 1; index <= ${#malformed_results}; index += 2 )); do
   if settling "$malformed_results[index + 1]" | accepts >/dev/null 2>&1; then

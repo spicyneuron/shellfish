@@ -155,10 +155,10 @@ sf_run_main() {
       sf_die '--jsonl requires a canonical user message on stdin'
       return 2
     }
-    sf_jq_fields -re '
+    sf_jq_fields -res '
       include "lib/fields";
       include "lib/session";
-      select((has("section") | not) and canonical_user_message) |
+      select(length == 1) | .[0] | select(canonical_user_message) |
       entry("record"; tojson), entry("prompt"; .content[0].text), ("ok" | field)
     ' <<<"$input" || {
       sf_die '--jsonl requires a canonical user message on stdin'
@@ -197,6 +197,10 @@ sf_run_main() {
     session=$REPLY
     [[ -s $session ]] || { sf_die "no session at $session"; return 1; }
   else
+    if (( background )) && [[ -n ${SHELLFISH_SESSION-} ]] &&
+        (( ! ${create_args[(Ie)--session-parent]} && ! ${create_args[(Ie)--session-from]} )); then
+      create_args+=( --session-parent "$SHELLFISH_SESSION" )
+    fi
     source "$SF_ROOT/libexec/run/create.zsh"
     local create_status=0
     sf_run_create "${create_args[@]}" || create_status=$?
@@ -275,7 +279,7 @@ sf_run_main() {
     exec 4>&-
     unset SHELLFISH_BACKGROUND_WORKER
   fi
-  sf_run_turn "$input" "$session" "$prompt" $catalog_ready
+  sf_run_turn "$input" "$prompt" $catalog_ready
   local run_status=$?
   zsystem flock -u "$SF_RUN_LOCK_FD"
   trap - INT USR1 HUP TERM
@@ -289,6 +293,12 @@ sf_run_main() {
   return $run_status
 }
 
-sf_run_main "$@"
-typeset exit_status=$?
-exit $exit_status
+if [[ ${1-} == --command-run ]]; then
+  source "$SF_ROOT/libexec/run/turn.zsh"
+  source "$SF_ROOT/libexec/run/command.zsh"
+  trap 'exit 130' INT USR1
+  sf_run_command "${@:2}"
+else
+  sf_run_main "$@"
+fi
+exit $?

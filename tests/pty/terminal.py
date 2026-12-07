@@ -102,7 +102,6 @@ def test_resume_uses_active_session_directory():
     with tempfile.TemporaryDirectory(prefix="active project ") as directory:
         project = Path(directory).resolve()
         header["cwd"] = str(project)
-        header["profile"]["commands"] = ["@commands/resume"]
         session = Session(explicit_session=True, session_records=[header])
         try:
             subprocess.run(
