@@ -101,7 +101,7 @@ def response_actions($drawn):
     end] +
   [["message_end"]];
 
-def record_actions($mode; $window; $drawn):
+def record_actions($mode; $window; $drawn; $calls):
   if .type == "assistant" then
     response_actions($drawn) + usage_actions($window)
   elif .type == "user" then
@@ -112,7 +112,8 @@ def record_actions($mode; $window; $drawn):
     (.user_text | split("\n")) as $lines |
     [["error", $lines[0], ($lines[1:] | join("\n"))]]
   elif .type == "tool_result" then
-    [["execution_end", .id, "tool", result_text, preview, "agent", badge, failed] + line]
+    (.user_text // (if has("sandbox_access") then $calls[.id] else null end) // "") as $text |
+    [["execution_end", .id, "tool", $text, preview, "agent", badge, failed] + line]
   elif .type == "hook_result" then
     [["execution_end", .id, hook_class, result_text, preview,
       (if .lifecycle == "session_start" then "system" else "" end), "", ""] + line]
@@ -163,7 +164,7 @@ def nul_safe: gsub("\u0000"; "�");
 [inputs | fromjson] |
 reduce .[] as $line (
   {mode: $mode, window: (if $window == "" then null else ($window | tonumber) end),
-   drawn: $drawn, line: $line_no, actions: []};
+   drawn: $drawn, line: $line_no, calls: $calls, actions: []};
   ($line.type | startswith("_") | not) as $durable |
   if $durable and .line != null then .line += 1 else . end |
   . as $state |
@@ -175,13 +176,18 @@ reduce .[] as $line (
     elif (.type // "" | startswith("_")) and .type != "_session_load" then $state.drawn
     else null end) as $drawn |
   ($line |
-    if .type == "_assistant_start" and $state.line != null then
+    if $target != null and $state.line != $target then []
+    elif .type == "_assistant_start" and $state.line != null then
       .record_line = ($state.line + 1) | event_actions($state.window; $drawn)
     elif $durable | not then event_actions($state.window; $drawn)
-    else .record_line = $state.line | record_actions($state.mode; $state.window; $state.drawn) end) as $emitted |
+    else .record_line = $state.line | record_actions($state.mode; $state.window; $state.drawn; $state.calls) end) as $emitted |
   .actions += $emitted |
   .drawn = $drawn |
-  if $line.type == "_session_load" then .mode = "load" | .line = 0
+  if $line.type == "_session_load" then .mode = "load" | .line = 0 | .calls = {}
+  elif $line.type == "assistant" then
+    .calls = ([$line.content[] | select(.type == "tool_call") | {key:.id,value:.name}] | from_entries)
+  elif $line.type == "_execution_start" and $line.name != null then .calls[$line.id] = $line.name
+  elif $line.type == "tool_result" then del(.calls[$line.id])
   elif $line.type == "_session_switch" then .line = null | .drawn = null
   elif $line.type == "session" then
     .window = ($line.model.context_window // null)
@@ -189,7 +195,7 @@ reduce .[] as $line (
 ) |
 # The state for the next batch leads, then fields are NUL-joined and each
 # action ends with a record separator.
-([.mode, (.window // "" | tostring), (.drawn | tojson), (.line | tojson)] | join("\u0000")), "\u001e",
+([.mode, (.window // "" | tostring), (.drawn | tojson), (.line | tojson), (.calls | tojson)] | join("\u0000")), "\u001e",
 (.actions[] |
   if any(.[]; type != "string") then error("invalid action field")
   else ([.[] | nul_safe] | join("\u0000")), "\u001e" end)

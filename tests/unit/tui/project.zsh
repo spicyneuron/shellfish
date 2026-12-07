@@ -113,7 +113,7 @@ ok | full | agent |  |' "$REPLY"
 project live \
   '{"type":"_execution_start","id":"call_2","name":"shell","sandbox_access":"requested"}' \
   '{"type":"_execution_start","id":"call_2","name":"shell","sandbox_access":"approved"}' \
-  '{"type":"tool_result","id":"call_2","user_text":"shell","exit_code":0,"sandbox_access":"approved"}'
+  '{"type":"tool_result","id":"call_2","exit_code":0,"sandbox_access":"approved"}'
 assert_equal 'execution_update | call_2 | tool | shell | default | requested
 execution_update | call_2 | tool | shell | default | approved
 execution_end | call_2 | tool | shell | default | agent | approved |' "$REPLY"
@@ -123,6 +123,11 @@ assert_equal 'execution_end | call_2 | tool | shell | default | agent | denied |
 project load \
   '{"type":"tool_result","id":"call_2","user_text":"shell","exit_code":0,"sandbox_access":"session"}'
 assert_equal 'execution_end | call_2 | tool | shell | default | agent | approved for session |' "$REPLY"
+
+# A replay has no transient execution start. Remember the call across batches.
+project load '{"type":"assistant","content":[{"type":"tool_call","id":"replay","name":"shell"}]}'
+project load '{"type":"tool_result","id":"replay","exit_code":126,"sandbox_access":"denied"}'
+assert_equal 'execution_end | replay | tool | shell | default | agent | denied | 1' "$REPLY"
 
 # A request shows its operation separately from the requested access.
 project live \

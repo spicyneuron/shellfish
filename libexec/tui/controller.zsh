@@ -6,7 +6,7 @@ source "$SF_ROOT/lib/profile.zsh"
 typeset -ga SF_TUI_QUEUE=()
 typeset -g SF_TUI_SWITCH_DRAFT='' SF_TUI_SWITCH_NOTICE=''
 typeset -g SF_TUI_STEER_PENDING=''
-typeset -gi SF_TUI_AWAIT_PROMPT=0 SF_TUI_RUN_ACTIVE=0 SF_TUI_SWITCHED=0 SF_TUI_SWITCH_HAS_DRAFT=0
+typeset -gi SF_TUI_PROMPTS=0 SF_TUI_RUN_ACTIVE=0 SF_TUI_SWITCHED=0 SF_TUI_SWITCH_HAS_DRAFT=0
 typeset -g SF_TUI_SESSION='' SF_TUI_CWD=$PWD
 typeset -g SF_TUI_ACTION='' SF_TUI_SUBMITTED=''
 typeset -g SF_TUI_STATE=idle SF_TUI_PERMISSION_ID=''
@@ -252,10 +252,8 @@ sf_tui_apply() {
     prompt)
       if [[ $3 == load ]]; then
         sf_tui_record_prompt "$2"
-      elif (( SF_TUI_AWAIT_PROMPT )); then
-        SF_TUI_AWAIT_PROMPT=0
-      elif [[ $2 == "$SF_TUI_STEER_PENDING" ]]; then
-        SF_TUI_STEER_PENDING=''
+      else
+        (( ++SF_TUI_PROMPTS < 2 )) || SF_TUI_STEER_PENDING=''
       fi
       ;;
     switch)
@@ -445,12 +443,13 @@ sf_tui_turn() {
     args=${prompt#$name}
     args=${args#${args%%[^[:space:]]*}}
     SF_TUI_TRANSPORT_COMMAND=( "$SF_ENTRY" command "$SF_TUI_SESSION" "${name#/}" "$args" )
-    SF_TUI_AWAIT_PROMPT=0 SF_TUI_RUN_ACTIVE=0
+    SF_TUI_RUN_ACTIVE=0
   else
     input=$(sf_tui_user_record "$prompt") || return 1
     SF_TUI_TRANSPORT_COMMAND=( "$SF_ENTRY" run --jsonl --session "$SF_TUI_SESSION" )
-    SF_TUI_AWAIT_PROMPT=1 SF_TUI_RUN_ACTIVE=1
+    SF_TUI_RUN_ACTIVE=1
   fi
+  SF_TUI_PROMPTS=0
   SF_TUI_ERROR_SETTLED=0
   SF_TUI_CREATING=0
   SF_TUI_IMMEDIATE=0
@@ -501,6 +500,7 @@ sf_tui_permission_close() {
 # Replay an existing session through the same projector as a live turn.
 sf_tui_load() {
   local session=$1 target=${2-} line
+  local SF_TUI_PROJECT_TARGET=$target
   local -a loaded=()
   integer endings=0
   [[ -f $session && ! -L $session && -r $session && -s $session ]] || {
@@ -512,15 +512,9 @@ sf_tui_load() {
     SF_TUI_ERROR="cannot read incomplete session: $session"
     return 1
   }
-  SF_TUI_PROJECT_DRAWN=null SF_TUI_CONTEXT_WINDOW='' SF_TUI_PROJECT_LINE=0
-  if [[ -n $target ]]; then
-    line=$(sed -n "${target}{p;q;}" "$session") || return 1
-    [[ -n $line ]] || return 1
-    loaded=( "$line" )
-    SF_TUI_PROJECT_LINE=$(( target - 1 ))
-  else
-    while IFS= read -r line; do loaded+=( "$line" ); done <"$session"
-  fi
+  SF_TUI_PROJECT_DRAWN=null SF_TUI_CONTEXT_WINDOW='' SF_TUI_PROJECT_LINE=0 SF_TUI_PROJECT_CALLS='{}'
+  while IFS= read -r line; do loaded+=( "$line" ); done <"$session"
+  [[ -z $target ]] || (( target <= $#loaded )) || return 1
   sf_tui_reset
   sf_tui_project load "${loaded[@]}" && sf_tui_drain_actions || {
     SF_TUI_ERROR="cannot present session: $session"

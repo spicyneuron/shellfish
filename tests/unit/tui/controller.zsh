@@ -390,6 +390,13 @@ sf_tui_turn_finish
 assert_equal 0 "${#SF_TUI_QUEUE}"
 assert_equal idle "$SF_TUI_STATE"
 
+# The first durable user record never acknowledges a steer, even with identical text.
+SF_TUI_PROMPTS=0 SF_TUI_STEER_PENDING=same
+sf_tui_apply prompt same live
+assert_equal same "$SF_TUI_STEER_PENDING"
+sf_tui_apply prompt same live
+assert_equal '' "$SF_TUI_STEER_PENDING"
+
 # Keep the draft hidden by a permission prompt when the turn fails.
 sf_tui_reset
 sf_tui_terminal_reset

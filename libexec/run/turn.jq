@@ -83,7 +83,6 @@ def tool_result($component; $outcome):
   if .sandbox_access != "requested" then .
   elif $outcome.ran then .sandbox_access = "approved"
   else del(.sandbox_access) end |
-  (if has("sandbox_access") and .user_text == "" then .user_text = $component.draft.name else . end) |
   with_entries(select(.value != "" and .value != [])) |
   if canonical_tool_result then . else error("invalid tool result") end;
 
