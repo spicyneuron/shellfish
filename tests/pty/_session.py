@@ -69,7 +69,7 @@ def run(label, tests):
 class Session:
     def __init__(self, explicit_session=False, hooks=None, env=None, args=None,
                  session_start=None, session_records=None, commands=None, stdin=None,
-                 startup_token=None):
+                 startup_token=None, executable=APP):
         env_overrides = env or {}
         self.state_home = tempfile.TemporaryDirectory()
         self.project_home = tempfile.TemporaryDirectory(prefix="shellfish-pty.")
@@ -150,7 +150,7 @@ class Session:
             )
             env.update(env_overrides)
             os.chdir(self.project_dir)
-            argv = [APP]
+            argv = [executable]
             if self.explicit_session:
                 # Empty paths require --session-out; existing paths resume.
                 flag = (
@@ -167,7 +167,7 @@ class Session:
                 os.close(write_end)
                 os.dup2(read_end, 0)
                 os.close(read_end)
-            os.execve(APP, argv, env)
+            os.execve(executable, argv, env)
         self.pid = pid
         self.fd = fd
         os.close(start)

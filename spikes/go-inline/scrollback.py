@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Run a real Shellfish turn under the inline prototype in an 18-row PTY."""
+import json
+import re
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "tests" / "pty"))
+from _session import APP, Session
+from _terminal import Terminal
+
+rows = [f"reply-{i:03d}" for i in range(1, 201)]
+session = Session(
+    executable=str(Path(sys.argv[1]).resolve()),
+    args=[APP, " ".join(rows)],
+    env={"SF_TEST_PROVIDER_LINE_WORDS": "1", "SF_TEST_PROVIDER_DELAY": "0.015"},
+    startup_token="Streaming",
+)
+terminal = Terminal(session)
+
+try:
+    terminal.wait_for("reply overflow", lambda: rows[0] in terminal.scrollback())
+    path, records = session.wait_session_records(2)
+    assert not any(r["type"] == "assistant" for r in records), terminal.dump()
+
+    def progress():
+        return sum(row in terminal.everything() for row in rows)
+
+    for keys, draft in [
+        (b"first\r", "> first"),
+        (b"seconx", "> seconx"),
+        (b"\x7fd", "> second"),
+    ]:
+        before = progress()
+        session.send(keys)
+        terminal.wait_for(
+            f"stream progress with {draft!r} in the frame",
+            lambda: draft in terminal.frame() and progress() > before,
+        )
+        assert "Streaming" in terminal.frame(), terminal.dump()
+
+    terminal.wait_for("turn completion", lambda: "Turn finished" in terminal.frame())
+    reply = next(r for r in map(json.loads, path.read_text().splitlines())
+                 if r["type"] == "assistant")
+    assert reply["content"][0]["text"].split() == rows, reply
+    assert re.findall(r"reply-\d{3}", terminal.everything()) == rows, terminal.dump()
+    assert "> first" in terminal.frame() and "> second" in terminal.frame(), terminal.dump()
+    assert "> first" not in terminal.scrollback(), terminal.dump()
+    assert "> second" not in terminal.scrollback(), terminal.dump()
+    assert b"\x1b[?1049h" not in session.output
+    print(f"PASS: {len(rows)} ordered reply rows and a retained multiline draft")
+finally:
+    session.close()
