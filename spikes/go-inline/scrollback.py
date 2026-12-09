@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run a real Shellfish turn under the inline prototype in an 18-row PTY."""
+"""Run a real Shellfish turn under either inline prototype in an 18-row PTY."""
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -11,13 +12,18 @@ from _session import APP, Session
 from _terminal import Terminal
 
 rows = [f"reply-{i:03d}" for i in range(1, 201)]
+if len(sys.argv) < 2:
+    sys.exit(f"usage: {sys.argv[0]} PROTOTYPE [ARGS...]")
+executable = shutil.which(sys.argv[1])
+if executable is None:
+    sys.exit(f"executable not found: {sys.argv[1]}")
 session = Session(
-    executable=str(Path(sys.argv[1]).resolve()),
-    args=[APP, " ".join(rows)],
+    executable=str(Path(executable).absolute()),
+    args=[*sys.argv[2:], APP, " ".join(rows)],
     env={"SF_TEST_PROVIDER_LINE_WORDS": "1", "SF_TEST_PROVIDER_DELAY": "0.015"},
     startup_token="Streaming",
 )
-terminal = Terminal(session)
+terminal = Terminal(session, respond=True)
 
 try:
     terminal.wait_for("reply overflow", lambda: rows[0] in terminal.scrollback())
@@ -46,8 +52,8 @@ try:
     assert reply["content"][0]["text"].split() == rows, reply
     assert re.findall(r"reply-\d{3}", terminal.everything()) == rows, terminal.dump()
     assert "> first" in terminal.frame() and "> second" in terminal.frame(), terminal.dump()
-    assert "> first" not in terminal.scrollback(), terminal.dump()
-    assert "> second" not in terminal.scrollback(), terminal.dump()
+    assert "first" not in terminal.scrollback(), terminal.dump()
+    assert "secon" not in terminal.scrollback(), terminal.dump()
     assert b"\x1b[?1049h" not in session.output
     print(f"PASS: {len(rows)} ordered reply rows and a retained multiline draft")
 finally:

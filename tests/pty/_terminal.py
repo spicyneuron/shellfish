@@ -16,9 +16,14 @@ from _session import COLUMNS, ROWS
 class Recorder(pyte.Screen):
     """Screen that retains scrolled rows."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, respond=None, **kwargs):
         self.scrolled = []
+        self.respond = respond
         super().__init__(*args, **kwargs)
+
+    def write_process_input(self, data):
+        if self.respond is not None:
+            self.respond(data.encode())
 
     def index(self):
         top, bottom = self.margins or (0, self.lines - 1)
@@ -28,9 +33,9 @@ class Recorder(pyte.Screen):
 
 
 class Terminal:
-    def __init__(self, session):
+    def __init__(self, session, *, respond=False):
         self.session = session
-        self.screen = Recorder(COLUMNS, ROWS)
+        self.screen = Recorder(COLUMNS, ROWS, respond=session.send if respond else None)
         self.stream = pyte.ByteStream(self.screen)
         self.consumed = 0
         self.watch_overflow = False
