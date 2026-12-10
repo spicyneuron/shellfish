@@ -32,12 +32,12 @@ class Screen(pyte.Screen):
 
 
 class Terminal:
-    def __init__(self, argv):
+    def __init__(self, argv, env=None):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
                 self.set_size(19, 68, fd=0)
-                os.execve(argv[0], argv, {**os.environ, "TERM": "xterm-256color"})
+                os.execve(argv[0], argv, {**os.environ, "TERM": "xterm-256color", **(env or {})})
             finally:
                 os._exit(127)
         self.screen = Screen(68, 19)

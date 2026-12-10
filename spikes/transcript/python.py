@@ -23,6 +23,7 @@ class Transcript(App):
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("pageup", "browse(-1)", priority=True),
         Binding("pagedown", "browse(1)", priority=True),
+        Binding("f2", "first", priority=True),
         Binding("f5", "copy_selection", priority=True),
         Binding("f6", "advance", priority=True),
         Binding("f7", "latest", priority=True),
@@ -30,10 +31,10 @@ class Transcript(App):
         Binding("f10", "quit", priority=True),
     ]
 
-    def __init__(self, source, manual):
+    def __init__(self, source, manual, initial=26):
         super().__init__()
         self.source = source.splitlines()
-        self.shown = min(26, len(self.source))
+        self.shown = min(initial, len(self.source))
         self.manual = manual
         self.step = 1
 
@@ -76,6 +77,9 @@ class Transcript(App):
     def action_latest(self):
         self.history.scroll_end(animate=False)
 
+    def action_first(self):
+        self.history.scroll_to(y=0, animate=False, immediate=True)
+
     def action_copy_selection(self):
         self.screen.action_copy_text()
         self.query_one(TextArea).focus()
@@ -92,5 +96,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", type=Path, default=Path("spikes/transcript/fixture.md"))
     parser.add_argument("--step", action="store_true")
+    parser.add_argument("--initial", type=int, default=26)
     args = parser.parse_args()
-    Transcript(args.fixture.read_text(), args.step).run()
+    Transcript(args.fixture.read_text(), args.step, max(0, args.initial)).run()

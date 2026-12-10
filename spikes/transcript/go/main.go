@@ -94,6 +94,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.history, cmd = m.history.Update(msg)
 			m.follow = m.history.AtBottom()
 			return m, cmd
+		case "f2":
+			m.follow = false
+			m.history.GotoTop()
+			return m, nil
 		case "f5":
 			// This exercises code-block copy, not general viewport selection.
 			_, rest, open := strings.Cut(strings.Join(m.source[:m.shown], "\n"), "\n\x60\x60\x60")
@@ -137,6 +141,7 @@ func (m *model) View() tea.View {
 
 func main() {
 	step := flag.Bool("step", false, "advance only on F6")
+	initial := flag.Int("initial", 26, "number of source lines already present")
 	fixture := flag.String("fixture", "spikes/transcript/fixture.md", "Markdown fixture")
 	flag.Parse()
 	raw, err := os.ReadFile(*fixture)
@@ -151,7 +156,7 @@ func main() {
 	draft.SetHeight(draftHeight)
 	draft.Focus()
 	m := &model{
-		history: viewport.New(), draft: draft, source: lines, shown: min(26, len(lines)),
+		history: viewport.New(), draft: draft, source: lines, shown: min(max(0, *initial), len(lines)),
 		step: 1, follow: true, manual: *step,
 	}
 	if _, err := tea.NewProgram(m).Run(); err != nil {
