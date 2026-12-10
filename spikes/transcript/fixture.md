@@ -24,6 +24,12 @@ def greet(name):
 - **Example 04:** The earlier code block remains available.
 - **Example 05:** A reading position is different from a cursor position.
 - **Example 06:** A pasted draft may span several lines.
+
+```python
+progress = "still open"
+progress = "fence completed"
+```
+
 - **Example 07:** Narrow windows wrap ordinary prose.
 - **Example 08:** Wide windows can show the whole table.
 - **Example 09:** The reader may return to the bottom.
