@@ -8,13 +8,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"syscall"
-	"unicode"
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 type event struct {
@@ -64,11 +61,11 @@ func runTurn(ctx context.Context, shellfish, prompt string, events chan<- tea.Ms
 type turnDone struct{ err error }
 
 type model struct {
-	draft  textarea.Model
-	events <-chan tea.Msg
-	width  int
-	tail   string
-	status string
+	draft    textarea.Model
+	events   <-chan tea.Msg
+	width    int
+	markdown markdown
+	status   string
 }
 
 func (m model) next() tea.Msg { return <-m.events }
@@ -85,16 +82,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 	case event:
-		text := strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) && r != '\n' && r != '\t' {
-				return -1
-			}
-			return r
-		}, strings.ReplaceAll(ansi.Strip(msg.Text), "\t", "    "))
-		rows := strings.Split(ansi.Hardwrap(m.tail+text, m.width, true), "\n")
-		m.tail = rows[len(rows)-1]
 		var cmds []tea.Cmd
-		for _, row := range rows[:len(rows)-1] {
+		for _, row := range m.markdown.feed(msg.Text, m.width, false) {
 			cmds = append(cmds, tea.Println(row))
 		}
 		// Bubble Tea owns the terminal. Order insertions before reading more.
@@ -104,12 +93,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.status = "Turn failed: " + msg.err.Error()
 		}
-		if m.tail != "" {
-			cmd := tea.Println(m.tail)
-			m.tail = ""
-			return m, cmd
+		var cmds []tea.Cmd
+		for _, row := range m.markdown.feed("", m.width, true) {
+			cmds = append(cmds, tea.Println(row))
 		}
-		return m, nil
+		return m, tea.Sequence(cmds...)
 	}
 	var cmd tea.Cmd
 	m.draft, cmd = m.draft.Update(msg)
@@ -117,7 +105,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) View() tea.View {
-	return tea.NewView(m.tail + "\n" + m.status + " | Draft (Ctrl+C quits)\n" + m.draft.View())
+	return tea.NewView(m.markdown.row(m.markdown.tail, false) + "\n" + m.status + " | Draft (Ctrl+C quits)\n" + m.draft.View())
 }
 
 func main() {
