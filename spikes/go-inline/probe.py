@@ -242,8 +242,8 @@ def interrupt_and_restore_tty():
         path, _ = wait_log(term, 2)
         term.wait_for("partial reply", lambda: "interruptible" in answer(term.everything()))
         os.kill(session.pid, signal.SIGTERM)
-        session.wait_for(lambda: os.waitid(os.P_PID, session.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT),
-                         "client to exit after TERM")
+        term.wait_for("client to exit after TERM",
+                      lambda: os.waitid(os.P_PID, session.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT))
         exit_status = os.waitid(os.P_PID, session.pid, os.WEXITED | os.WNOWAIT)
         assert exit_status.si_code == os.CLD_EXITED and exit_status.si_status == 143, exit_status
         assert_terminal_restored(session.fd, session.initial_tty)
