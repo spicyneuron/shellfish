@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run a real Shellfish turn under either inline prototype in an 18-row PTY."""
 import json
 import re
@@ -21,20 +20,25 @@ session = Session(
     executable=str(Path(executable).absolute()),
     args=[*sys.argv[2:], APP, " ".join(rows)],
     env={"SF_TEST_PROVIDER_LINE_WORDS": "1", "SF_TEST_PROVIDER_DELAY": "0.015"},
-    startup_token="Streaming",
+    startup_token=b"",
 )
 terminal = Terminal(session, respond=True)
 
+
+def answer(text):
+    return text.partition("Assistant:")[2]
+
+
 try:
-    terminal.wait_for("reply overflow", lambda: rows[0] in terminal.scrollback())
+    terminal.wait_for("reply overflow", lambda: rows[0] in answer(terminal.scrollback()))
     path, records = session.wait_session_records(2)
     assert not any(r["type"] == "assistant" for r in records), terminal.dump()
 
     def progress():
-        return sum(row in terminal.everything() for row in rows)
+        return sum(row in answer(terminal.everything()) for row in rows)
 
     for keys, draft in [
-        (b"first\r", "> first"),
+        (b"first\x0f", "> first"),
         (b"seconx", "> seconx"),
         (b"\x7fd", "> second"),
     ]:
@@ -42,7 +46,7 @@ try:
         session.send(keys)
         terminal.wait_for(
             f"stream progress with {draft!r} in the frame",
-            lambda: draft in terminal.frame() and progress() > before,
+            lambda draft=draft, before=before: draft in terminal.frame() and progress() > before,
         )
         assert "Streaming" in terminal.frame(), terminal.dump()
 
@@ -50,7 +54,7 @@ try:
     reply = next(r for r in map(json.loads, path.read_text().splitlines())
                  if r["type"] == "assistant")
     assert reply["content"][0]["text"].split() == rows, reply
-    assert re.findall(r"reply-\d{3}", terminal.everything()) == rows, terminal.dump()
+    assert re.findall(r"reply-\d{3}", answer(terminal.everything())) == rows, terminal.dump()
     assert "> first" in terminal.frame() and "> second" in terminal.frame(), terminal.dump()
     assert "first" not in terminal.scrollback(), terminal.dump()
     assert "secon" not in terminal.scrollback(), terminal.dump()

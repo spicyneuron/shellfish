@@ -25,6 +25,19 @@ func style(text, sgr string) string {
 	return "\x1b[" + sgr + "m" + text + "\x1b[0m"
 }
 
+func rowEnd(line string, width int) int {
+	end, cells := 0, 0
+	for end < len(line) {
+		cluster, size := ansi.FirstGraphemeCluster(line[end:], ansi.WcWidth)
+		if end > 0 && cells+size > width {
+			break
+		}
+		end += len(cluster)
+		cells += size
+	}
+	return end
+}
+
 type markdown struct {
 	tail, fence, language, comment string
 	continued                      bool
@@ -101,8 +114,8 @@ func (m *markdown) feed(text string, width int, final bool) []string {
 	for i, line := range lines {
 		complete := i < len(lines)-1 || final
 		for {
-			part, rest, overflow := strings.Cut(ansi.Hardwrap(line, width, true), "\n")
-			if !overflow {
+			end := rowEnd(line, width)
+			if end == len(line) {
 				if !complete {
 					m.tail = line
 				} else if line != "" || i < len(lines)-1 {
@@ -113,12 +126,12 @@ func (m *markdown) feed(text string, width int, final bool) []string {
 				}
 				break
 			}
-			if space := strings.LastIndexByte(part, ' '); m.fence == "" && space > 0 && rest[0] != ' ' {
-				part = part[:space+1]
+			if space := strings.LastIndexByte(line[:end], ' '); m.fence == "" && space > 0 && line[end] != ' ' {
+				end = space + 1
 			}
-			rows = append(rows, m.row(part, false))
+			rows = append(rows, m.row(line[:end], false))
 			m.continued = true
-			line = line[len(part):]
+			line = line[end:]
 		}
 	}
 	return rows
