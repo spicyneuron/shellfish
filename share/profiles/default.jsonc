@@ -73,7 +73,8 @@
     // Grants apply only to the named tool. Existing deny rules still win.
     // Paths starting with ./ or ../ are relative to this profile's directory.
     // Use ~ for home paths, or . for the session directory.
-    // Set "replace": true to omit a tool's baseline, not shared protections.
+    // Set "replace": true to omit the tool's baseline and shared deny rules,
+    // including those for secrets and .shellfish directories, for that tool only.
     "tools": {
       // Let uv install packages using its cache and PyPI.
       // "shell": {

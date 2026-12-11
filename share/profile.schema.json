@@ -84,7 +84,7 @@
               "replace": {
                 "type": "boolean",
                 "default": false,
-                "description": "Ignore the tool baseline. Shared protections still apply."
+                "description": "Ignore the tool baseline and Shellfish's shared deny rules for this tool."
               }
             }
           }

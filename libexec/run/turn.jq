@@ -156,7 +156,7 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
       ($grants[$plan.name] // {read:[],write:[],domains:[]}) as $kept |
       ($adjustment | del(.replace) | add_sandbox_grants($kept)) as $configured |
       $plan | del(.baseline) | .grants = $kept | .configured_access = $configured |
-      .sandbox_rules = (sandbox_defaults |
+      .sandbox_rules = (sandbox_defaults($adjustment.replace) |
         add_sandbox_rules(if $adjustment.replace then {} else $plan.baseline end) |
         add_sandbox_rules($configured) |
         add_sandbox_rules({read:[$share + "/lib"]})) |

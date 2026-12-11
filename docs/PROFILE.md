@@ -73,7 +73,7 @@ A tool declares its baseline in its manifest. The profile can adjust it for the 
 | `enabled` | Defaults to `true`. Set `false` to run every tool with user permissions |
 | `user_approval_timeout` | Seconds to wait for user approval of a sandbox request, default `120` |
 | `tools.NAME` | Access rules for a selected sandboxed tool. No wildcard tool names |
-| `tools.NAME.replace` | Set `true` to start without the tool's baseline. Shellfish's shared protections still apply |
+| `tools.NAME.replace` | Set `true` to drop the tool's baseline and Shellfish's shared deny rules for that tool |
 
 Access rules use the same fields in a tool manifest and in `tools.NAME`:
 
@@ -88,9 +88,9 @@ Access rules use the same fields in a tool manifest and in `tools.NAME`:
 
 Lists extend the baseline and booleans override it. An empty list does not clear a baseline list. Denies take precedence over access grants. Paths need not exist. In a profile, paths starting with `./` or `../` resolve against the profile's directory. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory.
 
-Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule.
+Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. When you replace a tool's access, grant only the paths it needs and supply any deny rules you still want.
 
-`--sandbox JSON` takes the contents of the profile's `sandbox` object for one session. Repeated options accumulate lists per tool and replace scalar settings with later values. `replace` controls inheritance from the tool's baseline, not whether earlier options are discarded.
+`--sandbox JSON` takes the contents of the profile's `sandbox` object for one session. Repeated options accumulate lists per tool and replace scalar settings with later values. `replace` controls whether the tool inherits its baseline and shared deny rules, not whether earlier options are discarded.
 
 `/sandbox` lists profile adjustments and session grants by tool, and `/sandbox shell` shows them for one tool. `/sandbox shell +read ~/reference` adds a `read` grant, and `/sandbox shell +domain github.com` adds a `domains` grant. Use `-read` or `-domain` to remove a session addition. These commands cannot remove permissions from the frozen profile or the tool's baseline.
 

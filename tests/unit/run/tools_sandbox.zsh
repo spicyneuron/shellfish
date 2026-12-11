@@ -185,7 +185,7 @@ jq -e --arg library "$SF_SHARE/lib" '
   .filesystem.allowRead == [".",$library] and .network.allowedDomains == ["baseline.example.com"]
 ' "$tmp/fence-policy.json" >/dev/null || fail 'baseline library access needed profile grants'
 
-# Replacement skips the manifest baseline, but keeps shared restrictions.
+# Replacement skips both the manifest baseline and shared deny rules.
 typeset native_profile=$SF_TEST_PROFILE policy_fixture="$tmp/policy-fixture"
 mkdir "$policy_fixture"
 for replacement in false true; do
@@ -202,11 +202,16 @@ for replacement in false true; do
     .network.allowLocalOutbound == false and .network.allowLocalOutboundPorts == [8080] and
     .filesystem.defaultDenyRead == true and
     (.filesystem.allowRead | index($dir) != null and index($library) != null) and
-    (.filesystem.denyRead | index($dir + "/*.key") != null and index("**/.env") != null) and
-    (.filesystem.denyWrite | index("**/.shellfish/**") != null) and
+    (if $replace then
+      .filesystem.denyRead == [$dir + "/*.key"] and .filesystem.denyWrite == []
+    else
+      (.filesystem.denyRead | index($dir + "/*.key") != null and
+        index("**/.env.*") != null and index("**/*.key") != null) and
+      (.filesystem.denyWrite | index("**/.shellfish/**") != null)
+    end) and
     ((.network.allowedDomains | index("baseline.example.com") == null) == $replace) and
     ((.filesystem.allowWrite == []) == $replace)
-  ' "$tmp/fence-policy.json" >/dev/null || fail 'profile replacement lost restrictions or kept the manifest baseline'
+  ' "$tmp/fence-policy.json" >/dev/null || fail 'profile replacement did not select the expected access rules'
 done
 SF_TEST_PROFILE=$native_profile
 
