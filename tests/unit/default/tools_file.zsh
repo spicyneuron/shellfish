@@ -116,8 +116,15 @@ assert_equal created "$(<$tmp/created.txt)"
 output=$(run_tool write_file '{"file_path":"created.txt","content":"replaced\n"}')
 assert_equal $'@@ -1 +1 @@\n-created\n+replaced' "$output"
 assert_equal replaced "$(<$tmp/created.txt)"
-assert_equal 'write_file: created.txt is already up to date' \
-  "$(run_tool write_file '{"file_path":"created.txt","content":"replaced\n"}')"
+
+# An unchanged write must not advance the file's modification time.
+zmodload -F zsh/stat b:zstat
+touch -t 200101010000 "$tmp/created.txt"
+typeset mtime
+mtime=$(zstat +mtime -- "$tmp/created.txt")
+output=$(run_tool write_file '{"file_path":"created.txt","content":"replaced\n"}')
+assert_equal 'write_file: created.txt is already up to date' "$output"
+assert_equal "$mtime" "$(zstat +mtime -- "$tmp/created.txt")"
 
 # Diff the contents of a symlink target without treating the symlink as a change.
 ln -s created.txt "$tmp/linked.txt"

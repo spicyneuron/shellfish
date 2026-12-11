@@ -22,13 +22,15 @@ sf_file_write() {
       printf '%s: cannot render diff for %s\n' "$tool" "$file_path"
       return 2
     fi
+    if (( existed && diff_status == 0 )); then
+      printf '%s: %s is already up to date\n' "$tool" "$file_path"
+      return
+    fi
     cat -- "$scratch/after" >"$file_path" || {
       printf '%s: cannot write %s\n' "$tool" "$file_path"
       return 2
     }
-    if (( diff_status == 0 )); then
-      (( ! existed )) || printf '%s: %s is already up to date\n' "$tool" "$file_path"
-    else
+    if (( diff_status == 1 )); then
       printf '@@ %s\n' "${diff#*$'\n@@ '}"
     fi
   } always {
