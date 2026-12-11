@@ -31,12 +31,19 @@ jq -en --argjson spec "$2" --rawfile host "$1/host-cwd" '
     (.deny_read | index("**/.env.*") != null))
 ' >/dev/null
 jq -e '(.command | startswith("touch ")) and (has("request_sandbox_access") | not)' >/dev/null
+if [ -f "${0%/*}/cancel-session" ]; then
+  touch "${0%/*}/run-active"
+  sleep 30
+fi
 printf 'sandboxed result'
 SH
 cat >"$backend/end" <<'SH'
 #!/bin/sh
 set -eu
 test "$(cat "$1/host-cwd")" = "$2"
+if [ -f "${0%/*}/cancel-session" ]; then
+  tail -n 1 "$(cat "${0%/*}/cancel-session")" >"${0%/*}/at-end.json"
+fi
 printf 'end\n' >>"${0%/*}/trace"
 printf '%s' "$1" >"${0%/*}/state-path"
 SH
@@ -113,3 +120,27 @@ SF_TEST_PROVIDER_TOOL_COUNT=2 run_turn
 assert_refused 'fixture startup denied'
 assert_equal $'start\nend' "$(<"$backend/trace")"
 [[ ! -e $(<"$backend/state-path") ]] || fail 'failed sandbox state survived cleanup'
+
+# Cancellation is recorded before teardown can block or fail.
+rm -f -- "$backend/fail-start"
+: >"$backend/trace"
+print -r -- "$session" >"$backend/cancel-session"
+new_session
+jq -cn '{type:"user",content:[{type:"text",text:"cancel"}]}' |
+  SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COUNT=2 \
+  SF_TEST_PROVIDER_TOOL_COMMAND="touch ${(q)marker}" \
+  "$ROOT/bin/shellfish" run --jsonl --session "$session" >"$stream" &
+integer worker=$! code=0
+sf_test_wait test -e "$backend/run-active" || fail 'sandbox call did not reach the cancellation point'
+kill -TERM "$worker" || fail 'sandboxed turn ended before cancellation'
+wait "$worker" || code=$?
+assert_equal 143 "$code"
+assert_equal $'start\nrun\nend' "$(<"$backend/trace")"
+jq -e '. == {type:"error",user_text:"Turn interrupted."}' "$backend/at-end.json" >/dev/null ||
+  fail 'sandbox teardown ran before cancellation was durable'
+jq -es '
+  [.[] | select(.type == "tool_result") | [.id,.model_content[0].text]] ==
+    [["call_1","tool call interrupted"],["call_2","tool call cancelled"]]
+' "$stream" >/dev/null || fail 'sandbox cancellation did not settle the pending calls'
+[[ ! -e $(<"$backend/state-path") && ! -e $marker ]] || fail 'cancelled call was not cleaned up'
+assert_canonical_session "$session"

@@ -43,22 +43,20 @@ def session_grants:
     ({}; ($record.name | ltrimstr("sandbox/")) as $tool |
       if $record.value == null then del(.[$tool]) else .[$tool] = $record.value end);
 
-def add_sandbox_rules($extra):
-  reduce ($extra | to_entries[]) as {$key, $value} (.;
-    .[$key] |= if type == "array" then . + ($value - .) else $value end);
-
 def add_sandbox_grants($grants):
-  add_sandbox_rules($grants // {} | with_entries(select(.value != [])));
+  sandbox_overlay($grants // {} | with_entries(select(.value != [])));
 
 def sandbox_view($profile; $tools; $grants):
   {enabled:$profile.sandbox.enabled, grants:$grants, tools:(
     reduce ($tools[] | select(.manifest.sandbox) | .name) as $name ({};
       .[$name] = ($profile.sandbox.tools[$name] // {} | add_sandbox_grants($grants[$name]))))};
 
+def selected_tool($tools; $name):
+  first($tools[] | select(.name == $name)) // null;
+
 # Everything execution and settlement need for one call.
-def tool_plan($profile; $tools; $call; $turn; $max_capture):
+def tool_plan($profile; $tool; $call; $turn; $max_capture):
   $call.id as $id | $call.name as $name | $call.input as $input |
-  [$tools[] | select(.name == $name)][0] as $tool |
   ($tool.manifest // {}) as $manifest |
   # Hooks and the tool see the operation without the model's access request.
   ($input | del(.request_sandbox_access)) as $operation |
@@ -84,8 +82,7 @@ def tool_plan($profile; $tools; $call; $turn; $max_capture):
    environment:(($tool.manifest.environment // []) | join(" ")),
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,
-   sandbox:$sandboxable,
-   baseline:($manifest.sandbox_access // {})};
+   sandbox:$sandboxable};
 
 def tool_refusal($reason; $exit_code):
   {output:{stdout:$reason,stderr:$reason,exit_code:$exit_code},ran:false};
@@ -109,7 +106,7 @@ def tool_result($component; $outcome):
 # and their sandbox requests as cancelled.
 def settled_calls($state; $profile; $tools; $turn; $max_capture; $active; $reason):
   $state.calls | to_entries[] |
-  tool_plan($profile; $tools; .value; $turn; $max_capture) as $plan |
+  tool_plan($profile; selected_tool($tools; .value.name); .value; $turn; $max_capture) as $plan |
   if .key == 0 and $active then
     tool_result($plan.component; tool_refusal("tool call interrupted"; 126) | .ran = true)
   else
@@ -151,15 +148,17 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
     entry("next"; "tool"),
     entry("call_index"; $state.call_total - ($state.calls | length) + 1 | tostring),
     ($records | session_grants) as $grants |
-    (tool_plan($header.profile; $tools; $state.calls[0]; $turn; $max_capture) as $plan |
+    $state.calls[0] as $call |
+    selected_tool($tools; $call.name) as $tool |
+    (tool_plan($header.profile; $tool; $call; $turn; $max_capture) as $plan |
       ($header.profile.sandbox.tools[$plan.name] // {}) as $adjustment |
       ($grants[$plan.name] // {read:[],write:[],domains:[]}) as $kept |
       ($adjustment | del(.replace) | add_sandbox_grants($kept)) as $configured |
-      $plan | del(.baseline) | .grants = $kept | .configured_access = $configured |
+      $plan | .grants = $kept | .configured_access = $configured |
       .sandbox_rules = (sandbox_defaults($adjustment.replace) |
-        add_sandbox_rules(if $adjustment.replace then {} else $plan.baseline end) |
-        add_sandbox_rules($configured) |
-        add_sandbox_rules({read:[$share + "/lib"]})) |
+        sandbox_overlay(if $adjustment.replace then {} else $tool.manifest.sandbox_access // {} end) |
+        sandbox_overlay($configured) |
+        sandbox_overlay({read:[$share + "/lib"]})) |
       to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then
     (provider_request($header.model; ($header.profile.system[0].text // "");

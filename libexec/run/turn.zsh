@@ -285,12 +285,12 @@ sf_run_turn() {
     fi
   } always {
     trap - TERM
-    sf_run_sandbox_close
-    zf_rm -rf -- "$turn_state" 2>/dev/null
     if (( begun && SF_RUN[signal_status] )); then
       message='Turn interrupted.'
       (( SF_RUN[signal_status] != 130 )) || message='Cancelled.'
       sf_run_settle "$session" "$message" 'tool call cancelled' || true
     fi
+    sf_run_sandbox_close
+    zf_rm -rf -- "$turn_state" 2>/dev/null
   }
 }

@@ -82,7 +82,12 @@ sf_run_tool_execute() {
     spec=$(jq -c --arg cwd "$cwd" --arg executable "$command" \
       '{cwd:$cwd,executable:$executable,rules:.}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
       { sf_fail 'cannot prepare sandbox request'; return; }
-    process_command=( /usr/bin/env -i "${arguments[@]}"
+    # A successful exec replaces the launcher and never runs its exit trap.
+    process_command=( /usr/bin/env -i "${arguments[@]}" /bin/sh -c '
+      if [ -n "${BASH_VERSION-}" ]; then shopt -s execfail; fi
+      trap '\''printf "cannot launch sandbox component: %s (exit %s)\n" "$1" "$?"'\'' 0
+      exec "$@"
+    ' --
       "$SF_RUN[sandbox_directory]/run" "$sandbox_state" "$spec" )
     cwd=$sandbox_state
   else
@@ -102,11 +107,6 @@ sf_run_tool_execute() {
     (invalid) sf_run_tool_refused 'tool returned invalid control data' 1 true; return ;;
     (overflow) sf_run_tool_refused 'tool result exceeds content limit' 1 true; return ;;
   esac
-  if [[ $sandbox == true ]] && (( reply[2] )); then
-    # Launch failures can arrive on stderr before the tool has produced output.
-    REPLY=$(jq -c 'if .output.stdout == "" then .output.stdout = .output.stderr else . end' <<<"$REPLY") ||
-      { sf_fail 'cannot decode sandboxed tool result'; return; }
-  fi
   if (( $#content )); then
     REPLY=$(print -rl -- "$REPLY" "${content[@]}" | jq -cs '.[0] + {content:.[1:]}') ||
       { sf_fail 'cannot decode tool content'; return; }

@@ -29,6 +29,24 @@ jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
   (.model_content[0].text | contains("sandboxing requires fence"))
 ' <"$stream" >/dev/null || fail 'missing sandbox runner was not skipped'
 
+# A tool's own stderr stays out of model content even for a launch-like status.
+typeset stderr_tool="$tmp/stderr-tool"
+cat >"$stderr_tool" <<'SH'
+#!/bin/sh
+printf 'tool-only diagnostic\n' >&2
+exit 127
+SH
+chmod +x "$stderr_tool"
+sf_test_shell_tool '.user_text="${output.stderr}"' "$stderr_tool"
+session="$tmp/sandbox-stderr.jsonl"
+sf_test_session "$session"
+SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run sandbox "$session" >"$stream" ||
+  fail 'sandboxed stderr fixture failed the turn'
+jq -es '
+  [.[] | select(.type == "tool_result")][0] |
+  .exit_code == 127 and .user_text == "tool-only diagnostic\n" and (has("model_content") | not)
+' "$stream" >/dev/null || fail 'tool stderr leaked into model content'
+
 # Bundled helpers are readable outside the project, without exposing other resources.
 sf_test_shell_tool '.environment=[]'
 SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.tools={}' <<<"$SF_TEST_PROFILE")

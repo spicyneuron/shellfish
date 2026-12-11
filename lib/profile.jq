@@ -216,16 +216,16 @@ def model_merge($models):
   end |
   if (.provider // "") == "" then error("a model provider is required") else . end;
 
-# Repeated policy options accumulate lists and replace scalar settings.
+# Access lists accumulate in order, scalars replace, and objects merge recursively.
+def sandbox_overlay($extra):
+  reduce ($extra | to_entries[]) as {$key, $value} (.;
+    .[$key] |= if type == "object" and ($value | type) == "object"
+      then sandbox_overlay($value)
+      elif type == "array" and ($value | type) == "array"
+      then . + ($value - .) else $value end);
+
 def sandbox_merge($items):
-  def merge($a; $b):
-    reduce ($b | keys_unsorted[]) as $key ($a;
-      .[$key] = (if (.[$key] | type) == "object" and ($b[$key] | type) == "object"
-        then merge(.[$key]; $b[$key])
-        elif (.[$key] | type) == "array" and ($b[$key] | type) == "array"
-        then .[$key] + ($b[$key] - .[$key]) else $b[$key] end));
-  reduce $items[] as $item ({tools:{}};
-    merge(.; $item));
+  reduce $items[] as $item ({tools:{}}; sandbox_overlay($item));
 
 # Every path in a frozen profile through f.
 def header_paths(f):

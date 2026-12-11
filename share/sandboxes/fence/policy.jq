@@ -1,5 +1,5 @@
 # Translate Shellfish access rules into Fence settings.
-{
+.rules | {
   filesystem: {
     defaultDenyRead: true,
     allowRead: .read,
