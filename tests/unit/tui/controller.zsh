@@ -453,20 +453,17 @@ assert_equal submit "$REPLY"
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT != *'/help'* ]] ||
   fail 'submitted prompt rendered before the core accepted it'
-assert_equal '' "$SF_TUI_LAST_RECORD"
 SF_TUI_STATE=working
 pump '{"type":"hook_result","lifecycle":"user_prompt_submit","id":"1","user_text":"Help notice"}'
 sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *'Help notice'* && $SF_TUI_VIEWPORT_TEXT != *'─ user '* &&
     $SF_TUI_VIEWPORT_TEXT != *'/help'* ]] ||
   fail 'blocked prompt claimed a numbered record'
-assert_equal '' "$SF_TUI_LAST_RECORD"
-# The accepted prompt owns the record assigned by the core.
+# The accepted prompt shows the file line assigned by the core.
 pump '{"type":"user","content":[{"type":"text","text":"accepted"}]}'
 sf_tui_transcript 79 20
-[[ $SF_TUI_VIEWPORT_TEXT == *'Help notice'*'accepted'* ]] ||
+[[ $SF_TUI_VIEWPORT_TEXT == *'Help notice'*'─ user ─'*" $SF_TUI_PROJECT_LINE ─"$'\n\naccepted'* ]] ||
   fail 'accepted prompt did not render from the core record'
-assert_equal "$SF_TUI_PROJECT_LINE" "$SF_TUI_LAST_RECORD"
 
 # Stop on failed permission replies.
 sf_tui_reset
@@ -524,6 +521,11 @@ sf_tui_transcript 79 20
 [[ $SF_TUI_VIEWPORT_TEXT == *instructions*'setup · ready'* &&
     $SF_TUI_VIEWPORT_TEXT != *'setup · working'* ]] ||
   fail 'startup hook activity did not settle in place'
+pump '{"type":"hook_result","lifecycle":"session_start","id":"2","user_text":"Git environment","model_content":[{"type":"text","text":"Git branch: main"}]}'
+sf_tui_transcript 79 20
+[[ $SF_TUI_VIEWPORT_TEXT == *'─ system ─'*' 1 ─'*instructions*'setup · ready'*'Git environment'* &&
+    ${SF_TUI_VIEWPORT_TEXT#*'─ system ─'} != *'─ system ─'* ]] ||
+  fail "startup hook results did not share one system heading: $SF_TUI_VIEWPORT_TEXT"
 SF_TUI_TRANSPORT_EOF=1
 SF_TUI_TRANSPORT_EXIT_STATUS=0
 sf_tui_turn_finish

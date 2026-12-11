@@ -62,8 +62,9 @@ sf_tui_action execution_update call_1 tool 'shell · make test'
 view
 assert_tail $'⛭ shell · make test\n╰ ⠃'
 assert_equal 0 "$SF_TUI_SAFE_ROWS"
-sf_tui_action execution_end call_1 tool $'shell · failed\ndetail\nexit 1'
+sf_tui_action execution_end call_1 tool $'shell · failed\ndetail\nexit 1' '' agent '' '' 2
 view
+[[ $REPLY == '─ agent '*$' 2 ─\n\n'* ]] || fail "tool result lost its record number: $REPLY"
 assert_tail $'⛭ shell · failed\n│ detail\n╰ exit 1\n\n⠃'
 assert_equal 5 "$SF_TUI_SAFE_ROWS"
 sf_tui_activity_stop
