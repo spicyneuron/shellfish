@@ -212,7 +212,7 @@ sf_profile_components() {
   REPLY=$projection
 }
 
-# Load the sandbox separately so an unavailable enforcer refuses tool calls
+# Load the sandbox separately so an unavailable component refuses tool calls
 # without preventing the rest of the turn from running.
 sf_profile_sandbox() {
   local directory=$1 config=$2 entry

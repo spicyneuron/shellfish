@@ -1,209 +1,67 @@
-zmodload zsh/datetime
-zmodload zsh/zselect
-typeset -ri SF_PERMISSION_SECONDS=120
-
-# Poll client input, then apply the default once its countdown ends. These
-# locals belong to sf_run_permission, and review hooks poll through it too.
-sf_run_permission_poll() {
-  local response choice
-  (( ! SF_RUN[write_failed] )) || { permission_error='session writing has stopped'; return 1; }
-  while true; do
-    sf_run_input permission || { permission_error=$SF_ERROR; return 1; }
-    response=$REPLY
-    [[ -n $response ]] || break
-    choice=$(jq -r --arg id "$permission_id" --argjson access "$SF_TOOL_PLAN[access]" '
-      if type == "object" and .type == "_tool_permission_response" and
-        (.id | type == "string") and (.decision | IN("approve", "approve_session", "deny", "hold"))
-      then if .id != $id then ""
-        elif .decision == "approve_session" and ($access.unrestricted // false) then error
-        else .decision end
-      else error end
-    ' <<<"$response" 2>/dev/null) || { permission_error='invalid permission response'; return 1; }
-    case $choice in
-      (hold)
-        permission_held=1
-        sf_run_permission_countdown deny '' "$SF_PERMISSION_SECONDS" || return 1 ;;
-      (approve|approve_session|deny)
-        permission_decision=$choice
-        [[ $choice != deny ]] || permission_reason='sandbox access denied by user'
-        return 1 ;;
-    esac
-  done
-  (( ! SF_RUN[signal_status] )) || { permission_error='permission request interrupted'; return 1; }
-  (( EPOCHREALTIME >= permission_deadline )) || return 0
-  permission_decision=$permission_default
-  permission_reason=${permission_default_reason:-sandbox access approval timed out}
-  return 1
-}
-
-# Apply DEFAULT with REASON after SECONDS unless the client answers first.
-sf_run_permission_countdown() {
-  permission_default=$1 permission_default_reason=$2
-  (( permission_deadline = EPOCHREALTIME + $3 ))
-  sf_run_emit "$(jq -cn --arg id "$permission_id" --arg decision "$1" --argjson timeout "$3" '
-    {type:"_tool_permission_update",id:$id,decision:$decision,timeout:$timeout}')" ||
-    { permission_error='cannot emit permission update'; return 1; }
-}
-
-# The client and review hooks race under one countdown. It starts on deny,
-# switches to a reviewer verdict for ten seconds, and returns to deny for the
-# full timeout once the user takes control. A client answer always applies at
-# once and cancels unfinished hooks.
-sf_run_permission() {
-  local session=$1 turn_state=$2 permission_id='' permission_decision=''
-  local permission_reason='' permission_error='' permission_default=deny
-  local permission_default_reason='' request
-  float permission_deadline=$(( EPOCHREALTIME + SF_PERMISSION_SECONDS ))
-  integer permission_held=0 reviewing=0
-  local -A review
-  (( SF_RUN[permission_count] += 1 ))
-  permission_id="permission_$SF_RUN[permission_count]"
-  [[ " $SF_RUN[lifecycles] " != *' permission_request '* ]] || reviewing=1
-  # Reviewers judge the same resolved access the client shows.
-  request=$(jq -c --argjson access "$SF_TOOL_PLAN[access]" \
-    --arg reason "$SF_TOOL_PLAN[permission_reason]" \
-    '.sandbox_access = $access + {reason:$reason}' <<<"$SF_TOOL_PLAN[request]") ||
-    { sf_fail 'cannot prepare permission request'; return; }
-  sf_run_emit "$(jq -cn --arg id "$permission_id" --arg name "$SF_TOOL_PLAN[name]" \
-    --argjson input "$SF_TOOL_PLAN[execution_input]" --arg reason "$SF_TOOL_PLAN[permission_reason]" \
-    --argjson access "$SF_TOOL_PLAN[access]" --argjson reviewing $reviewing \
-    --argjson timeout "$SF_PERMISSION_SECONDS" '
-      {type:"_tool_permission_request",id:$id,tool:{name:$name,input:$input},
-       access:$access,reason:$reason,timeout:$timeout,reviewing:($reviewing == 1)}')" || return 1
-  {
-    if (( reviewing )) && sf_run_permission_poll; then
-      if sf_run_hooks --poll sf_run_permission_poll "$session" permission_request \
-          "$request" "$turn_state" "$SF_TOOL_PLAN[name]" "$SF_TOOL_PLAN[id]"; then
-        review=( "${reply[@]}" )
-      elif [[ -z $permission_decision && -z $permission_error ]]; then
-        (( ! SF_RUN[signal_status] && ! SF_RUN[write_failed] )) || permission_error=$SF_ERROR
-        review=( action '' reason 'Review failed; waiting for your decision.' )
-      fi
-      # An answer that arrived with the verdict still wins.
-      if [[ -z $permission_decision && -z $permission_error ]] && sf_run_permission_poll; then
-        [[ $review[action] != deny || -n $review[reason] ]] ||
-          review[reason]='sandbox access denied by permission_request hook'
-        sf_run_emit "$(jq -cn --arg id "$permission_id" --arg decision "$review[action]" \
-          --arg reason "$review[reason]" '
-            {type:"_tool_permission_review",id:$id,decision:$decision,reason:$reason}')" ||
-          permission_error='cannot emit permission review'
-        if [[ -n $review[action] && -z $permission_error ]] && (( ! permission_held )); then
-          sf_run_permission_countdown "$review[action]" "$review[reason]" 10
-        fi
-      fi
-    fi
-    while [[ -z $permission_decision && -z $permission_error ]]; do
-      sf_run_permission_poll || break
-      if (( input_closed )); then
-        permission_decision=$permission_default
-        permission_reason=${permission_default_reason:-no client to approve sandbox access}
-        break
-      fi
-      zselect -t 10 2>/dev/null || true
-    done
-  } always {
-    sf_run_emit "$(jq -cn --arg id "$permission_id" '{type:"_tool_permission_end",id:$id}')" ||
-      permission_error='cannot end permission request'
-  }
-  (( ! SF_RUN[signal_status] )) || return $SF_RUN[signal_status]
-  [[ -z $permission_error ]] || { sf_fail "$permission_error"; return; }
-  reply=( "$permission_decision" "$permission_reason" )
-}
-
-# Resolve requested paths before review and ask only for access not already
-# granted to this tool. Unrestricted execution always needs a fresh decision.
-sf_run_access_prepare() {
-  [[ $(jq -r '.unrestricted // false' <<<"$SF_TOOL_PLAN[access]") != true ]] || return 0
-  local access=$SF_TOOL_PLAN[access] kind entry
-  local -a paths
-  for kind in read write; do
-    paths=()
-    for entry in ${(f)"$(jq -r --arg kind $kind '.[$kind][]' <<<"$access")"}; do
-      case $entry in
-        ('~') entry=$HOME ;;
-        ('~/'*) entry=$HOME/${entry#\~/} ;;
-        (/*) ;;
-        (*) entry=$SF_RUN[cwd]/$entry ;;
-      esac
-      paths+=( ${entry:A} )
-    done
-    access=$(jq -c --arg kind $kind '.[$kind] = $ARGS.positional' \
-      --args "${paths[@]}" <<<"$access") || { sf_fail 'cannot resolve sandbox access'; return; }
-  done
-  SF_TOOL_PLAN[access]=$(jq -c --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" \
-      --arg cwd "$SF_RUN[cwd]" '
-    def covered($paths):
-      . as $target | any($paths[];
-        (if startswith("/") then . else $cwd + "/" + . end |
-          reduce split("/")[] as $part ([];
-            if $part == "" or $part == "." then . elif $part == ".." then .[:-1]
-            else . + [$part] end) | "/" + join("/")) as $grant |
-        $grant == $target or ($target | startswith(($grant | rtrimstr("/")) + "/")));
-    .read |= map(select(covered($rules.read + $rules.write) | not)) |
-    .write |= map(select(covered($rules.write) | not)) |
-    .domains |= map(. as $target | select(any($rules.domains[]; . as $grant |
-      . == "*" or . == $target or (startswith("*.") and ($target | endswith($grant[1:])))) | not))
-  ' <<<"$access") || { sf_fail 'cannot inspect sandbox access'; return; }
-  if jq -e 'all(.[]; length == 0)' <<<"$SF_TOOL_PLAN[access]" >/dev/null; then
-    SF_TOOL_PLAN[access_status]=covered
-  fi
-}
-
-# Extend this call and keep its access when approved for the session.
-sf_run_access_grant() {
-  local session=$1 authorization=$2
-  local -A grant
-  sf_run_reduce '
-    ($grants | with_entries(.value = ((.value + $access[.key]) | unique))) as $next |
-    if ($next | canonical_sandbox_grants) then
-      entry("sandbox_rules"; $rules | add_sandbox_grants($access) | tojson),
-      entry("record"; {type:"state_update",name:("sandbox/" + $name),value:$next} | tojson)
-    else error("invalid sandbox grant") end
-  ' --argjson grants "$SF_TOOL_PLAN[grants]" --argjson access "$SF_TOOL_PLAN[access]" \
-    --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" --arg name "$SF_TOOL_PLAN[name]" ||
-    { sf_fail 'cannot resolve sandbox access'; return; }
-  grant=( "${reply[@]}" )
-  SF_TOOL_PLAN[sandbox_rules]=$grant[sandbox_rules]
-  [[ $authorization != session ]] || sf_run_append "$session" "$grant[record]"
-}
-
-# reply holds none or the settled access, followed by any refusal outcome.
-sf_run_authorize() {
-  local session=$1 turn_state=$2 authorization outcome=''
-  case $SF_TOOL_PLAN[access_status] in
-    (none) reply=( none ); return 0 ;;
-    (invalid)
-      sf_run_tool_refused "$SF_TOOL_PLAN[permission_reason]" 126
-      reply=( denied "$REPLY" )
-      return 0 ;;
-  esac
-  sf_run_access_prepare || return 1
-  if [[ $SF_TOOL_PLAN[access_status] == covered ]]; then
-    authorization=session
+# Keep an unavailable sandbox in the catalog so only sandboxed calls fail.
+sf_run_sandbox_load() {
+  SF_RUN[sandbox_error]=''
+  SF_RUN[sandbox_capabilities]='[]'
+  if sf_profile_sandbox "$SF_RUN[sandbox_directory]" "$(jq -c '.config // {}' <<<"$1")"; then
+    SF_RUN+=( "${reply[@]}" )
   else
-    sf_run_component_start "$SF_TOOL_PLAN[component]" ||
-      { sf_fail 'cannot emit tool draft'; return; }
-    sf_run_permission "$session" "$turn_state" || return 1
-    case $reply[1] in
-      (approve) authorization=approved ;;
-      (approve_session) authorization=session ;;
-      (deny)
-        authorization=denied
-        sf_run_tool_refused "$reply[2]" 126
-        outcome=$(jq -c '.output.stdout |= "<sandbox_notice>\nSandbox access denied. The tool was not run.\nReason: \(.)\n</sandbox_notice>"' <<<"$REPLY") ||
-          { sf_fail 'cannot decode tool result'; return; } ;;
-    esac
-    if [[ $authorization != denied ]]; then
-      if [[ $(jq -r '.unrestricted // false' <<<"$SF_TOOL_PLAN[access]") == true ]]; then
-        SF_TOOL_PLAN[sandbox]=false
-      else
-        sf_run_access_grant "$session" "$authorization" || return 1
-      fi
-    fi
+    SF_RUN[sandbox_error]=$SF_ERROR
   fi
-  SF_TOOL_PLAN[component]=$(jq -c --arg authorization "$authorization" '
-    .draft.sandbox_access = $authorization
-  ' <<<"$SF_TOOL_PLAN[component]") ||
-    { sf_fail 'cannot settle sandbox access request'; return; }
-  reply=( "$authorization" "$outcome" )
+}
+
+sf_run_sandbox_check() {
+  [[ -z $SF_RUN[sandbox_error] ]] || { sf_fail "$SF_RUN[sandbox_error]"; return; }
+  local missing
+  missing=$(jq -rn --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" \
+    --argjson requested "$SF_TOOL_PLAN[access]" --argjson supports "$SF_RUN[sandbox_capabilities]" '
+      [($rules, ($requested // {} | del(.unrestricted))) | to_entries[] |
+        select(.value != [] and .value != false) | .key] | unique - $supports | join(", ")
+    ') || { sf_fail 'cannot check sandbox capabilities'; return; }
+  [[ -z $missing ]] || { sf_fail "sandbox component cannot enforce: $missing"; return; }
+}
+
+# Lifecycle scripts share private state across calls in this turn, not across
+# processes opening the same transcript.
+sf_run_sandbox_phase() {
+  local phase=$1 script=$SF_RUN[sandbox_directory]/$1 capture detail
+  local -A result
+  [[ -x $script ]] || return 0
+  sf_scratch -d sandbox-$phase || { sf_fail "cannot prepare sandbox $phase"; return; }
+  capture=$REPLY
+  {
+    sf_process_run "$capture" "$sandbox_state" /dev/null "$SF_RUN[max_capture]" 0 : \
+      env "SHELLFISH_CONFIG=$SF_RUN[sandbox_config]" "SHELLFISH_SHARED_CONFIG=$SF_RUN[shared_config]" \
+      "$script" "$sandbox_state" "$SF_RUN[cwd]" || return
+    result=( "${reply[@]}" )
+    (( ! result[interrupted] )) || return $result[interrupted]
+    if (( result[exit_code] )); then
+      detail=$(<"$capture/stderr")
+      [[ -n $detail ]] || detail=$(<"$capture/stdout")
+      sf_fail "sandbox $phase failed (exit $result[exit_code])${detail:+: $detail}"
+      return
+    fi
+  } always {
+    zf_rm -rf -- "$capture"
+  }
+}
+
+sf_run_sandbox_open() {
+  [[ -z $sandbox_failure ]] || { sf_fail "$sandbox_failure"; return; }
+  [[ -z $sandbox_state ]] || return 0
+  sf_scratch -d sandbox || { sf_fail 'cannot prepare sandbox state'; return; }
+  sandbox_state=$REPLY
+  sf_run_sandbox_phase start || {
+    local code=$?
+    sandbox_failure=$SF_ERROR
+    return $code
+  }
+}
+
+sf_run_sandbox_close() {
+  [[ -n $sandbox_state ]] || return 0
+  {
+    sf_run_sandbox_phase end || print -r -u2 -- "$SF_ERROR"
+  } always {
+    zf_rm -rf -- "$sandbox_state"
+  }
 }

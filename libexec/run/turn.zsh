@@ -9,8 +9,8 @@ source "$SF_ROOT/lib/scratch.zsh"
 source "$SF_ROOT/libexec/run/derive.zsh"
 source "$SF_ROOT/libexec/run/hooks.zsh"
 source "$SF_ROOT/libexec/run/tools.zsh"
+source "$SF_ROOT/libexec/run/permissions.zsh"
 source "$SF_ROOT/libexec/run/sandbox.zsh"
-source "$SF_ROOT/libexec/run/enforcer.zsh"
 source "$SF_ROOT/libexec/run/input.zsh"
 
 typeset -gA SF_RUN=(
