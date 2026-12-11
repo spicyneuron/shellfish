@@ -9,5 +9,5 @@
     }
   },
   "user_text": "**Fetch** ${input.url}\n${output.stdout}",
-  "sandbox": true
+  "sandbox": {"access": {"domains": ["r.jina.ai"]}}
 }

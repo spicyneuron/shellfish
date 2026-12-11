@@ -95,13 +95,13 @@ ZSH
   chmod +x "$tmp/tools/$name/run"
   jq -cn --arg name "$name" '
     {description:("Describe " + $name),
-     input_schema:{type:"object",properties:{path:{type:"string"}}},
-     sandbox:($name == "alpha"),allow_sandbox_bypass:($name == "alpha")}
+     input_schema:{type:"object",properties:{path:{type:"string"}}}} +
+    if $name == "alpha" then {sandbox:{bypass:true}} else {} end
   ' >"$tmp/tools/$name/manifest.json"
 done
 head -n 1 "$session" | jq -c --arg root "$tmp/tools/" '
   .profile.tools=[$root + "beta", $root + "alpha"] |
-  .profile.system=[{text:"Frozen system instructions"}] | .profile.sandbox.enabled=true
+  .profile.system=[{text:"Frozen system instructions"}] | .profile.sandbox="@sandboxes/fence"
 ' >"$tool_session"
 SF_TEST_PROVIDER_REQUEST="$tmp/turn-request.json" \
   sf_test_run hello "$tool_session" >"$tmp/turn.stream"

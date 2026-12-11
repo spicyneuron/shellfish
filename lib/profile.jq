@@ -49,7 +49,8 @@ def render_template($template; $values):
 # Shared presentation with caller-supplied keys and template fields.
 def component_manifest($attrs; $fields):
   type == "object" and
-  ((keys - ["user_text", "user_preview_lines", "max_capture_kb"] - $attrs) | length == 0) and
+  ((keys - ["config", "user_text", "user_preview_lines", "max_capture_kb"] - $attrs) | length == 0) and
+  ((has("config") | not) or (.config | type == "object")) and
   (.user_text == null or (.user_text | component_template($fields))) and
   ((has("user_preview_lines") | not) or (.user_preview_lines | component_preview_hint)) and
   ((has("max_capture_kb") | not) or (.max_capture_kb | positive_integer));
@@ -75,9 +76,29 @@ def command_manifest:
   ((.aliases // []) | type == "array" and length == (unique | length) and
     all(.[]; tool_name));
 
+def sandbox_path_fields: ["read", "write", "execute", "deny_read", "deny_write"];
+def sandbox_rule_fields:
+  sandbox_path_fields + ["domains", "pty", "local_bind", "local_outbound", "local_ports"];
+
+def sandbox_manifest:
+  type == "object" and (keys - ["config"]) == ["capabilities"] and
+  ((has("config") | not) or (.config | type == "object")) and
+  (.capabilities | type == "array" and (length == (unique | length)) and
+    ((. - sandbox_rule_fields) == []));
+
+def sandbox_rules:
+  type == "object" and
+  (keys - sandbox_rule_fields | length == 0) and
+  all(to_entries[]; .key as $field | .value |
+    if $field | IN("pty", "local_bind", "local_outbound") then type == "boolean"
+    elif $field == "local_ports" then
+      type == "array" and all(.[]; positive_integer and . <= 65535)
+    else type == "array" and all(.[]; nonempty_control_free_string)
+    end);
+
 def tool_manifest:
-  component_manifest(["allow_sandbox_bypass", "description", "environment", "input_schema",
-    "sandbox"]; .input_schema.properties // {} | keys | map("input." + .)) and
+  component_manifest(["description", "environment", "input_schema", "sandbox"];
+    .input_schema.properties // {} | keys | map("input." + .)) and
   (.description | nul_free_string and length > 0) and
   (.input_schema | type == "object" and .type == "object" and
     ((.properties // {}) | type == "object") and
@@ -87,9 +108,11 @@ def tool_manifest:
     ((.required // []) | index("request_sandbox_access") == null)) and
   ((.environment // []) | type == "array" and length == (unique | length) and
     all(.[]; type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$"))) and
-  (.sandbox | type == "boolean") and
-  ((.allow_sandbox_bypass // false) | type == "boolean") and
-  (if (.allow_sandbox_bypass // false) then .sandbox else true end);
+  ((has("sandbox") | not) or (.sandbox |
+    type == "object" and (keys - ["access", "bypass", "required"]) == [] and
+    ((has("access") | not) or (.access | sandbox_rules)) and
+    all(to_entries[] | select(.key != "access"); .value | type == "boolean") and
+    ((.bypass and .required) | not)));
 
 # $path starts with a label, such as "profile work", followed by the field path.
 def config_error($path; $message):
@@ -117,72 +140,48 @@ def config_model($path):
   config_assert((has("request") | not) or (.request | type == "object");
     $path + ["request"]; "must be an object");
 
-# Fence owns policy validation. Shellfish validates the fields it interprets.
-def sandbox_policy:
-  type == "object" and
-  (keys - ["$schema", "replace", "extends", "filesystem", "network", "command",
-    "devices", "macos", "ssh", "allowPty", "forceNewSession"] | length == 0) and
-  ((has("replace") | not) or (.replace | type == "boolean")) and
-  ((has("extends") | not) or (.extends | nonempty_control_free_string)) and
-  ((has("extends") | not) or .replace == true) and
-  all(("filesystem", "network", "command", "devices", "macos", "ssh") as $key |
-    select(has($key)) | .[$key]; type == "object") and
-  all((.filesystem // {}) | to_entries[] |
-    select(.key | IN("allowRead", "allowExecute", "allowWrite", "denyRead", "denyWrite")) | .value;
-    type == "array" and all(.[]; nonempty_control_free_string)) and
-  ((.network | has("allowedDomains") | not) or
-    (.network.allowedDomains | type == "array" and all(.[]; nonempty_control_free_string)));
+def sandbox_paths(f):
+  sandbox_path_fields as $paths |
+  with_entries(if .key | IN($paths[]) then .value |= map(f) else . end);
 
-# Only explicit references are relocated. Fence paths such as "." and globs
-# retain their meaning relative to the session working directory.
-def policy_paths(f):
-  (if has("extends") and .extends != "@base" then .extends |= f else . end) |
-  if has("filesystem") then .filesystem |= with_entries(
-    if .key | IN("allowRead", "allowExecute", "allowWrite", "denyRead", "denyWrite")
-    then .value |= map(f) else . end) else . end;
+# Sandbox access is the only tool policy a profile can override.
+def access_overrides:
+  (.config // {}) | to_entries[] |
+  select(.value | type == "object" and has("sandbox"));
 
-# Sandbox settings and per-tool Fence policies.
-def config_sandbox($path):
-  config_object($path; ["enabled", "tools", "user_approval_timeout"]) |
-  config_assert((has("enabled") | not) or (.enabled | type == "boolean");
-    $path + ["enabled"]; "must be a boolean") |
-  config_assert((has("user_approval_timeout") | not) or (.user_approval_timeout | positive_integer);
-    $path + ["user_approval_timeout"]; "must be a positive integer") |
-  config_assert((has("tools") | not) or (.tools | type == "object");
-    $path + ["tools"]; "must be an object") |
-  reduce ((.tools // {}) | keys[]) as $name (.;
-    config_assert($name | tool_name; $path + ["tools", $name]; "invalid tool name") |
-    .tools[$name] |= (
-      config_assert(sandbox_policy; $path + ["tools", $name]; "must be a Fence policy with an optional boolean replace; extends requires replace: true") |
-      if .network | has("allowedDomains") then .network.allowedDomains |= map(ascii_downcase)
-      else . end));
+def profile_access(f):
+  reduce access_overrides.key as $name (.; .config[$name].sandbox.access |= f);
 
 # A profile selects components, holds sandbox settings and opaque configuration.
 # Absent lists are empty. Options add a model list.
-def profile_fields: ["sandbox", "system", "tools", "commands", "hooks"];
+def profile_fields: ["system", "tools", "commands", "hooks"];
 def config_profile($path; $fields):
-  config_object($path; ["$schema", "config"] + $fields) |
+  config_object($path; ["$schema", "config", "sandbox"] + $fields) |
   del(."$schema") |
   config_assert((has("config") | not) or (.config | type == "object");
     $path + ["config"]; "must be an object") |
+  config_assert((has("sandbox") | not) or (.sandbox | nonempty_control_free_string);
+    $path + ["sandbox"]; "invalid sandbox reference") |
+  reduce access_overrides.key as $name (.;
+    ($path + ["config", $name, "sandbox"]) as $sandbox |
+    .config[$name].sandbox |= config_object($sandbox; ["access"]) |
+    .config[$name].sandbox.access |= (
+      config_assert(sandbox_rules; $sandbox + ["access"]; "invalid sandbox access rules") |
+      if has("domains") then .domains |= map(ascii_downcase) else . end)) |
   (if has("model") and (.model | type != "array") then .model |= [.] else . end) |
   reduce $fields[] as $field (.;
-    if $field == "sandbox" then
-      if has("sandbox") then .sandbox |= config_sandbox($path + ["sandbox"])
-      else .sandbox = {} end
-    else
-      .[$field] //= [] |
-      config_assert(.[$field] | type == "array"; $path + [$field]; "must be a list") |
-      reduce range(0; .[$field] | length) as $at (.; ($path + [$field, $at]) as $item |
-        .[$field][$at] |= (
-          if nonempty_control_free_string then .
-          elif $field == "model" then config_model($item)
-          elif $field == "system" and type == "object" and keys == ["text"] and
-            (.text | nul_free_string) then .
-          else config_error($item; "must be a reference" +
-            if $field == "system" then " or {\"text\": ...}"
-            elif $field == "model" then " or object" else "" end)
-          end)) end);
+    .[$field] //= [] |
+    config_assert(.[$field] | type == "array"; $path + [$field]; "must be a list") |
+    reduce range(0; .[$field] | length) as $at (.; ($path + [$field, $at]) as $item |
+      .[$field][$at] |= (
+        if nonempty_control_free_string then .
+        elif $field == "model" then config_model($item)
+        elif $field == "system" and type == "object" and keys == ["text"] and
+          (.text | nul_free_string) then .
+        else config_error($item; "must be a reference" +
+          if $field == "system" then " or {\"text\": ...}"
+          elif $field == "model" then " or object" else "" end)
+        end)));
 def config_profile($path): config_profile($path; profile_fields);
 
 # A "./" or "../" reference in a config file is relative to the file's $dir.
@@ -195,14 +194,11 @@ def relative_to($dir):
 def config_relative($kind; $dir):
   def each($field; f): if has($field) then .[$field] |= f else . end;
   if $kind == "model" then each("provider"; relative_to($dir))
-  elif $kind == "sandbox" then each("tools"; with_entries(.value |= (
-    (if has("extends") and (.extends | contains("/") and test("^[^/~@.]"))
-     then .extends |= ("./" + .) else . end) |
-    policy_paths(relative_to($dir)))))
-  else each("sandbox"; config_relative("sandbox"; $dir)) |
-    reduce ("model", "system", "tools", "commands", "hooks") as $field (.;
-    each($field; map(if type == "object" and $field != "system"
-      then config_relative($field; $dir) else relative_to($dir) end))) end;
+  else each("sandbox"; relative_to($dir)) |
+    profile_access(sandbox_paths(relative_to($dir))) |
+    reduce (profile_fields[], "model") as $field (.;
+      each($field; map(if $field == "model" and type == "object"
+        then config_relative("model"; $dir) else relative_to($dir) end))) end;
 
 # Model items merge left to right: objects recursively, anything else replaced.
 def model_merge($models):
@@ -212,21 +208,11 @@ def model_merge($models):
   end |
   if (.provider // "") == "" then error("a model provider is required") else . end;
 
-# Repeated policy options accumulate lists and replace scalar settings.
-def sandbox_merge($items):
-  def merge($a; $b):
-    reduce ($b | keys_unsorted[]) as $key ($a;
-      .[$key] = (if (.[$key] | type) == "object" and ($b[$key] | type) == "object"
-        then merge(.[$key]; $b[$key])
-        elif (.[$key] | type) == "array" and ($b[$key] | type) == "array"
-        then .[$key] + ($b[$key] - .[$key]) else $b[$key] end));
-  reduce $items[] as $item ({tools:{}};
-    merge(.; $item));
-
 # Every path in a frozen profile through f.
 def header_paths(f):
   .model.provider |= f | .profile |= (.tools |= map(f) | .commands |= map(f) | .hooks |= map(f) |
-    .sandbox.tools |= with_entries(.value |= policy_paths(f)));
+    (if has("sandbox") then .sandbox |= f else . end) |
+    profile_access(sandbox_paths(f)));
 
 # Stored paths name bundled files "@...", files under HOME "~/...", and
 # anything else absolutely. An empty $share stores nothing as bundled.
@@ -260,21 +246,18 @@ def canonical_model:
 # again changes nothing.
 def canonical_profile:
   type == "object" and
-  (keys - ["config"]) == ["commands", "hooks", "sandbox", "system", "tools"] and
+  (keys - ["config", "sandbox"]) == ["commands", "hooks", "system", "tools"] and
   ((has("config") | not) or (.config | type == "object")) and
-  (.sandbox | type == "object" and
-    (keys - ["user_approval_timeout"]) == ["enabled", "tools"] and
-    (.enabled | type == "boolean") and
-    (.tools | type == "object" and all(.[]; sandbox_policy and
-      all(.extends? // empty, .filesystem.allowRead[]?, .filesystem.allowExecute[]?,
-        .filesystem.allowWrite[]?, .filesystem.denyRead[]?, .filesystem.denyWrite[]?;
-        (startswith("./") or startswith("../")) | not))) and
-    ((has("user_approval_timeout") | not) or (.user_approval_timeout | positive_integer))) and
+  ((has("sandbox") | not) or (.sandbox | stored_reference)) and
   (.system | type == "array" and length <= 1 and all(.[]; type == "object" and
     keys == ["text"] and (.text | nul_free_string) and .text != "")) and
   (.tools | type == "array") and (.commands | type == "array") and (.hooks | type == "array") and
   all(.tools[], .commands[], .hooks[]; stored_reference) and
-  ((.sandbox.tools | keys) - [.tools[] | split("/") | last] | length == 0) and
+  ([.tools[] | split("/") | last] as $tools |
+  all(access_overrides; (.key | IN($tools[])) and
+    (.value.sandbox | type == "object" and keys == ["access"] and
+      (.access | sandbox_rules and (sandbox_path_fields as $paths |
+        all(.[$paths[]][]?; (startswith("./") or startswith("../")) | not)))))) and
   (.tools | map(split("/") | last) | all(.[]; tool_name) and length == (unique | length)) and
   (.commands | map(split("/") | last) | all(.[]; tool_name));
 

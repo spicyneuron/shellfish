@@ -16,6 +16,8 @@
     }
   },
   "user_text": "**Shell** ${input.command}\n${output.stdout}",
-  "sandbox": true,
-  "allow_sandbox_bypass": true
+  "sandbox": {
+    "access": {"read": ["."], "write": ["."], "execute": ["."], "pty": true},
+    "bypass": true
+  }
 }

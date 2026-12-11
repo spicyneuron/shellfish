@@ -11,6 +11,10 @@ body=$(cat)
 body=${body##[[:space:]]#}
 body=${body%%[[:space:]]#}
 view="$SHELLFISH_COMMAND_STATE/sandbox.json"
+if ! jq -e '.' "$view" >/dev/null; then
+  print -u2 -r -- 'Sandbox: not configured'
+  exit 0
+fi
 tool=${body%%[[:space:]]*}
 
 if [[ $tool == [+-]* ]]; then
@@ -26,8 +30,8 @@ if [[ $body == "$tool" ]]; then
   jq -r --arg tool "$tool" '
     [.tools | to_entries[] | select(($tool == "" or .key == $tool) and .value != {}) |
       .key + ":", (.value | tojson | "  " + .)] as $lines |
-    "Sandbox: " + (if .enabled then "enabled" else "disabled" end),
-    "Tool policies (merged unless replace is true):",
+    "Sandbox: enabled",
+    "Profile access and session grants:",
     (if $lines == [] then "  (none)" else $lines[] end)
   ' "$view" >&2
   exit
@@ -57,19 +61,17 @@ label=${access%s}
   exit 0
 }
 
-jq -e '.enabled' "$view" >/dev/null || {
-  print -u2 -r -- 'session sandbox is disabled'
-  exit 0
-}
 grants=$(jq -ce --arg tool "$tool" '.grants[$tool] // {read:[],write:[],domains:[]}' "$view") || exit 1
 
 # Additions can't duplicate an effective grant. Removals only affect additions.
 typeset candidates
 if [[ $action == add ]]; then
+  if ! jq -e --arg access "$access" '.capabilities | index($access) != null' "$view" >/dev/null; then
+    print -u2 -r -- "sandbox component cannot enforce: $access"
+    exit 0
+  fi
   candidates=$(jq -c --arg tool "$tool" --arg access "$access" '
-    .tools[$tool] |
-    (if $access == "read" then .filesystem.allowRead
-     elif $access == "write" then .filesystem.allowWrite else .network.allowedDomains end) // []
+    .tools[$tool][$access] // []
   ' "$view") || exit 1
 else
   candidates=$(jq -c --arg access "$access" '.[$access]' <<<"$grants") || exit 1

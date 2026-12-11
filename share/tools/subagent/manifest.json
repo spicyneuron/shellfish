@@ -15,5 +15,5 @@
     }
   },
   "user_text": "**Subagent** ${input.operation}\n${output.stderr}",
-  "sandbox": false
+  "config": {"max_active":4, "profiles":{}, "models":{}}
 }

@@ -56,7 +56,7 @@ run_review() {
   hook_status=0
   SF_TEST_REQUEST="$sent" SF_TEST_MODE="$mode" \
     SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" SHELLFISH_SESSION="$session" \
-    SHELLFISH_CONFIG="$(sf_test_session_config "$session")" \
+    SHELLFISH_CONFIG="$(sf_test_component_config hooks/sandbox/approver "$session")" \
     SHELLFISH_TURN_STATE="$tmp" SHELLFISH_TURN_ID=6 \
     zsh -f "$hook/run" shell call_7 \
     3>"$tmp/lines" 2>|"$tmp/user" <<<"$request" || hook_status=$?
@@ -217,7 +217,7 @@ jq -e '(has("action") | not) and .state_update[0].value ==
   {content:null,reason:"Required permission review context exceeds the review context limit."}
 ' "$control" >/dev/null || fail 'permission review dropped required startup records'
 [[ ! -e $captured && ! -e $sent ]] || fail 'oversized startup context called the provider'
-jq -c 'if .type == "session" then .profile.config.sandbox.approver.max_input_kb=200 else . end' \
+jq -c 'if .type == "session" then .profile.config["sandbox/approver"].max_input_kb=200 else . end' \
   "$tmp/startup-budget.jsonl" >"$tmp/large-budget.jsonl"
 session="$tmp/large-budget.jsonl"
 run_review valid
@@ -234,7 +234,7 @@ session=$parent_session
 
 # An empty review configuration keeps the inherited model.
 session="$tmp/empty-review.jsonl"
-jq -c 'if .type == "session" then .profile.config.sandbox.approver={} else . end' \
+jq -c 'if .type == "session" then .profile.config["sandbox/approver"]={} else . end' \
   "$parent_session" >"$session"
 run_review valid
 jq -e '.action == "approve"' "$control" >/dev/null
@@ -255,7 +255,7 @@ cat >"$SHELLFISH_DIR/models/review/fast.v1.jsonc" <<'JSON'
 }
 JSON
 session="$tmp/configured-review.jsonl"
-jq -c 'if .type == "session" then .profile.config.sandbox.approver.model="review/fast.v1" else . end' \
+jq -c 'if .type == "session" then .profile.config["sandbox/approver"].model="review/fast.v1" else . end' \
   "$parent_session" >"$session"
 before=$(shasum <"$session")
 run_review valid
@@ -283,13 +283,12 @@ jq -e '.request.model == "updated-model"' "$sent" >/dev/null ||
 typeset review_config
 for review_config in 'null' 'false' '[]' '{"unknown":true}' \
     '{"model":null}' '{"model":4}' '{"model":""}' '{"model":"../fast"}' \
-    '{"model":"review","decision_model":"review"}' '{"allow_threshold":0.5}' \
-    '{"model":"review","allow_threshold":0.5}' '{"decision_model":"../d"}' \
+    '{"model":"review","decision_model":"review"}' '{"decision_model":"../d"}' \
     '{"decision_model":"d","allow_threshold":0}' '{"decision_model":"d","allow_threshold":1.5}' \
     '{"decision_model":"d","allow_threshold":"0.5"}' '{"max_input_kb":0}' \
     '{"max_input_kb":1.5}' '{"max_input_kb":"4"}'; do
   jq -c --argjson config "$review_config" '
-    if .type == "session" then .profile.config.sandbox.approver=$config else . end
+    if .type == "session" then .profile.config["sandbox/approver"]=$config else . end
   ' "$parent_session" >"$session"
   run_review valid
   jq -e '(has("action") | not) and
@@ -297,7 +296,7 @@ for review_config in 'null' 'false' '[]' '{"unknown":true}' \
     "$control" >/dev/null || fail "review accepted invalid configuration: $review_config"
   [[ ! -e $captured && ! -e $sent ]] || fail 'invalid review configuration called the provider'
 done
-jq -c 'if .type == "session" then .profile.config.sandbox.approver.model="missing" else . end' \
+jq -c 'if .type == "session" then .profile.config["sandbox/approver"].model="missing" else . end' \
   "$parent_session" >"$session"
 run_review valid
 jq -e '(has("action") | not) and
@@ -343,7 +342,7 @@ chmod +x "$SHELLFISH_DIR/models/decider/decide"
 print -r -- '{"provider":"./decider","endpoint":"https://decide.invalid","request":{"model":"d"}}' \
   >"$SHELLFISH_DIR/models/decider.jsonc"
 session="$tmp/decision-review.jsonl"
-jq -c 'if .type == "session" then .profile.config.sandbox.approver.decision_model="decider"
+jq -c 'if .type == "session" then .profile.config["sandbox/approver"].decision_model="decider"
   else . end' "$parent_session" >"$session"
 decision() {
   jq -cn --argjson risk "$1" --argjson auth "$2" --argjson injected "$3" '
@@ -383,12 +382,12 @@ jq -e '.state_update[0].value.reason as $reason |
 ' "$control" >/dev/null || fail 'decision review allowed an uncertain call'
 
 # A configured threshold lowers the bar for less decisive models.
-jq -c 'if .type == "session" then .profile.config.sandbox.approver =
+jq -c 'if .type == "session" then .profile.config["sandbox/approver"] =
   {decision_model:"decider",allow_threshold:0.5} else . end' "$parent_session" >"$session"
 run_review "$(decision '[0.1,0.6,0.3]' '[0.1,0.2,0.5,0.2]' 0.1)"
 jq -e '.action == "approve"' "$control" >/dev/null ||
   fail 'decision review ignored its allow threshold'
-jq -c 'if .type == "session" then .profile.config.sandbox.approver.decision_model="decider"
+jq -c 'if .type == "session" then .profile.config["sandbox/approver"].decision_model="decider"
   else . end' "$parent_session" >"$session"
 
 run_review "$(decision '[1,0,0]' '[0,0,0,1]' 0.62)"
@@ -428,7 +427,7 @@ stop_review() {
   hook_status=0
   SF_TEST_REQUEST="$sent" SF_TEST_MODE="$mode" \
     SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" SHELLFISH_SESSION="$session" \
-    SHELLFISH_CONFIG="{\"nudge\":{\"self_review\":$stop_config}}" \
+    SHELLFISH_CONFIG="$(jq -c --argjson config "$stop_config" '.config * $config' "$ROOT/share/hooks/nudge/self_review/manifest.json")" \
     SHELLFISH_TURN_STATE="$tmp" SHELLFISH_TURN_ID=6 \
     zsh -f "$hook/run" 3 \
     3>"$tmp/lines" >"$tmp/feedback" 2>"$tmp/user" <<<"$final_text" || hook_status=$?
@@ -510,7 +509,7 @@ for stop_mode in failure '{}' '{"answers":{"complete":1},"reason":"bad"}' \
   grep -Fq 'Review failed, letting the turn finish:' "$tmp/user" || fail 'failed stop review was hidden'
 done
 for stop_config in '{"model":"missing"}' '{"max_rejections":0}' '{"max_input_kb":0}' \
-    '{"allow_threshold":0.5}' '{"questions":{}}' '{"questions":null}' \
+    '{"allow_threshold":0}' '{"questions":{}}' '{"questions":null}' \
     '{"questions":{"complete":{"instructions":4}}}' \
     '{"questions":{"complete":{"instructions":"Complete?","block_on":"false"}}}' \
     '{"questions":{"complete":{"instructions":"Complete?","reminder":false}}}' '{"unknown":true}'; do

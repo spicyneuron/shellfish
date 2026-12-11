@@ -108,7 +108,7 @@ jq -es --slurpfile source "$forwarded_session" '
 ' "$copied_session" >/dev/null || fail 'run did not reuse the stored profile'
 
 # Startup hooks cannot change the current process's component snapshot.
-typeset catalog_tool="$SF_TEST_CONFIG/tools/catalog" catalog_hook="$SF_TEST_CONFIG/hooks/catalog"
+typeset catalog_tool="$SF_TEST_CONFIG/tools/catalog" catalog_hook="$SF_TEST_CONFIG/hooks/edit_catalog"
 typeset catalog_source="$tmp/catalog-source.jsonl" catalog_session catalog_request catalog_mode expected
 typeset -a catalog_args
 mkdir -p "$catalog_tool"
@@ -123,9 +123,9 @@ manifest="$SHELLFISH_DIR/tools/catalog/manifest.json"
 jq '.description += " changed"' "$manifest" >"$manifest.next" &&
   mv "$manifest.next" "$manifest"
 ZSH
-sf_test_profile catalog '{"tools":["catalog"],"hooks":["catalog"]}'
+sf_test_profile catalog '{"tools":["catalog"],"hooks":["edit_catalog"]}'
 for catalog_mode in fresh derived background; do
-  print -r -- '{"description":"original","input_schema":{"type":"object"},"sandbox":false}' \
+  print -r -- '{"description":"original","input_schema":{"type":"object"}}' \
     >"$catalog_tool/manifest.json"
   catalog_session="$tmp/catalog-$catalog_mode.jsonl"
   catalog_request="$tmp/catalog-$catalog_mode.request"
@@ -145,13 +145,13 @@ for catalog_mode in fresh derived background; do
   done
   zsystem flock -u "$lock_fd"
   assert_canonical_session "$catalog_session" end
-  jq -e --arg expected "$expected" '.tools[0].description | startswith($expected + "\n")' \
+  jq -e --arg expected "$expected" '.tools[0].description == $expected' \
     "$catalog_request" >/dev/null || fail "$catalog_mode run used the wrong component snapshot"
   [[ $catalog_mode != fresh ]] || cp "$catalog_session" "$catalog_source"
   SF_TEST_PROVIDER_REQUEST=$catalog_request \
     zsh -f "$entry" run --session "$catalog_session" catalog >/dev/null ||
     fail 'existing session did not reload its catalog'
-  jq -e '.tools[0].description | startswith("original changed\n")' \
+  jq -e '.tools[0].description == "original changed"' \
     "$catalog_request" >/dev/null || fail 'existing session used a stale component snapshot'
 done
 

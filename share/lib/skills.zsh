@@ -84,7 +84,7 @@ sf_skills_discover() {
         type == "string" and length <= 64 and test("^[a-z0-9]+(-[a-z0-9]+)*\\z"))
       then .[] else error("config.skills must be an array of skill names") end
     else "*" end
-  ' <<<"${SHELLFISH_CONFIG:-{\}}") || return 1
+  ' <<<"${SHELLFISH_SHARED_CONFIG:-{\}}") || return 1
   allowed=( ${(f)selection} )
   roots=( "$project_dir/.agents/skills" )
   if [[ -n $config_dir ]]; then

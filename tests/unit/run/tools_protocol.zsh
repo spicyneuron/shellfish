@@ -48,7 +48,6 @@ esac
 ZSH
 chmod +x "$protocol"
 sf_test_shell_tool '.user_preview_lines=3' "$protocol"
-SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=false' <<<"$SF_TEST_PROFILE")
 for mode in action malformed reserved; do
   session="$tmp/protocol-$mode.jsonl"
   sf_test_session "$session"

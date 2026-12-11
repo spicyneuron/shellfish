@@ -60,9 +60,9 @@ for ref; do
         --arg model "m$index" --arg cwd "$tmp" --arg provider "$root/tests/fixtures/provider" '
       {type:"session", format_version:1, cwd:$cwd, created:"2026-01-01T00:00:00Z",
         profile:{system:[{text:"You are a coding agent working in the user'"'"'s project."}],
-          tools:[], commands:[], hooks:[], sandbox:{enabled:true, tools:{}},
-          config:{sandbox:{approver:({($key):$model} +
-            if $threshold == null then {} else {allow_threshold:$threshold} end)}}},
+          tools:[], commands:[], hooks:[], sandbox:"@sandboxes/fence",
+          config:{"sandbox/approver":({($key):$model} +
+            if $threshold == null then {} else {allow_threshold:$threshold} end)}},
         model:{provider:$provider, endpoint:"https://example.invalid/test", request:{model:"unused"}}},
       {type:"user", content:[{type:"text", text:$case.user}]},
       (if $case.tool then
@@ -74,7 +74,8 @@ for ref; do
       {type:"assistant", stop:"tool_calls", content:[{type:"tool_call", id:"call_2",
         name:"shell", input:$input}]}
     ' >"$session" || exit 1
-    SHELLFISH_CONFIG=$(head -n 1 "$session" | jq -c '.profile.config') \
+    SHELLFISH_CONFIG=$(head -n 1 "$session" | jq -c --slurpfile manifest "$root/share/hooks/sandbox/approver/manifest.json" '
+      $manifest[0].config * .profile.config["sandbox/approver"]') \
       SHELLFISH_EXECUTABLE=$root/bin/shellfish SHELLFISH_SESSION=$session \
       SHELLFISH_TURN_STATE=$tmp/state SHELLFISH_TURN_ID=1 \
       zsh -f "$root/share/hooks/sandbox/approver/run" shell call_2 \

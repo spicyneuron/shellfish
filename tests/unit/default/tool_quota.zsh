@@ -43,7 +43,7 @@ jq -cn '
 ' >>"$transcript"
 
 run_hook() {
-  SHELLFISH_SESSION="$transcript" SHELLFISH_CONFIG='{"nudge":{"tool_quota":{"max_calls":2}}}' \
+  SHELLFISH_SESSION="$transcript" SHELLFISH_CONFIG='{"max_calls":2}' \
     "$hook" shell "$1" </dev/null
 }
 [[ $(run_hook second) == *'brief progress update'* ]] ||

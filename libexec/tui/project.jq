@@ -38,16 +38,17 @@ def model_actions:
   [["identity", identity]];
 def commands_actions: [["commands"] + (.profile.commands // [])];
 
-# Component names drop their directory prefix. A disabled sandbox has no
+# Component names drop their directory prefix. An unconfigured sandbox has no
 # grant counts.
 def details_actions:
   def names(kind):
     [.profile[kind][]? | sub("^.*" + kind + "/"; "")] | join(", ");
   [["details", names("tools"), names("commands"), names("hooks")] +
-    (.profile.sandbox |
-      if .enabled then [[.tools[].filesystem.allowRead[]?], [.tools[].filesystem.allowWrite[]?],
-        [.tools[].network.allowedDomains[]?] | length | tostring]
-      else ["", "", ""] end)];
+    (.profile |
+      if .sandbox then [(.sandbox | split("/") | last)] +
+        [("read", "write", "domains") as $kind |
+          [.config[]? | objects | .sandbox.access[$kind][]?] | length | tostring]
+      else ["", "", "", ""] end)];
 
 # A result or draft carries its own preview hint.
 def preview: .user_preview_lines // "default" | tostring;

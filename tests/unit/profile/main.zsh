@@ -34,7 +34,7 @@ jq -e --arg provider "$ROOT/share/providers/openai_chat" '
   .model == {provider:$provider, endpoint:"https://api.openai.com/v1/chat/completions",
     context_window:128000,
     request:{model:"configured",temperature:0.2,reasoning:{effort:"high"}}} and
-  .profile == {system:[],tools:[],commands:[],hooks:[],sandbox:{enabled:true,tools:{}}} and
+  .profile == {system:[],tools:[],commands:[],hooks:[]} and
   keys == ["model", "profile"]
 ' <<<"$REPLY" >/dev/null || fail 'model files did not merge in order'
 sf_profile_resolve_args -p work -m work -m high -m '{"request":{"temperature":0.7}}' \
@@ -88,13 +88,13 @@ print -r -- 'kit' >"$kit/system/kit.md"
 cp -R "$ROOT/tests/fixtures/provider" "$tmp/tests-provider"
 print -r -- '{"provider": "./../../tests-provider", "request": {"model": "kit"}}' \
   >"$kit/models/kit.jsonc"
-print -r -- '{"tools":["shell"], "sandbox":{"tools":{"shell":{"filesystem":{"allowRead":["./data", "../system"]}}}},
+print -r -- '{"tools":["shell"], "config":{"shell":{"sandbox":{"access":{"read":["./data", "../system"]}}}},
   "system":["../system/kit.md"]}' \
   >"$kit/profiles/kit.jsonc"
 sf_profile_resolve_args -p "$kit/profiles/kit.jsonc" -m "$kit/models/kit.jsonc"
 jq -e --arg kit "${kit:A}" --arg provider "${tmp:A}/tests-provider" '
   .model.provider == $provider and .profile.system == [{text:"kit"}] and
-  .profile.sandbox.tools.shell.filesystem.allowRead == [$kit + "/profiles/data", $kit + "/system"]
+  .profile.config.shell.sandbox.access.read == [$kit + "/profiles/data", $kit + "/system"]
 ' <<<"$REPLY" >/dev/null || fail 'config-relative references did not resolve from their files'
 (
   cd "$kit"
@@ -104,17 +104,16 @@ jq -e --arg kit "${kit:A}" --arg provider "${tmp:A}/tests-provider" '
 
 # Sandbox settings live in the profile, system files freeze into one text,
 # and a frozen profile and model resolve to themselves.
-sf_test_profile inline '{"tools":["shell"], "sandbox":{"tools":{"shell":{"filesystem":{"allowRead":["./data"]}}}},
-  "system": [{"text": "hello"}, "prompt.md"],
-  "config": {"example": {"paths": ["./data", "~/data", "@data"], "values": [null, false, 2]}}}'
+sf_test_profile inline '{"tools":["shell"], "system": [{"text": "hello"}, "prompt.md"],
+  "config": {"shell":{"sandbox":{"access":{"read":["./data"]}}}, "example": {"paths": ["./data", "~/data", "@data"], "values": [null, false, 2]}}}'
 sf_profile_resolve_args -p inline -m '{"provider": "'"$fixture_provider"'", "request": {"model": "inline"},
   "config": {"example": {"paths": ["./data", "~/data", "@data"], "values": [null, false, 2]}}}'
 profile=$REPLY
 jq -e --arg root "${SF_TEST_CONFIG:A}" '
-  .model.request.model == "inline" and .profile.sandbox.tools.shell.filesystem.allowRead == [$root + "/profiles/data"] and
+  .model.request.model == "inline" and .profile.config.shell.sandbox.access.read == [$root + "/profiles/data"] and
   .profile.system == [{text:"hello\n\nnested"}] and
-  .profile.config == {example:{paths:["./data", "~/data", "@data"], values:[null,false,2]}} and
-  .model.config == .profile.config
+  .profile.config.example == {paths:["./data", "~/data", "@data"], values:[null,false,2]} and
+  .model.config.example == .profile.config.example
 ' <<<"$profile" >/dev/null || fail 'inline profile items did not resolve'
 jq '.profile' <<<"$profile" >"$tmp/frozen.jsonc"
 jq '.model' <<<"$profile" >"$tmp/frozen-model.jsonc"
@@ -124,8 +123,8 @@ sf_profile_resolve_args -p "$(jq -c '.profile' <<<"$profile")" -m "$tmp/frozen-m
 [[ $REPLY == "$profile" ]] || fail 'an inline frozen profile did not resolve to itself'
 
 # An inline profile resolves relative paths against the working directory.
-sf_profile_resolve_args -p '{"sandbox":{"tools":{"shell":{"filesystem":{"allowRead":["./data"]}}}}}' -t shell -m fixture
-jq -e --arg cwd "${PWD:A}" '.profile.sandbox.tools.shell.filesystem.allowRead == [$cwd + "/data"]' <<<"$REPLY" >/dev/null ||
+sf_profile_resolve_args -p '{"config":{"shell":{"sandbox":{"access":{"read":["./data"]}}}}}' -t shell -m fixture
+jq -e --arg cwd "${PWD:A}" '.profile.config.shell.sandbox.access.read == [$cwd + "/data"]' <<<"$REPLY" >/dev/null ||
   fail 'inline profile paths did not resolve against the working directory'
 if sf_profile_resolve_args -p '{broken' -m fixture; then
   fail 'malformed inline profile was accepted'
@@ -138,8 +137,10 @@ fi
 sf_test_profile inline '{"config":{"example":"changed"}}'
 print -r -- '{"config":{"example":"changed"}}' >"$tmp/frozen-model.jsonc"
 sf_session_read_config "$tmp/config.jsonl"
-jq -e '.profile.config == {example:{paths:["./data", "~/data", "@data"], values:[null,false,2]}} and
-  .model.config == .profile.config' <<<"$REPLY" >/dev/null ||
+jq -e --arg root "${SF_TEST_CONFIG:A}" '
+  .profile.config.shell.sandbox.access.read == [$root + "/profiles/data"] and
+  .profile.config.example == {paths:["./data", "~/data", "@data"], values:[null,false,2]} and
+  .model.config.example == .profile.config.example' <<<"$REPLY" >/dev/null ||
   fail 'session configuration changed with its source files'
 for value in null false 1 '"text"' '[]'; do
   sf_test_profile bad "{\"config\":$value}"
@@ -179,10 +180,11 @@ jq -e --arg hooks "${hooks:A}" '
 # components, must name a lifecycle.
 mkdir -p "$hooks/dir"
 sf_test_profile hooked '{"hooks": ["dir"]}'
-if sf_profile_resolve_args -p hooked -m fixture; then
+sf_profile_resolve_args -p hooked -m fixture
+if sf_profile_components "$(jq -c .profile <<<"$REPLY")"; then
   fail 'incomplete hook directory was accepted'
 fi
-[[ $SF_ERROR == 'invalid hooks reference: dir' ]]
+[[ $SF_ERROR == "invalid hooks reference: $hooks/dir" ]]
 print -r -- '#!/bin/sh' | sf_test_hook "$hooks/unbound"
 sf_test_profile hooked '{"hooks": ["unbound"]}'
 sf_profile_resolve_args -p hooked -m fixture
@@ -204,14 +206,15 @@ cp "$ROOT/share/template/system/readonly.md" "$SF_TEST_CONFIG/system/readonly.md
 for name in @profiles/default.jsonc @template/profiles/readonly.jsonc; do
   sf_profile_resolve_args -p "$name" -m default \
     -m '{"request":{"model":"mine"}}'
-  jq -e --arg share "$ROOT/share/" --rawfile sandbox "$ROOT/share/system/sandbox.md" '
+  jq -e --arg share "$ROOT/share/" '
     .model.request == {max_tokens:16384,reasoning:{effort:"medium"},model:"mine"} and
     (.profile |
       ([.commands[], .hooks[], .tools[]] | length > 0 and all(.[]; startswith($share))) and
       (.commands | any(endswith("/help"))) and
       (.commands | map(split("/") | last) |
         index(["user_shell", "user_skill"]) != null and index("skill") == null) and
-      (.system[0].text | contains($sandbox | sub("\n+$"; ""))) and
+      .sandbox == null and
+      (.system[0].text | contains("request_sandbox_access") | not) and
       (.tools | any(endswith("/subagent")) | not) and
       (.hooks | any(endswith("/sandbox/grants"))) and
       (.hooks | any(endswith("/sandbox/approver")) | not))
@@ -329,59 +332,42 @@ if sf_profile_resolve_args -p work -m bare; then
   fail 'invalid provider path was accepted'
 fi
 
-# Sandbox flags extend profile grants and replace settings in order.
-# Grants need not exist.
-mkdir -p "$tmp/flag"
-sf_test_profile boxed '{"tools":["shell","read_file"],
-  "sandbox":{"enabled":false, "user_approval_timeout":30,
-    "tools":{"shell":{"filesystem":{"allowRead":["~/my reference", "/opt/ref"],"allowWrite":["~/output"]},"network":{"allowedDomains":["github.com"]}},
-      "read_file":{"filesystem":{"allowRead":["~/reference"]}}}}}'
-(cd "$tmp" && sf_profile_resolve_args -p boxed -m work \
-  --sandbox '{"tools":{"shell":{"filesystem":{"allowRead":["@system"]}}}}' \
-  --sandbox '{"tools":{"shell":{"filesystem":{"allowWrite":["./flag"]},"network":{"allowedDomains":["*.NPMjs.org"]}}}}' &&
+# Sandbox selection is a reference. A missing sandbox freezes its path and
+# refuses sandboxed tools at runtime. The flag takes precedence.
+sf_test_profile custom '{"sandbox":"./custom"}'
+sf_profile_resolve_args -p custom -m work
+jq -e --arg path "$SF_TEST_CONFIG/profiles/custom" '.profile.sandbox == $path' \
+  <<<"$REPLY" >/dev/null || fail 'profile sandbox component did not resolve relative to its profile'
+(cd "$tmp" && sf_profile_resolve_args -p custom -m work --sandbox fence --sandbox ./other &&
   print -r -- "$REPLY") | read -r REPLY
-jq -e --arg home "${tmp:A}/home" --arg flag "${tmp:A}/flag" --arg share "$ROOT/share" '
-  .profile.sandbox == {enabled:false, user_approval_timeout:30, tools:{
-    shell:{filesystem:{allowRead:[$home + "/my reference", "/opt/ref", $share + "/system"],allowWrite:[$home + "/output", $flag]},network:{allowedDomains:["github.com","*.npmjs.org"]}},
-    read_file:{filesystem:{allowRead:[$home + "/reference"]}}}}
-' <<<"$REPLY" >/dev/null || fail 'sandbox options did not extend profile grants'
-sf_profile_resolve_args -p boxed -m work \
-  --sandbox '{"enabled":false,"user_approval_timeout":15}' --sandbox '{"enabled":true}'
-jq -e '.profile.sandbox.enabled and .profile.sandbox.user_approval_timeout == 15' \
-  <<<"$REPLY" >/dev/null || fail 'later sandbox options did not replace settings'
+jq -e --arg path "$tmp/other" '.profile.sandbox == $path' \
+  <<<"$REPLY" >/dev/null || fail 'sandbox option did not override the selected component'
 
-# Invalid sandbox settings name the profile and entry.
-sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"replace":"yes"}}}}'
+sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access":{"replace":true}}}}}'
 if sf_profile_resolve_args -p boxed -m work; then
-  fail 'an invalid sandbox path was accepted'
+  fail 'an invalid sandbox access override was accepted'
 fi
-[[ $SF_ERROR == 'invalid configuration: profile boxed $["sandbox"]["tools"]["shell"]: must be a Fence policy with an optional boolean replace; extends requires replace: true' ]]
-for value in '{"enabled": "yes"}' '{"tools":{"shell":{"filesystem":{"allowWrite":"/x"}}}}' '{"paths": []}' \
-    '{"tools":null}' '{"tools":[]}' '{"tools":{"*":{}}}' '{"tools":{"shell":null}}' \
-    '{"tools":{"shell":{"filesystem":{"allowRead":null}}}}' '{"tools":{"shell":{"extra":[]}}}' \
-    '{"tools":{"shell":{"network":{"allowedDomains":null}}}}' '{"tools":{"shell":{"network":{"allowedDomains":"github.com"}}}}' \
-    '{"tools":{"shell":{"replace":null}}}' \
-    '{"tools":{"shell":{"filesystem":[]}}}' \
-    '{"tools":{"shell":{"read":["/old"]}}}' '{"tools":{"shell":{"network":{"allowedDomains":[3]}}}}' \
-    '{"tools":{"shell":{"network":{"allowedDomains":["example.com\n"]}}}}' \
-    '{"tools":{"shell":{"extends":3}}}' \
-    '{"tools":{"shell":{"extends":"code"}}}' \
-    '{"tools":{"shell":{"replace":false,"extends":"code"}}}' \
-    '{"user_approval_timeout": 0}' '{"user_approval_timeout": 1.5}' null false 1; do
-  sf_test_profile boxed "{\"sandbox\":$value}"
+[[ $SF_ERROR == 'invalid configuration: profile boxed $["config"]["shell"]["sandbox"]["access"]: invalid sandbox access rules' ]]
+for access in null '[]' '{"write":"/x"}' '{"read":null}' '{"domains":"example.com"}' \
+    '{"domains":[3]}' '{"domains":["example.com\n"]}' '{"local_ports":[0,65536]}' \
+    '{"local_ports":[443.5]}' '{"local_bind":"yes"}' '{"extra":[]}'; do
+  sf_test_profile boxed "{\"tools\":[\"shell\"],\"config\":{\"shell\":{\"sandbox\":{\"access\":$access}}}}"
   if sf_profile_resolve_args -p boxed -m work; then
-    fail "profile sandbox accepted $value"
-  fi
-  if sf_profile_resolve_args -p work -m work --sandbox "$value"; then
-    fail "sandbox option accepted $value"
+    fail "profile accepted invalid sandbox access: $access"
   fi
 done
-sf_test_profile boxed '{"sandbox":{"tools":{"missing":{"filesystem":{"allowRead":["/reference"]}}}}}'
+for sandbox in null false 1 '{}' '[]'; do
+  sf_test_profile boxed "{\"sandbox\":$sandbox}"
+  if sf_profile_resolve_args -p boxed -m work; then
+    fail "profile accepted invalid sandbox selection: $sandbox"
+  fi
+done
+sf_test_profile boxed '{"config":{"missing":{"sandbox":{"access":{"read":["/reference"]}}}}}'
 if sf_profile_resolve_args -p boxed -m work; then
   fail 'sandbox grants for an unselected tool were accepted'
 fi
 [[ $SF_ERROR == *'sandbox grants name an unselected tool: missing'* ]]
-sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"filesystem":{"allowRead":["~/reference"]}}}}}'
+sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access":{"read":["~/reference"]}}}}}'
 (
   unset HOME
   if sf_profile_resolve_args -p boxed -m work; then
@@ -400,15 +386,14 @@ sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"filesys
   [[ $(<"$SHELLFISH_DIR/.env") == mine ]]
   cmp "$ROOT/share/profiles/default.jsonc" "$SHELLFISH_DIR/profiles/default.jsonc"
   cmp "$ROOT/share/template/system/readonly.md" "$SHELLFISH_DIR/system/readonly.md"
-  [[ ! -e $SHELLFISH_DIR/system/general.md && ! -e $SHELLFISH_DIR/system/tools.md &&
-    ! -e $SHELLFISH_DIR/system/sandbox.md ]]
+  [[ ! -e $SHELLFISH_DIR/system/general.md && ! -e $SHELLFISH_DIR/system/tools.md ]]
   for name in default readonly; do
     sf_profile_resolve_args -p $name -m default -m '{"request":{"model":"mine"}}' >/dev/null
   done
   sf_profile_resolve_args
   jq -e '.model.request.model == "MODEL"' <<<"$REPLY" >/dev/null
   print -r -- '{"system":[{"text":"mine"}],"tools":["read_file"],
-    "sandbox":{"tools":{"read_file":{"filesystem":{"allowRead":["~/reference"]}}}}}' \
+    "config":{"read_file":{"sandbox":{"access":{"read":["~/reference"]}}}}}' \
     >"$SHELLFISH_DIR/profiles/default.jsonc"
   print -r -- 'My read-only policy.' >"$SHELLFISH_DIR/system/readonly.md"
   "$ROOT/bin/shellfish" init >"$tmp/init.out"
@@ -420,7 +405,7 @@ sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"filesys
   sf_profile_resolve_args
   jq -e --arg home "${HOME:A}" '.profile.system == [{text:"mine"}] and
     (.profile.tools | map(split("/") | last)) == ["read_file"] and
-    .profile.sandbox.tools.read_file.filesystem.allowRead == [$home + "/reference"]' <<<"$REPLY" >/dev/null
+    .profile.config.read_file.sandbox.access.read == [$home + "/reference"]' <<<"$REPLY" >/dev/null
   sf_profile_resolve_args -p @profiles/default.jsonc
   jq -e '.profile.system[0].text | startswith("You are a CLI agent.")' <<<"$REPLY" >/dev/null
 )
@@ -439,7 +424,7 @@ sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"filesys
     (.profile.system[0].text | startswith("You are a CLI agent.") and contains("# Tools")) and
     (.profile.commands | any(endswith("/help"))) and
     (.profile.hooks | any(endswith("/project/instructions"))) and
-    .profile.sandbox == {enabled:true,user_approval_timeout:120,tools:{}}' \
+    .profile.sandbox == null' \
     <<<"$REPLY" >/dev/null || fail 'uninitialized configuration did not use the bundled default'
   sf_profile_resolve_args -p '{}' \
     -m '{"provider":"openrouter","request":{"model":"test-model"}}' -t shell
@@ -459,7 +444,7 @@ sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"filesys
 # Manifests reject unknown fields, malformed templates, and bad preview hints.
 sf_jq -en '
   include "lib/profile";
-  {description:"test",input_schema:{type:"object"},sandbox:false} as $manifest |
+  {description:"test",input_schema:{type:"object"}} as $manifest |
   ($manifest | tool_manifest) and ($manifest + {unknown:""} | tool_manifest | not) and
   (["${name}","${output.exit_code}","${input}\u0000"] | all(.[]; component_template([]) | not)) and
   (["full",0,12] | all(.[]; component_preview_hint)) and
@@ -482,7 +467,7 @@ sf_jq -en '
   ({on:"stop"} | hook_manifest) and ({on:"session_end"} | hook_manifest | not) and
   ([{match:{pattern:"["}},{match:{pattern:1}},{match:{}},
     {match:{pattern:"x",other:true}}] | all(.[]; hook_manifest | not)) and
-  ({match:{pattern:"x"},description:"tool",input_schema:{type:"object"},sandbox:false} |
+  ({match:{pattern:"x"},description:"tool",input_schema:{type:"object"}} |
     tool_manifest | not)
 ' >/dev/null || fail 'hook match validation failed'
 sf_jq -en '
@@ -512,7 +497,7 @@ for tool_name in alpha beta gamma delta epsilon; do
   print -r -- '#!/bin/sh' >"$tools/$tool_name/run"
   chmod +x "$tools/$tool_name/run"
   jq -n --arg description "$tool_name tool" \
-    '{description:$description,input_schema:{type:"object"},sandbox:false}' \
+    '{description:$description,input_schema:{type:"object"}}' \
     >"$tools/$tool_name/manifest.json"
 done
 mv "$tools/beta/manifest.json" "$tools/beta/manifest.jsonc"
@@ -527,7 +512,7 @@ sf_profile_components "$REPLY"
 jq -e --arg base "${tools:A}" '
   .tools | map(.name) == ["beta", "alpha", "gamma", "delta", "epsilon"] and
   .[0] == {name:"beta",command:($base + "/beta/run"),
-    manifest:{description:"beta tool",input_schema:{type:"object"},sandbox:false}}
+    manifest:{description:"beta tool",input_schema:{type:"object"},config:{}}}
 ' <<<"$REPLY" >/dev/null
 cp "$tools/beta/manifest.jsonc" "$tools/beta/manifest.json"
 sf_profile_resolve_args -p tooled -m fixture
@@ -551,7 +536,7 @@ for name in tools/alpha tools/beta commands/go commands/back hooks/start hooks/s
 done
 for name in alpha beta; do
   print -r -- '{/* tool */ "description":"literal \"text\"\nnext",
-    "input_schema":{"type":"object"},"sandbox":false,"allow_sandbox_bypass":false,}' \
+    "input_schema":{"type":"object"},}' \
     >"$catalog/tools/$name/manifest.jsonc"
 done
 print -r -- '{"name":"forward","description":"Go","aliases":["g"]}' >"$catalog/commands/go/manifest.json"
@@ -560,18 +545,23 @@ print -r -- '{"on":"session_start"}' >"$catalog/hooks/start/manifest.json"
 print -r -- '{"on":"stop"}' >"$catalog/hooks/stop/manifest.json"
 profile=$(jq -cn --arg root "$catalog" '
   {tools:["beta","alpha"],commands:["back","go"],hooks:["stop","start"]} |
-  with_entries(.key as $kind | .value |= map($root + "/" + $kind + "/" + .))
+  with_entries(.key as $kind | .value |= map($root + "/" + $kind + "/" + .)) |
+  . + {sandbox:($root + "/fence"), config:{go:{value:true}, start:{value:true},
+    fence:{value:true}, skills:["code-review"]}}
 ')
 sf_profile_components "$profile"
 jq -e --arg root "$catalog" '
-  keys == ["commands","hooks","tools"] and
+  keys == ["commands","hooks","shared_config","tools"] and
+  .shared_config == {skills:["code-review"]} and
   (.tools | map(.name)) == ["beta","alpha"] and
   (.commands | map(.name)) == ["back","forward"] and
   .commands[1].command == $root + "/commands/go/run" and
   (.hooks | map(.name)) == ["stop","start"] and
   .tools[0].command == $root + "/tools/beta/run" and
   .tools[0].manifest == {description:"literal \"text\"\nnext",
-    input_schema:{type:"object"},sandbox:false,allow_sandbox_bypass:false}
+    input_schema:{type:"object"},config:{}} and
+  .commands[1].manifest.config == {value:true} and .commands[0].manifest.config == {} and
+  .hooks[1].manifest.config == {value:true} and .hooks[0].manifest.config == {}
 ' <<<"$REPLY" >/dev/null || fail 'mixed catalog changed a manifest or its order'
 for kind name in tools alpha commands go hooks start; do
   manifest="$catalog/$kind/$name/manifest.json"
@@ -591,11 +581,27 @@ print -r -- '{"name":"g","description":"Back"}' >"$catalog/commands/back/manifes
 sf_profile_components "$profile" && fail 'command name collided with an alias'
 [[ $SF_ERROR == *'duplicate command name: /g'* ]]
 print -r -- '{"description":"Back"}' >"$catalog/commands/back/manifest.json"
+collision=$(jq -c --arg shell "$ROOT/share/tools/shell" '
+  .tools=[$shell] | .config.shell.sandbox.access.read=["."]' <<<"$profile")
+mkdir "$catalog/commands/shell"
+cp "$catalog/commands/back/"{run,manifest.json} "$catalog/commands/shell/"
+collision=$(jq -c --arg command "$catalog/commands/shell" '.commands=[$command]' <<<"$collision")
+sf_profile_components "$collision" && fail 'component config key collision was accepted'
+[[ $SF_ERROR == *'duplicate component config key: shell'* ]]
+
+print -r -- '{"description":"probe","input_schema":{"type":"object"},
+  "sandbox":{"access":{"read":["@system","~/cache",".","**/notes"]}}}' >"$catalog/tools/alpha/manifest.jsonc"
+sf_profile_components "$profile"
+jq -e --arg share "$SF_SHARE" --arg home "${HOME:A}" '
+  .tools[] | select(.name == "alpha") |
+  .manifest.sandbox.access.read == [$share + "/system",$home + "/cache",".","**/notes"]
+' <<<"$REPLY" >/dev/null || fail 'manifest access paths were not expanded as baseline access'
+
 chmod -x "$catalog/commands/go/run"
 sf_profile_components "$profile" && fail 'catalog accepted a nonexecutable command'
 [[ $SF_ERROR == "invalid commands reference: $catalog/commands/go" ]]
 sf_profile_components '{"tools":[],"commands":[],"hooks":[]}'
-jq -e '. == {tools:[],commands:[],hooks:[]}' <<<"$REPLY" >/dev/null ||
+jq -e '. == {tools:[],commands:[],hooks:[],shared_config:{}}' <<<"$REPLY" >/dev/null ||
   fail 'empty component lists left catalog entries'
 
 # Environment values load from the config directory's .env: selected names, or

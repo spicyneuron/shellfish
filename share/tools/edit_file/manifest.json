@@ -13,6 +13,8 @@
   },
   "user_text": "**Edit** ${input.file_path}\n${output.stdout}",
   "user_preview_lines": "full",
-  "sandbox": true,
-  "allow_sandbox_bypass": true
+  "sandbox": {
+    "access": {"read": ["."], "write": ["."]},
+    "bypass": true
+  }
 }

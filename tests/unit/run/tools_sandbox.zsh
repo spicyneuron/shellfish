@@ -7,7 +7,7 @@ mkdir "$tmp/host-temp"
 export TMPDIR="$tmp/host-temp" TMPPREFIX="$tmp/manifest-prefix"
 sf_test_frozen_profile
 typeset session stream="$tmp/stream"
-SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.sandbox="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 typeset env_command='print -rn -- "${DECLARED-unset} ${UNDECLARED-unset} ${EXPORTED-unset} ${SHELLFISH_SHARE_DIR-unset}"'
 mkdir -p "$SHELLFISH_DIR"
 print -rl -- DECLARED=declared-file UNDECLARED=undeclared-file >"$SHELLFISH_DIR/.env"
@@ -15,7 +15,6 @@ export EXPORTED=exported
 
 # A sandboxed tool needs fence on PATH when it runs. ZDOTDIR keeps a user's
 # .zshenv from restoring PATH.
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
 typeset no_fence="$tmp/no-fence"
 mkdir "$no_fence"
 ln -s "$commands[jq]" "$commands[zsh]" "$no_fence/"
@@ -29,9 +28,27 @@ jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
   (.model_content[0].text | contains("sandboxing requires fence"))
 ' <"$stream" >/dev/null || fail 'missing sandbox runner was not skipped'
 
+# A tool's own stderr stays out of model content even for a launch-like status.
+typeset stderr_tool="$tmp/stderr-tool"
+cat >"$stderr_tool" <<'SH'
+#!/bin/sh
+printf 'tool-only diagnostic\n' >&2
+exit 127
+SH
+chmod +x "$stderr_tool"
+sf_test_shell_tool '.user_text="${output.stderr}"' "$stderr_tool"
+session="$tmp/sandbox-stderr.jsonl"
+sf_test_session "$session"
+SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run sandbox "$session" >"$stream" ||
+  fail 'sandboxed stderr fixture failed the turn'
+jq -es '
+  [.[] | select(.type == "tool_result")][0] |
+  .exit_code == 127 and .user_text == "tool-only diagnostic\n" and (has("model_content") | not)
+' "$stream" >/dev/null || fail 'tool stderr leaked into model content'
+
 # Bundled helpers are readable outside the project, without exposing other resources.
 sf_test_shell_tool '.environment=[]'
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.tools={}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.config.shell.sandbox)' <<<"$SF_TEST_PROFILE")
 mkdir "$tmp/project"
 session="$tmp/sandbox-library.jsonl"
 ( builtin cd -- "$tmp/project"; sf_test_session "$session" )
@@ -48,44 +65,59 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='
 jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
   .exit_code == 0 and .model_content[0].text == "ready\nexit 0"
 ' <"$stream" >/dev/null || fail 'bundled library access was missing or too broad'
-jq --arg library "$SF_SHARE/lib" '.filesystem.denyRead += [$library]' \
-  "$tmp/tools/shell/fence.jsonc" >"$tmp/policy.json"
-mv "$tmp/policy.json" "$tmp/tools/shell/fence.jsonc"
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={deny_read:["@lib"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-library-denied.jsonl"
 ( builtin cd -- "$tmp/project"; sf_test_session "$session" )
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$SF_SHARE/lib" \
+  '{request_sandbox_access:{read:[$dir],reason:"Read the bundled helper"}}') \
+  SF_TEST_PROVIDER_TOOL_COMMAND='
   if cat "$SHELLFISH_SHARE_DIR/lib/capped.zsh" >/dev/null 2>&1; then exit 1; fi
   print -rn -- blocked
 ' sf_test_run library "$session" >"$stream" || fail 'denied library turn failed'
-assert_equal $'blocked\nexit 0' "$(jq -r 'select(.type == "tool_result") | .model_content[0].text' "$stream")" \
-  'baseline library access overrode a policy deny'
+jq -es '
+  all(.[]; .type != "_tool_permission_request") and
+  any(.[]; .type == "tool_result" and .exit_code == 0 and
+    (.model_content[0].text | startswith("blocked\nexit 0")))
+' "$stream" >/dev/null || fail 'covered library access prompted or overrode a policy deny'
 
-# The clean environment preserves Fence's proxy and inherited domain denies.
-sf_test_shell_tool '.environment=["TMPPREFIX"]'
-jq '.network.allowedDomains=["baseline.example.com"] |
-  .network.deniedDomains=["blocked.invalid"]' "$tmp/tools/shell/fence.jsonc" >"$tmp/policy.json"
-mv "$tmp/policy.json" "$tmp/tools/shell/fence.jsonc"
-SF_TEST_PROFILE=$(jq -c '.sandbox.tools.shell={filesystem:{allowRead:[],allowWrite:[]},network:{allowedDomains:["blocked.invalid"]}}' \
-  <<<"$SF_TEST_PROFILE")
+# The clean environment preserves Fence's proxy and blocks unlisted domains.
+sf_test_shell_tool '.environment=["TMPPREFIX"] | .sandbox.access.domains=["baseline.example.com"]'
+SF_TEST_PROFILE=$(jq -c 'del(.config.shell.sandbox)' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-network.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND="curl --silent --show-error --max-time 3 --output /dev/null --write-out '%{http_code}' http://blocked.invalid" \
   sf_test_run sandbox "$session" >"$stream" || fail 'sandbox network turn failed'
 jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
   .exit_code == 0 and .model_content[0].text == "403\nexit 0"
-' <"$stream" >/dev/null || fail 'sandbox proxy was unavailable or a domain deny was lost'
+' <"$stream" >/dev/null || fail 'sandbox proxy was unavailable or allowed an unlisted domain'
 assert_canonical_session "$session"
+
+# A readonly project must be outside Fence's writable temp directories.
+typeset readonly_project=$(mktemp -d "$ROOT/.readonly-project.XXXXXX")
+(
+  trap 'rm -rf -- "$readonly_project"' EXIT
+  cd -- "$readonly_project"
+  print -r -- readable >source
+  SF_TEST_PROFILE=$(jq -c --arg tool "$ROOT/share/tools/shell_readonly" '.tools=[$tool]' <<<"$SF_TEST_PROFILE")
+  session="$tmp/readonly.jsonl"
+  sf_test_session "$session"
+  SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_NAME=shell_readonly \
+    SF_TEST_PROVIDER_TOOL_COMMAND='cat source && touch marker' \
+    sf_test_run 'create marker' "$session" >"$stream"
+  jq -es 'any(.[]; .type == "tool_result" and .exit_code != 0 and
+    (.model_content[0].text | contains("readable")))' "$stream" >/dev/null ||
+    fail 'readonly shell did not read the project and report the denied write'
+  [[ ! -e marker ]] || fail 'readonly shell wrote to the project'
+)
 
 # A sandbox violation enters the same captured output seen by templates and hooks.
 mkdir "$tmp/bin"
-ln -s "$commands[fence]" "$tmp/real-fence"
 typeset fence="$tmp/bin/fence"
 typeset fence_arguments="$tmp/fence-arguments"
 cat >"$fence" <<'ZSH'
 #!/usr/bin/env zsh
 log='' settings=''
 base=${0:A:h:h}
-[[ ${1-} != config ]] || exit 1
 print -rl -- "$@" >"$base/fence-arguments"
 while (( $# )); do
   case $1 in
@@ -96,7 +128,6 @@ while (( $# )); do
   esac
 done
 cp "$settings" "$base/fence-policy.json" || exit 1
-"$base/real-fence" config show --settings "$settings" >"$base/fence-resolved.json" 2>/dev/null || exit 1
 [[ -z $log ]] || print -r -- '[fence:logstream] ✗ file-write-create /etc/denied' >"$log"
 exec "$@"
 ZSH
@@ -110,18 +141,19 @@ ZSH
 export SANDBOX_OUTPUT=$sandbox_output
 sf_test_bind_hooks post_tool_use "$sandbox_post"
 SF_TEST_PROFILE=$(jq -c --arg reader "$ROOT/share/tools/read_file" '
-  .tools += [$reader] | .sandbox.tools={
-    shell:{filesystem:{allowRead:["/shell/read"],allowWrite:["/shell/write"]},network:{allowedDomains:["github.com","*.npmjs.org","blocked.invalid"]}},
-    read_file:{filesystem:{allowRead:["/reader/read"],allowWrite:["/reader/write"]},network:{allowedDomains:["reader.example.com"]}}}
+  .tools += [$reader] |
+  .config.shell={label:"tool-only", sandbox:{access:{read:["/shell/read"],write:["/shell/write"],
+    domains:["github.com","*.npmjs.org"]}}} |
+  .config.read_file.sandbox.access={read:["/reader/read"],write:["/reader/write"],domains:["reader.example.com"]}
 ' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-denied.jsonl"
 sf_test_session "$session"
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- output; exit 3' \
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='[[ $SHELLFISH_CONFIG == '\''{"label":"tool-only"}'\'' ]] || exit 4; print -rn -- output; exit 3' \
   sf_test_run sandbox "$session" >"$stream" || fail 'sandbox denial turn failed'
 jq -eRn '
   [inputs | fromjson | select(.type == "tool_result")][0] |
   .exit_code == 3 and
-  (.user_text | contains("**Shell** print -rn -- output; exit 3\noutput\nexit 3\n<sandbox_notice>")) and
+  (.user_text | contains("print -rn -- output; exit 3\noutput\nexit 3\n<sandbox_notice>")) and
   (.model_content[0].text | contains("output\nexit 3\n<sandbox_notice>"))
 ' <"$stream" >/dev/null || fail 'sandbox denial did not annotate the model text'
 jq -e --slurpfile output "$sandbox_output" '
@@ -132,36 +164,35 @@ jq -e --slurpfile output "$sandbox_output" '
 ' < <(jq -c 'select(.type == "tool_result")' "$stream") >/dev/null ||
   fail 'post_tool_use did not receive the rendered sandbox output'
 SF_TEST_PROFILE=$(jq -c '.hooks=[]' <<<"$SF_TEST_PROFILE")
-jq -e --arg base "$tmp/tools/shell/fence.jsonc" --arg library "$SF_SHARE/lib" '
-  .extends == $base and
-  .filesystem == {allowRead:["/shell/read",$library],allowWrite:["/shell/write"]} and
-  .network.allowedDomains == ["github.com","*.npmjs.org","blocked.invalid"]
-' "$tmp/fence-policy.json" >/dev/null || fail 'domain policy did not extend the selected tool'
-jq -e '
-  .network.allowedDomains == ["baseline.example.com","github.com","*.npmjs.org","blocked.invalid"] and
-  .network.deniedDomains == ["blocked.invalid"] and
-  .network.allowLocalOutbound == false and
+jq -e --arg library "$SF_SHARE/lib" '
+  .filesystem.allowRead == ["/shell/read",$library] and
+  .filesystem.allowWrite == ["/shell/write"] and
+  .filesystem.allowExecute == ["."] and .allowPty == true and
+  .network.allowedDomains == ["github.com","*.npmjs.org"] and
+  .network.allowLocalBinding == false and .network.allowLocalOutbound == false and
+  .network.allowLocalOutboundPorts == [] and .command.useDefaults == true and
   .filesystem.defaultDenyRead == true and
+  (.filesystem.denyRead | index("**/.env") != null and index("~/.ssh/**") != null) and
   (.filesystem.denyWrite | index("**/.shellfish/**") != null)
-' "$tmp/fence-resolved.json" >/dev/null || fail 'domain grants replaced baseline sandbox policy'
+' "$tmp/fence-policy.json" >/dev/null || fail 'profile lists did not replace their baseline or preserve other defaults'
 typeset policy_path
 policy_path=$(jq -rRn '[inputs] | .[index("--settings") + 1]' <"$fence_arguments") ||
   fail 'cannot read temporary sandbox policy path'
 [[ ! -e $policy_path ]] || fail 'temporary sandbox policy survived tool cleanup'
 
 # Path grants need policy permissions even without any domain grants.
-SF_TEST_PROFILE=$(jq -c '.sandbox.tools.shell.network.allowedDomains=[]' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access.domains=[]' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-path-grants.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run paths "$session" >"$stream" ||
   fail 'path-only sandbox grants failed the turn'
 jq -e --arg library "$SF_SHARE/lib" '
-  .filesystem == {allowRead:["/shell/read",$library],allowWrite:["/shell/write"]} and
+  .filesystem.allowRead == ["/shell/read",$library] and
+  .filesystem.allowWrite == ["/shell/write"] and
   .network.allowedDomains == []' "$tmp/fence-policy.json" >/dev/null ||
   fail 'path-only grants did not reach the sandbox policy'
 
-SF_TEST_PROFILE=$(jq -c '.tools |= map(select(endswith("/read_file") | not)) |
-  .sandbox.tools={}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.tools |= map(select(endswith("/read_file") | not)) | del(.config)' <<<"$SF_TEST_PROFILE")
 jq -eRn --arg temp "${TMPDIR:A}" '
   [inputs] as $args |
   [range(0; $args | length) as $i |
@@ -189,54 +220,39 @@ jq -eRn '
   .exit_code == 0 and .model_content[0].text == "output\nexit 0"
 ' <"$stream" >/dev/null || fail 'a succeeding tool was annotated'
 jq -e --arg library "$SF_SHARE/lib" '
-  has("extends") and .filesystem == {allowRead:[$library]} and (has("network") | not)
+  .filesystem.allowRead == [".",$library] and .network.allowedDomains == ["baseline.example.com"]
 ' "$tmp/fence-policy.json" >/dev/null || fail 'baseline library access needed profile grants'
 
-# Replacement skips the bundled policy, including its denies and network list.
+# Each deny list is an ordinary default. Replace one without clearing the other.
 typeset native_profile=$SF_TEST_PROFILE policy_fixture="$tmp/policy-fixture"
 mkdir "$policy_fixture"
-for replacement in false true; do
-  SF_TEST_PROFILE=$(jq -c --arg dir "$policy_fixture" --argjson replace "$replacement" '
-    .sandbox.tools.shell={replace:$replace, filesystem:{defaultDenyRead:true,
-      allowRead:[$dir],denyRead:[$dir + "/*.key"]},command:{useDefaults:false}}
-  ' <<<"$native_profile")
-  session="$tmp/policy-$replacement.jsonl"
-  sf_test_session "$session"
-  SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run policy "$session" >"$stream" ||
-    fail 'custom policy turn failed'
-  jq -e --argjson replace "$replacement" --arg dir "$policy_fixture" --arg library "$SF_SHARE/lib" '
-    (has("replace") | not) and .command.useDefaults == false and
-    (.filesystem.allowRead | index($library) != null) and
-    (.filesystem.denyRead | index($dir + "/*.key") != null) and
-    ((.filesystem.denyRead | index("**/.env") == null) == $replace) and
-    ((.network.allowedDomains // [] | index("baseline.example.com") == null) == $replace)
-  ' "$tmp/fence-resolved.json" >/dev/null || fail 'policy replacement or native merge changed'
-done
-typeset parent_policy="$tmp/parent-policy.json"
-jq -n --arg dir "$policy_fixture" '{filesystem:{allowRead:[$dir]},
-  network:{allowedDomains:["parent.example.com"]}}' >"$parent_policy"
-SF_TEST_PROFILE=$(jq -c --arg parent "$parent_policy" '
-  .sandbox.tools.shell={replace:true,extends:$parent,
-    filesystem:{allowRead:["/custom/read-*"],allowExecute:["/custom/bin"]},
-    network:{allowedDomains:["child.example.com"]}}
+SF_TEST_PROFILE=$(jq -c --arg dir "$policy_fixture" '
+  .config.shell.sandbox.access={read:[$dir], deny_read:[$dir + "/*.key"],
+    pty:false, local_bind:true, local_ports:[8080]}
 ' <<<"$native_profile")
-session="$tmp/inherited.jsonl"
+session="$tmp/policy.jsonl"
 sf_test_session "$session"
-SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run inherited "$session" >"$stream" ||
-  fail 'inherited policy turn failed'
+SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run policy "$session" >"$stream" ||
+  fail 'custom policy turn failed'
 jq -e --arg dir "$policy_fixture" --arg library "$SF_SHARE/lib" '
-  (.filesystem.allowRead | index($dir) != null) and
-  (.filesystem.allowRead | index($library) != null) and
-  .filesystem.allowExecute == ["/custom/bin"] and
-  (.network.allowedDomains | index("parent.example.com") != null and
-    index("child.example.com") != null) and
-  (.network.allowedDomains | index("baseline.example.com") == null)
-' "$tmp/fence-resolved.json" >/dev/null || fail 'native extends lost a policy layer'
-if grep -Fxq "$policy_fixture" "$fence_arguments" || grep -Fxq '/custom/read-*' "$fence_arguments" ||
-    grep -Fxq "$SF_SHARE/lib" "$fence_arguments"; then
-  fail 'native policy paths received duplicate host-path mounts'
-fi
+  .allowPty == false and .network.allowLocalBinding and
+  .network.allowLocalOutbound == false and .network.allowLocalOutboundPorts == [8080] and
+  .filesystem.allowRead == [$dir,$library] and .filesystem.allowWrite == ["."] and
+  .filesystem.denyRead == [$dir + "/*.key"] and
+  (.filesystem.denyWrite | index("**/.shellfish/**") != null)
+' "$tmp/fence-policy.json" >/dev/null || fail 'a deny override did not replace just its own list'
 SF_TEST_PROFILE=$native_profile
+
+# The manifest baseline covers requests without adding a session grant.
+session="$tmp/baseline-request.jsonl"
+sf_test_session "$session"
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA='{"request_sandbox_access":{
+  "write":["."],"domains":["baseline.example.com"],"reason":"Use baseline access"}}' \
+  sf_test_run baseline "$session" >"$stream" || fail 'baseline request failed the turn'
+jq -es '
+  all(.[]; .type != "_tool_permission_request" and .type != "state_update") and
+  any(.[]; .type == "tool_result" and .exit_code == 0)
+' "$stream" >/dev/null || fail 'baseline access did not run without approval'
 
 # An approved grant request runs the call sandboxed with the extra access.
 typeset granted="$tmp/granted" grant_input
@@ -265,16 +281,15 @@ jq -eRn --arg dir "$granted" '
 ' <"$stream" >/dev/null || fail 'grant approval produced the wrong records'
 # Approved access belongs in the policy, not in overriding host-path mounts.
 jq -e --arg dir "$granted" --arg library "$SF_SHARE/lib" '
-  .network.allowedDomains == ["grant.example.com"] and
-  .filesystem == {allowRead:[$library],allowWrite:[$dir]}' "$tmp/fence-policy.json" >/dev/null ||
+  .network.allowedDomains == ["baseline.example.com","grant.example.com"] and
+  .filesystem.allowRead == [".",$library] and .filesystem.allowWrite == [".",$dir]' "$tmp/fence-policy.json" >/dev/null ||
   fail 'grant did not reach the sandbox policy'
-head -1 "$session" | jq -e '.profile.sandbox.tools == {}' >/dev/null ||
+head -1 "$session" | jq -e '.profile.config.shell.sandbox.access == null' >/dev/null ||
   fail 'a one-call grant changed the session profile'
 assert_canonical_session "$session"
 
 # A session approval keeps the grant, so later calls have it without asking.
-SF_TEST_PROFILE=$(jq -c '.sandbox.tools.shell={replace:true,
-  filesystem:{denyWrite:["**/protected"]}}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={deny_write:["**/protected"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/grant-session.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
@@ -290,7 +305,7 @@ jq -eRn '
     .exit_code == 0 and .sandbox_access == "session" and
     (.model_content[0].text | startswith("kept\nexit 0\n<sandbox_notice>This access is granted")))
 ' <"$stream" >/dev/null || fail 'session grant produced the wrong records'
-jq -e '.profile.sandbox.tools.shell == {replace:true,filesystem:{denyWrite:["**/protected"]}}' \
+jq -e '.profile.config.shell.sandbox.access == {deny_write:["**/protected"]}' \
   <(head -n 1 "$session") >/dev/null || fail 'session grant mutated the source'
 jq -es --arg dir "$granted" '
   any(.[]; . == {type:"state_update",name:"sandbox/shell",
@@ -301,8 +316,8 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- again' 
   sf_test_run again "$session" >"$stream" || fail 'turn after a session grant failed'
 jq -eRn '[inputs | fromjson] | all(.type != "_tool_permission_request")' <"$stream" >/dev/null ||
   fail 'a kept grant asked again'
-jq -e --arg dir "$granted" '.filesystem.allowWrite == [$dir] and .filesystem.denyWrite == ["**/protected"]' \
-  "$tmp/fence-resolved.json" >/dev/null || fail 'a kept grant did not reach a later call'
+jq -e --arg dir "$granted" '.filesystem.allowWrite == [".",$dir] and (.filesystem.denyWrite | index("**/protected") != null)' \
+  "$tmp/fence-policy.json" >/dev/null || fail 'a kept grant did not reach a later call'
 assert_canonical_session "$session"
 
 # Explicit requests for kept access run without another review, including
@@ -332,15 +347,15 @@ cat >"$PERMISSION_INPUT"
 print -r -u3 -- '{"action":"deny","reason":"review denied"}'
 ZSH
 export PERMISSION_INPUT=$permission_input
-typeset review_session="$tmp/grant-review.jsonl"
+typeset review_session="$tmp/grant-review.jsonl" notes="$tmp/notes"
 SF_TEST_PROFILE=$(jq -c --arg hook "$permission" '.hooks=[$hook]' <<<"$SF_TEST_PROFILE") \
   sf_test_session "$review_session"
 jq -cn --arg dir "$granted" '{type:"state_update",name:"sandbox/shell",
   value:{read:[],write:[$dir],domains:[]}}' >>"$review_session"
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$granted" \
-  '{request_sandbox_access:{read:["notes",$dir],reason:"Read the notes"}}') \
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$granted" --arg notes "$notes" \
+  '{request_sandbox_access:{read:[$notes + "/../notes",$dir],reason:"Read the notes"}}') \
   sf_test_run review "$review_session" >"$stream" || fail 'reviewed access turn failed'
-jq -e --arg notes "$(pwd -P)/notes" '
+jq -e --arg notes "$notes" '
   .tool_input == {command:"true"} and
   .sandbox_access == {read:[$notes],write:[],domains:[],reason:"Read the notes"}
 ' "$permission_input" >/dev/null || fail 'review hook received unresolved access'
@@ -361,8 +376,8 @@ jq -eRn --arg dir "$granted" '[inputs | fromjson] as $events |
 
 # Read grants cover children, and domain wildcards cover subdomains, not the apex.
 typeset grant_profile=$SF_TEST_PROFILE
-SF_TEST_PROFILE=$(jq -c --arg dir "$granted" '.sandbox.tools.shell =
-  {filesystem:{allowRead:[$dir],allowWrite:[]},network:{allowedDomains:["*.grant.example.com"]}}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c --arg dir "$granted" '.config.shell.sandbox.access =
+  {read:[$dir],write:[],domains:["*.grant.example.com"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/grant-covered.jsonl"
 sf_test_session "$session"
 grant_input=$(jq -cn --arg dir "$granted" '{request_sandbox_access:{
@@ -390,19 +405,18 @@ jq -eRn --arg dir "$granted" '[inputs | fromjson] as $events |
 SF_TEST_PROFILE=$grant_profile
 
 # Native relative paths and an unrestricted domain allowlist cover requests.
-SF_TEST_PROFILE=$(jq -c '.sandbox.tools.shell={filesystem:{allowRead:["."],allowWrite:["."]},
-  network:{allowedDomains:["*"]}}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={read:["."],write:["."],domains:["*"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/native-covered.jsonl"
 sf_test_session "$session"
 grant_input=$(jq -cn --arg cwd "$PWD" '{request_sandbox_access:{
   read:[$cwd + "/child"],write:[$cwd + "/child"],domains:["any.example.com"],
-  reason:"Already allowed by the native policy"}}')
+  reason:"Already allowed by the profile"}}')
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
-  sf_test_run covered "$session" >"$stream" || fail 'native coverage failed the turn'
+  sf_test_run covered "$session" >"$stream" || fail 'configured coverage failed the turn'
 jq -eRn '[inputs | fromjson] as $events |
   ($events | all(.type != "_tool_permission_request")) and
   ($events | map(select(.type == "tool_result"))[0].sandbox_access == "session")
-' <"$stream" >/dev/null || fail 'native paths or the domain allowlist asked for approval'
+' <"$stream" >/dev/null || fail 'session-relative paths or the domain allowlist asked for approval'
 SF_TEST_PROFILE=$grant_profile
 
 # The core refuses malformed grant requests without asking.

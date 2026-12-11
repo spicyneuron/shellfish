@@ -30,7 +30,7 @@ This entire codebase fits comfortably within the context window of any modern LL
 
 ## Installation
 
-Shellfish requires `zsh` 5+, `awk`, `curl`, `git`, and [`jq`](https://github.com/jqlang/jq). On Linux it also requires `setsid`. On macOS it uses the system `script` utility for process-group creation. The default harness needs [`fence`](https://github.com/fencesandbox/fence) for sandboxed tools.
+Shellfish requires `zsh` 5+, `awk`, `curl`, `git`, and [`jq`](https://github.com/jqlang/jq). On Linux it also requires `setsid`. On macOS it uses the system `script` utility for process-group creation. Tools run with your permissions by default. To opt in, see [Sandbox setup](docs/PROFILE.md#sandbox).
 
 ```sh
 # With `~/.local/bin` on `PATH`
@@ -87,11 +87,12 @@ The Shellfish directory (typically `~/.shellfish/`) holds your editable configur
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
   "system": ["general.md", "review.md"],  // ~/.shellfish/system/review.md
   "tools": ["read_file", "shell_readonly"],
+  "sandbox": "fence",
   "hooks": ["project/instructions"]
 }
 ```
 
-Add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
+Install [Fence](docs/PROFILE.md#sandbox) on your PATH and add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
 
 ## Documentation
 

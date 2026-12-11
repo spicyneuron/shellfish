@@ -9,7 +9,7 @@
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
 
   // Files under system/ concatenated into the system prompt.
-  "system": ["general.md", "tools.md", "sandbox.md"],
+  "system": ["general.md", "tools.md"],
 
   // Tools available to the model.
   "tools": [
@@ -19,7 +19,7 @@
     "shell",
     "search_web",
     "fetch_url",
-    "skill"
+    "skill",
     // Delegate tasks to subagents.
     // "subagent",
   ],
@@ -49,48 +49,24 @@
 
     // Automatic functionality.
     "autocompact",
-    "git/identity"
+    "git/identity",
     // "sandbox/approver",
   ],
 
-  // Optional settings for the components above.
+  // Uncomment to sandbox tools with Fence.
+  // "sandbox": "fence",
+
+  // Override manifest defaults by component name. Lists replace defaults.
   // "config": {
+  //   "skills": ["code-review"],
   //   "subagent": {
   //     "profiles": {"readonly": "Investigate and answer questions without changing files"},
   //     "max_active": 4
   //   },
-  //   "sandbox": {
-  //     "approver": {"model": "default"}
-  //   }
-  // },
-
-  "sandbox": {
-    // Setting false runs every tool with user permissions.
-    "enabled": true,
-    // Seconds to wait for user approval of a sandbox access request.
-    "user_approval_timeout": 120,
-    // Fence policies keyed by selected tool name. Lists extend the tool policy.
-    // Grants apply only to the named tool. Existing deny rules still win.
-    // Paths starting with ./ or ../ are relative to this profile's directory.
-    // Use ~ for home paths, or . for the session directory.
-    // Set "replace": true inside a tool entry to discard its bundled policy,
-    // including its protections for secrets and .shellfish directories.
-    "tools": {
-      // Let uv install packages using its cache and PyPI.
-      // "shell": {
-      //   "filesystem": {"allowRead": ["~/.cache/uv"], "allowWrite": ["~/.cache/uv"]},
-      //   "network": {"allowedDomains": ["pypi.org", "files.pythonhosted.org"]}
-      // },
-      // Edit a shared library outside the session directory.
-      // "edit_file": {
-      //   "filesystem": {"allowRead": ["~/projects/shared"], "allowWrite": ["~/projects/shared"]}
-      // },
-      // Use your own Fence policy file instead of read_file's bundled policy.
-      // This file must exist, relative to this profile's directory.
-      // "read_file": {
-      //   "replace": true,
-      //   "extends": "../sandboxes/read-only.jsonc"
-      // },
-    }
-  }
+  //   "sandbox/approver": {"model": "default"},
+  //   "shell": {"sandbox": {"access": {
+  //     "read": [".", "~/.cache/uv"], "write": [".", "~/.cache/uv"],
+  //     "domains": ["pypi.org", "files.pythonhosted.org"]
+  //   }}}
+  // }
 }

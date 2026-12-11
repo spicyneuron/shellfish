@@ -42,7 +42,7 @@ collect '\bsf_session_[a-z0-9_]+\b' $ROOT/lib/profile.zsh
 (( ! ${#matches} )) || fail "profile uses session ownership: $matches[1]"
 
 # Shared execution has no role-specific fields, symbols, or control grammar.
-collect '\b(SF_(HOOK|TOOL)[A-Za-z0-9_]*|sf_run_(hook|tool)[a-z0-9_]*|hook_[a-z_]+|tool_[a-z_]+|input_schema|lifecycle|action|argv|reason|payload)\b|libexec/run/(hooks|tools)' \
+collect '\b(SF_(HOOK|TOOL)[A-Za-z0-9_]*|sf_run_(hook|tool)[a-z0-9_]*|hook_[a-z_]+|tool_[a-z_]+|input_schema|lifecycle|action|argv|reason|payload)\b|libexec/run/(hooks|tools|permissions|sandbox)' \
   $ROOT/libexec/run/component.zsh
 (( ! ${#matches} )) || fail "component execution knows a caller role: $matches[1]"
 
@@ -73,7 +73,7 @@ collect '\$SF_(ROOT|SHARE)\b' $ROOT/share/**/*(.N)
 collect 'include "lib/[a-z]+"' $ROOT/share/**/*(.N)
 (( ! ${#matches} )) || fail "bundled resource uses core jq: $matches[1]"
 # A script-relative path stays inside the installed share root.
-for file in $ROOT/share/{commands,hooks,tools,providers,lib}/**/*(.N); do
+for file in $ROOT/share/{commands,hooks,tools,providers,sandboxes,lib}/**/*(.N); do
   rel=${file#$ROOT/share/}
   collect ':A(:h)+|(\.\./)+' $file
   for token in $matches; do
@@ -84,6 +84,10 @@ for file in $ROOT/share/{commands,hooks,tools,providers,lib}/**/*(.N); do
     fi || fail "bundled resource leaves share: ${file#$ROOT/}: $token"
   done
 done
+
+# A sandbox implementation lives in its component, not in the turn runner.
+collect '\b[Ff]ence\b' $ROOT/libexec/run/**/*.(zsh|jq)(.N) $ROOT/lib/**/*.(zsh|jq)(.N)
+(( ! ${#matches} )) || fail "core names a sandbox implementation: $matches[1]"
 for link in $ROOT/share/**/*(@N); do
   [[ ${link:A} == ${ROOT:A}/share/* ]] || fail "bundled link leaves share: ${link#$ROOT/}"
 done

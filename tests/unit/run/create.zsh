@@ -33,24 +33,49 @@ zsh -f "$entry" run --session-create --session-out "$explicit" ||
   fail 'run ignored --session-out'
 jq -es 'length == 1' "$explicit" >/dev/null || fail 'create did not populate --session-out'
 
+# The bundled profile runs tools as the user and offers no access request.
+typeset starter="$tmp/starter.jsonl" marker="$tmp/host-marker"
+(builtin cd -- "$HOME/work" &&
+  "$entry" run --jsonl --session-create --session-out "$starter" -p @profiles/default.jsonc) >/dev/null
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND="touch ${(q)marker}" \
+  SF_TEST_PROVIDER_REQUEST="$tmp/starter-request.json" sf_test_run 'create marker' "$starter" >/dev/null
+[[ -f $marker ]] || fail 'starter tool did not write outside the session directory'
+jq -e '(.system | contains("request_sandbox_access") | not) and
+  (.tools | any(.name == "shell") and
+    all(.[]; .input_schema.properties | has("request_sandbox_access") | not))' \
+  "$tmp/starter-request.json" >/dev/null || fail 'starter provider request advertised sandbox access'
+
+# The readonly profile must not run its shell without write enforcement.
+typeset readonly_session="$tmp/readonly.jsonl" readonly_marker="$HOME/work/readonly-marker"
+cp "$ROOT/share/template/system/readonly.md" "$system/readonly.md"
+(builtin cd -- "$HOME/work" &&
+  "$entry" run --jsonl --session-create --session-out "$readonly_session" -p @template/profiles/readonly.jsonc) >/dev/null
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_NAME=shell_readonly \
+  SF_TEST_PROVIDER_TOOL_COMMAND="touch ${(q)readonly_marker}" \
+  sf_test_run 'create marker' "$readonly_session" >/dev/null
+[[ ! -e $readonly_marker ]] || fail 'readonly shell ran without a sandbox'
+jq -es '[.[] | select(.type == "tool_result") | [.exit_code,.model_content[0].text]] ==
+  [[126,"tool requires a sandbox: shell_readonly (no sandbox configured)"]]' \
+  "$readonly_session" >/dev/null || fail 'readonly shell did not explain why it was refused'
+
 # Freeze forwarded sandbox grants.
 typeset granted="$tmp/granted.jsonl"
 zsh -f "$entry" run --session-create --session-out "$granted" \
-  -t shell --sandbox "{\"tools\":{\"shell\":{\"filesystem\":{\"allowRead\":[\"${system:A}\"],\"allowWrite\":[\"~/work\"]}}}}" >/dev/null || \
+  -t shell --sandbox fence -p "{\"config\":{\"shell\":{\"sandbox\":{\"access\":{\"read\":[\"${system:A}\"],\"write\":[\"~/work\"]}}}}}" >/dev/null || \
   fail 'create rejected forwarded sandbox grants'
 jq -e --arg read "${system:A}" '
   select(.type == "session") |
-  (.profile.sandbox.tools.shell.filesystem.allowRead | index($read)) != null and
-  (.profile.sandbox.tools.shell.filesystem.allowWrite | index("~/work")) != null
+  (.profile.config.shell.sandbox.access.read | index($read)) != null and
+  (.profile.config.shell.sandbox.access.write | index("~/work")) != null
 ' "$granted" >/dev/null || fail 'create did not store forwarded sandbox grants'
 
 # Grants for a tool that never runs sandboxed fail creation.
 typeset unsandboxed="$tmp/unsandboxed.jsonl" unsandboxed_error="$tmp/unsandboxed.err"
 if zsh -f "$entry" run --session-create --session-out "$unsandboxed" \
-    -t subagent --sandbox '{"tools":{"subagent":{"filesystem":{"allowRead":["/x"]}}}}' 2>"$unsandboxed_error"; then
+    -t subagent -p '{"config":{"subagent":{"sandbox":{"access":{"read":["/x"]}}}}}' 2>"$unsandboxed_error"; then
   fail 'create accepted grants for an unsandboxed tool'
 fi
-grep -q 'sandbox grants name an unsandboxed tool: subagent' "$unsandboxed_error" ||
+grep -q 'sandbox access overrides require a sandboxable tool: subagent' "$unsandboxed_error" ||
   fail 'create did not name the unsandboxed tool'
 [[ ! -e $unsandboxed ]] || fail 'unsandboxed grants left a transcript'
 
@@ -128,18 +153,36 @@ echo second >>"$PROMPT_RUNS"
 printf 'generated second\n'
 SH
 chmod +x "$system/z-first" "$system/a-second"
-sf_test_profile joined '{"system": ["first.md", "z-first", "a-second", "z-first"]}'
+sf_test_hook "$SF_TEST_CONFIG/hooks/group/report" \
+  '{"on":"user_prompt_submit","config":{"settings":{"keep":true,"list":["default"]}}}' <<'SH'
+#!/bin/sh
+printf '%s' "$SHELLFISH_CONFIG"
+SH
+sf_test_hook "$SF_TEST_CONFIG/commands/report" '{"description":"Print settings","config":{"value":"default"}}' <<'SH'
+#!/bin/sh
+printf '%s' "$SHELLFISH_CONFIG"
+SH
+sf_test_profile joined '{"system":["first.md","z-first","a-second","z-first"],
+  "hooks":["group/report"],"commands":["report"],
+  "config":{"group/report":{"settings":{"list":[]}},"report":{"value":"profile"}}}'
 zsh -f "$entry" run --session-create --session-out "$joined" -p joined --command fork >/dev/null ||
   fail 'multi-component create failed'
 typeset expected=$'first prompt\n\ngenerated first\n\ngenerated second'
 jq -e --arg text "$expected" '.profile.system == [{text:$text}]' "$joined" >/dev/null ||
   fail 'create did not freeze the generated system text in order'
+sf_test_profile joined '{"config":{"group/report":{"settings":{"list":["changed"]}},"report":{"value":"changed"}}}'
 forked=$joined
 for generation in 1 2; do
   SF_TEST_PROVIDER_REQUEST="$tmp/prompt-request" sf_test_run hello "$forked" >/dev/null ||
     fail 'resuming a session with a generated prompt failed'
   jq -e --arg text "$expected" '.system == $text' "$tmp/prompt-request" >/dev/null ||
     fail 'provider did not receive the frozen system text'
+  jq -es 'any(.[]; .type == "hook_result" and
+    (.model_content[0].text | contains("{\"settings\":{\"keep\":true,\"list\":[]}}")))' "$forked" >/dev/null ||
+    fail 'hook did not receive frozen overrides merged with manifest defaults'
+  "$entry" command "$forked" report | jq -e '.type == "command_context" and
+    .model_content[0].text == "{\"value\":\"profile\"}"' >/dev/null ||
+    fail 'command did not receive its own frozen config'
   "$entry" command "$forked" fork >"$actions" || fail 'could not fork the session'
   forked=$(jq -er 'select(.type == "_session_switch") | .path' "$actions") ||
     fail 'fork did not return a session'

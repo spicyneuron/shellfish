@@ -226,13 +226,11 @@ sf_tui_error_append() {
 
 # The session's frozen profile, labeled one setting per line.
 sf_tui_details() {
-  local sandbox=disabled label value text bold=${SF_TUI_STYLE[label]-}
+  local sandbox='not configured' label value text bold=${SF_TUI_STYLE[label]-}
   integer columns
   local -a spans
   if [[ -n $4 ]]; then
-    sandbox=fence
-    (( $+commands[fence] )) || sandbox+=' (not installed)'
-    sandbox+=", $4 read, $5 write, $6 domain grants"
+    sandbox="$4, $5 read, $6 write, $7 domain grants"
   fi
   sf_tui_live_close || return 1
   sf_tui_row_width

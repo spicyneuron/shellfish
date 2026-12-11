@@ -3,13 +3,10 @@
 emulate -R zsh
 setopt extended_glob no_aliases no_multios pipe_fail
 
-# Input kilobytes. Escaped transcript JSON runs near 1.25 bytes per token, so
-# this is about 20k tokens. Configuration may override it.
-integer max_input_kb=24
+integer max_input_kb
 # A decision review allows a call at this probability of sufficient
 # authorization, and denies one this likely driven by untrusted instructions.
-# Configuration may override the allow threshold.
-local allow_threshold=0.8 injected_threshold=0.5
+local allow_threshold injected_threshold=0.5
 local request header system context state_name=''
 local model decision_model selection policy=${0:A:h}/policy.json
 local settings='{"request":{"max_output_tokens":4096,"response_schema":{
@@ -61,7 +58,7 @@ review_chat() {
       --argjson settings "$settings" '
     ($header | del(.model.request.response_schema) | .model *= $settings |
       .profile |= (.system=[{text:$system}] | .tools=[] | .hooks=[] |
-        .sandbox={enabled:false, tools:{}})),
+        del(.sandbox, .config))),
     {type:"user",content:[{type:"text",text:($context | tojson)}]}
   ' >"$transcript"; then
     permission_defer 'Permission review could not construct its temporary session.'
@@ -155,11 +152,9 @@ header=$(head -n 1 -- "$SHELLFISH_SESSION") ||
 selection=$(jq -r '
   def name: type == "string" and
     test("^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$");
-  (.sandbox // {}) | if has("approver") then .approver else {} end |
   if type == "object" and
     (keys - ["allow_threshold", "decision_model", "max_input_kb", "model"]) == [] and
     ((has("model") and has("decision_model")) | not) and
-    ((has("allow_threshold") | not) or has("decision_model")) and
     ((has("model") | not) or (.model | name)) and
     ((has("decision_model") | not) or (.decision_model | name)) and
     ((has("allow_threshold") | not) or
@@ -167,7 +162,7 @@ selection=$(jq -r '
     ((has("max_input_kb") | not) or
       (.max_input_kb | type == "number" and . == floor and . > 0))
   then to_entries[] | "\(.key) \(.value)"
-  else error("invalid config.sandbox.approver") end
+  else error("invalid sandbox/approver config") end
 ' <<<"${SHELLFISH_CONFIG:-{\}}" 2>/dev/null) ||
   permission_defer 'Permission review has invalid configuration.'
 while read -r name value; do

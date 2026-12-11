@@ -2,11 +2,12 @@
 {
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
 
-  "system": ["readonly.md", "tools.md", "sandbox.md"],
+  "system": ["readonly.md", "tools.md"],
   "tools": ["read_file", "shell_readonly"],
   "commands": ["help", "new", "fork", "rewind", "compact", "compact_tools", "copy", "user_shell", "user_skill", "sandbox"],
   "hooks": [
     "project/instructions", "sandbox/grants",
     "autocompact", "git/identity"
-  ]
+  ],
+  // "sandbox": "fence"
 }

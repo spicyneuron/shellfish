@@ -91,11 +91,12 @@ jq -e -s 'all(.[]; .type != "state_update" and
   "$tmp/startup.jsonl" >/dev/null || fail 'no-repository startup was not silent'
 print -r -- 'branch:main' >"$git_state"
 
-startup default --sandbox '{"tools":{
-  "shell":{"filesystem":{"allowRead":["~/reference"],"allowWrite":["build"],"denyWrite":["private"]},
-    "network":{"allowedDomains":["Example.COM"]}},
-  "read_file":{"filesystem":{"allowRead":["@system"]}}
-}}'
+typeset grants_profile
+grants_profile=$(jq -c '.config = {
+  shell:{sandbox:{access:{read:["~/reference"],write:["build"],deny_write:["private"],domains:["Example.COM"]}}},
+  read_file:{sandbox:{access:{read:["@system"]}}}}
+' "$SF_TEST_CONFIG/profiles/default.jsonc")
+startup "$grants_profile" --sandbox fence
 jq -e -s 'any(.[]; .type == "hook_result" and
   (.user_text // "" | startswith("**Initial sandbox grants**")) and
   (.model_content[0].text | startswith("<context script=\"sandbox/grants\">\n") and
@@ -105,10 +106,9 @@ jq -e -s 'any(.[]; .type == "hook_result" and
     contains("- shell domains: [\"example.com\"]") and
     (contains("private") | not)))' "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup did not report initial sandbox grants by tool'
-startup default --sandbox '{"enabled":false,"tools":{"shell":{"filesystem":{"allowWrite":["build"]}}}}'
-jq -e -s 'any(.[]; .type == "hook_result" and
-  (.model_content[0].text // "" | contains("<context script=\"sandbox/grants\">\nSandboxing is disabled for this session.") and
-    (contains("build") | not)))' "$tmp/startup.jsonl" >/dev/null ||
+startup "$grants_profile"
+jq -e -s 'all(.[]; (.model_content[0].text // "" | contains("<context script=\"sandbox/grants\">") | not))' \
+  "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup advertised inactive sandbox grants'
 
 # A version-manager shim must not stall startup under an isolated HOME.
@@ -197,8 +197,8 @@ mkdir -p "$tmp/project/dir" "$tmp/home/share"
 jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   .profile.tools=["@tools/shell","@tools/read_file"] |
   .profile.commands=["@commands/sandbox"] |
-  .profile.sandbox={enabled:true,tools:{
-    shell:{filesystem:{allowRead:["@system"],allowWrite:["."]},network:{allowedDomains:["*.example.com"]}}}}' \
+  .profile.sandbox="@sandboxes/fence" |
+  .profile.config.shell.sandbox.access={read:["@system"],write:["."],domains:["*.example.com"]}' \
   "$SF_TEST_SESSIONS/header_only.jsonl" >"$sandbox_session"
 (
   export HOME="$tmp/home"
@@ -222,6 +222,12 @@ jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   call shell | jq -er .user_text | grep -F '*.example.com' >/dev/null
   [[ $(call shell | jq -er .user_text) != *github.com* ]] || fail 'cleared grant still listed'
   head -n 1 "$sandbox_session" | cmp -s "$tmp/sandbox-header" -
+
+  jq -c 'del(.profile.sandbox)' "$tmp/sandbox-header" >"$sandbox_session"
+  for args in '' 'shell +read dir'; do
+    call ${=args} | jq -es 'map([.type,.user_text]) == [["_notice","Sandbox: not configured\n"]]' >/dev/null ||
+      fail 'sandbox command did not report the missing configuration'
+  done
 )
 
 # Startup advertises only allowlisted names and rejects invalid skill settings.

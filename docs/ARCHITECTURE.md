@@ -24,7 +24,7 @@ A session JSONL file is the agent's only durable state. Its first line is a head
 {"type":"assistant","stop":"end","content":[{"type":"text","text":"Done."}]}
 ```
 
-The header freezes the resolved profile and model, each in its config file's shape, so together they resolve to the same header. The profile holds the system prompt text, the tool, command, and hook lists, and per-tool sandbox configuration. Sandbox session grants live in durable state. Each `sandbox/<tool>` state entry holds that tool’s complete additions as `read` and `write` lists of absolute paths and a `domains` list of lowercase host patterns. The latest value wins and `null` clears the additions. The model holds the merged provider, endpoint, and request settings. System prompt sources are frozen as text, while tools, commands, hooks, providers, manifests, and baseline policies remain live. Credentials, environment settings such as turn limits, and presentation settings remain external.
+The header freezes the resolved profile and model, each in its config file's shape, so together they resolve to the same header. The profile holds the system prompt text, the tool, command, and hook lists, the selected sandbox, and config overrides. Sandbox session grants live in durable state. Each `sandbox/<tool>` state entry holds that tool’s complete additions as `read` and `write` lists of absolute paths and a `domains` list of lowercase host patterns. The latest value wins and `null` clears the additions. The model holds the merged provider, endpoint, and request settings. System prompt sources are frozen as text, while tools, commands, hooks, providers, and manifests (including baseline sandbox access) remain live. Credentials, environment settings such as turn limits, and presentation settings remain external.
 
 Header paths use `@` for the bundled root, `~/` for HOME, or `/` for fixed absolute locations, so a session survives upgrades and moves with its home. The header is never rewritten. `parent` means that this file continues the same conversation. Rewind and compaction set it to the source path and cutoff or snapshot line. Fork, `/new`, and subagent children start separate conversations without a `parent`. The resume picker hides superseded files.
 
@@ -76,7 +76,7 @@ The core guarantees ordering, validation, persistence, recovery, and cleanup. Ev
 - **Commands** handle user actions outside the turn. They can display text, stage model context, or derive a session.
 - **Hooks** add context and workflow policy at lifecycle boundaries.
 
-Commands, hooks, and providers are trusted and run with your permissions. Tools can be sandboxed. See [Component trust](COMPONENTS.md#environment-and-trust) for credential access and trust rules.
+Commands, hooks, providers, and sandboxes are trusted and run with your permissions. Shellfish decides which access a sandboxed tool receives, and the selected sandbox enforces it. See [Component trust](COMPONENTS.md#environment-and-trust) for credential access and trust rules.
 
 | Owner | Responsibility |
 | --- | --- |

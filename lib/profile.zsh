@@ -51,8 +51,9 @@ sf_profile_read_manifest() {
 # anything else is a name under DIR in the Shellfish directory, then the bundled
 # one. Relative paths in config files and list options are made absolute before
 # lookup, so one here is from -p and resolves against PWD. SUFFIX completes a
-# name, not a path. REPLY is the canonical path of what exists.
+# name, not a path. REPLY is the canonical candidate, even if missing.
 sf_profile_lookup() {
+  REPLY=''
   local config_dir=$1 dir=$2 reference=$3 suffix=${4-} candidate
   if [[ $reference == (/|'~/'|./|../|@)* ]]; then
     sf_cli_path "$reference" || return
@@ -61,8 +62,8 @@ sf_profile_lookup() {
     candidate=$config_dir/$dir/$reference$suffix
     [[ -e $candidate || -L $candidate ]] || candidate=$SF_SHARE/$dir/$reference$suffix
   fi
-  [[ -e $candidate || -L $candidate ]] || return 1
   REPLY=${candidate:A}
+  [[ -e $candidate || -L $candidate ]]
 }
 
 # A model list with each reference replaced by its file, read,
@@ -163,8 +164,17 @@ sf_profile_components() {
   done
   REPLY='{}'
   (( ! ${#files} )) || sf_profile_read_files 'invalid component manifest' "${(u)files[@]}" || return
-  projection=$(sf_jq -cn --argjson manifests "$REPLY" --argjson profile "$profile" '
+  projection=$(sf_jq -cn --argjson manifests "$REPLY" --argjson profile "$profile" \
+    --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" '
     include "lib/profile";
+    def config_name($kind):
+      if $kind == "hooks" and contains("/hooks/") then sub(".*/hooks/"; "")
+      else split("/") | last end;
+    [$profile | ("tools", "commands", "hooks", "sandbox") as $kind |
+      .[$kind] | if $kind == "sandbox" then strings else .[] end |
+      config_name($kind)] as $keys |
+    ($keys | group_by(.) | map(select(length > 1))[0][0]) as $duplicate |
+    if $duplicate == null then . else error("duplicate component config key: " + $duplicate) end |
     ($manifests | with_entries(.key |= sub("/[^/]*$"; ""))) as $manifests |
     reduce ("tools", "commands", "hooks") as $kind ({};
       .[$kind] = [$profile[$kind][] as $directory |
@@ -176,16 +186,53 @@ sf_profile_components() {
           else select(hook_manifest and has("on")) //
             error("hook manifest must be valid and declare \"on\": " + $directory) end
         ) as $manifest |
-        {name:($manifest.name // ($directory | split("/") | last)), command:($directory + "/run"),
-         manifest:$manifest}]) |
+        ($directory | config_name($kind)) as $key |
+        ($profile.config // {} | if has($key) then .[$key] else {} end) as $override |
+        if ($override | type) != "object" then error("config." + $key + " must be an object")
+        elif ($override | has("sandbox")) and
+            ($kind != "tools" or ($manifest.sandbox | not)) then
+          error("sandbox access overrides require a sandboxable tool: " + $key)
+        else
+          {name:($manifest.name // $key), command:($directory + "/run"),
+           manifest:($manifest |
+             .config = ((.config // {}) * ($override | del(.sandbox))) |
+             if (.sandbox | has("access")) or ($override | has("sandbox")) then
+               .sandbox.access = (((.sandbox.access // {}) * ($override.sandbox.access // {})) |
+                 sandbox_paths(expand_path($share; $home)))
+             else . end)}
+        end]) |
     ([.commands[] | .name, .manifest.aliases[]?] |
       group_by(.) | map(select(length > 1))[0][0]) as $name |
-    if $name == null then . else error("duplicate command name: /" + $name) end
+    if $name == null then . else error("duplicate command name: /" + $name) end |
+    .shared_config = ($profile.config // {} | delpaths($keys | map([.])))
   ' 2>&1) || {
     sf_profile_validation_error "$projection" 'cannot read components'
     return
   }
   REPLY=$projection
+}
+
+# Load the sandbox separately so an unavailable component refuses tool calls
+# without preventing the rest of the turn from running.
+sf_profile_sandbox() {
+  local directory=$1 config=$2 entry
+  [[ -f $directory/run && -x $directory/run ]] ||
+    { sf_fail "sandbox component has no executable run: $directory"; return; }
+  for entry in start end; do
+    [[ ! -e $directory/$entry && ! -L $directory/$entry ||
+      -f $directory/$entry && -x $directory/$entry ]] ||
+      { sf_fail "sandbox component has no executable $entry: $directory"; return; }
+  done
+  sf_profile_read_manifest "$directory" || return
+  sf_jq_fields -r --argjson config "$config" --arg name "${directory:t}" '
+    include "lib/fields";
+    include "lib/profile";
+    select(sandbox_manifest) |
+    ($config | if has($name) then .[$name] else {} end | objects) as $override |
+    entry("sandbox_capabilities"; .capabilities | tojson),
+    entry("sandbox_config"; (.config // {}) * $override | tojson),
+    ("ok" | field)
+  ' <<<"$REPLY" || sf_fail "invalid sandbox manifest or config: $directory"
 }
 
 # Resolve profile REFERENCE with the lists of options EXTRA appended to its own,
@@ -194,7 +241,7 @@ sf_profile_components() {
 # absolute paths.
 sf_profile_resolve() {
   local name=${1:-default} extra=${2:-'{}'}
-  local config_dir file base='' profile config model reference kind resolved final
+  local config_dir file base='' profile model reference kind resolved final
   local scratch='' prompt_file
   local -a references resolutions=() system_files=()
   local -A decoded
@@ -223,13 +270,15 @@ sf_profile_resolve() {
     ($extra | config_profile(["options"]; profile_fields + ["model"]) |
       config_relative("profile"; $cwd)) as $extra |
     $profile | config_profile(["profile " + $name]) | config_relative("profile"; $dir) |
-    reduce ("system", "tools", "commands", "hooks") as $field (.; .[$field] += $extra[$field]) |
-    .sandbox = ({enabled:true} + sandbox_merge([.sandbox, $extra.sandbox])) |
-    .model = (if $extra.model == [] then ["default"] else $extra.model end) |
-    reduce ("system", "tools", "commands", "hooks") as $field (.;
-      .[$field] |= reduce .[] as $item ([]; if index([$item]) then . else . + [$item] end)) |
+    . + ($extra | {sandbox} | select(.sandbox != null) // {}) |
+    reduce profile_fields[] as $field (.;
+      .[$field] = reduce (.[$field][], $extra[$field][]) as $item
+        ([]; if index([$item]) then . else . + [$item] end)) |
     entry("profile"; tojson),
-    entry("models"; .model | tojson),
+    entry("models"; (if $extra.model == [] then ["default"] else $extra.model end) | tojson),
+    entry("sandbox"; .sandbox // ""),
+    entry("references"; [("tools", "commands", "hooks", "system") as $kind |
+      .[$kind][] | strings | $kind + " " + .] | join("\n")),
     ("ok" | field)
   ' || { sf_profile_validation_error "$SF_ERROR" 'invalid configuration'; return; }
   decoded=( "${reply[@]}" )
@@ -241,22 +290,13 @@ sf_profile_resolve() {
   fi
   sf_profile_model "$config_dir" "$decoded[models]" run || return
   model=$REPLY
-  sf_jq_fields -rn --argjson profile "$profile" --argjson model "$model" '
-      include "lib/fields";
-      include "lib/profile";
-      {profile:($profile | del(.model)), model:$model} |
-      entry("config"; tojson),
-      entry("references"; [.profile | (.tools[] | ["tools", .]),
-        (.commands[] | ["commands", .]), (.hooks[] | ["hooks", .]),
-        (.system[] | strings | ["system", .])] |
-        map(join(" ")) | join("\n")),
-      ("ok" | field)
-  ' || {
-    sf_profile_validation_error "$SF_ERROR" 'invalid configuration'
-    return
-  }
-  decoded=( "${reply[@]}" )
-  config=$decoded[config]
+  # Freeze the selected path even when its component is not installed.
+  local sandbox=''
+  if [[ -n $decoded[sandbox] ]]; then
+    sf_profile_lookup "$config_dir" sandboxes "$decoded[sandbox]" || [[ -n $REPLY ]] ||
+      { sf_fail "invalid sandbox reference: $decoded[sandbox]"; return; }
+    sandbox=$REPLY
+  fi
   references=( ${(f)decoded[references]} )
 
   {
@@ -265,11 +305,9 @@ sf_profile_resolve() {
       sf_profile_lookup "$config_dir" "$kind" "${reference#* }" ||
         sf_fail "cannot resolve $kind reference: ${reference#* }" || return
       resolved=$REPLY
-      case $kind in
-        system) [[ -f $resolved && -r $resolved ]] ;;
-        *) [[ -d $resolved && -x $resolved/run ]] ;;
-      esac || sf_fail "invalid $kind reference: ${reference#* }" || return
       if [[ $kind == system ]]; then
+        [[ -f $resolved && -r $resolved ]] ||
+          sf_fail "invalid system reference: ${reference#* }" || return
         prompt_file=$resolved
         if [[ -x $resolved ]]; then
           if [[ -z $scratch ]]; then
@@ -287,12 +325,12 @@ sf_profile_resolve() {
     done
 
     # System sources are frozen as one text.
-    final=$(sf_jq -nce --argjson config "$config" \
+    final=$(sf_jq -nce --argjson profile "$profile" --argjson model "$model" --arg sandbox "$sandbox" \
       --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" "${system_files[@]}" '
         include "lib/profile";
         ($ARGS.positional | [range(0; length; 2) as $at | {key:.[$at], value:.[$at + 1]}] |
           from_entries) as $paths |
-        $config |
+        {profile:$profile, model:$model} |
         .profile.system |= ([.[] | if type == "string" then
             $ARGS.named["system " + .] as $text |
             if $text | index("\u0000") then error("system source produced NUL bytes: " + .)
@@ -302,7 +340,8 @@ sf_profile_resolve() {
         .profile.tools |= map($paths["tools " + .]) |
         .profile.commands |= map($paths["commands " + .]) |
         .profile.hooks |= map($paths["hooks " + .]) |
-        ((.profile.sandbox.tools | keys) - [.profile.tools[] | split("/") | last]) as $unknown |
+        if $sandbox != "" then .profile.sandbox = $sandbox else . end |
+        ([.profile | access_overrides.key] - [.profile.tools[] | split("/") | last]) as $unknown |
         if $unknown != [] then error("sandbox grants name an unselected tool: " + $unknown[0])
         else . end |
         header_expand($share; $home) |
@@ -318,24 +357,17 @@ sf_profile_resolve() {
   REPLY=$final
 }
 
-# Parse profile and model options, then resolve them. List options append,
-# and sandbox objects merge.
+# Parse profile and model options, then resolve them. List options append.
 # Callers that own their own flags pass only the ones listed in lib/options.zsh.
 sf_profile_resolve_args() {
   local name='' extra
   local -a items=()
-  local -A fields=( -m model --model model --system system
+  local -A fields=( -m model --model model --system system --sandbox sandbox
     -t tools --tool tools --command commands --hook hooks )
 
   while (( $# )); do
     case $1 in
-      --sandbox)
-        [[ -n $2 && $2 == '{'* ]] ||
-          sf_fail '--sandbox requires a JSON object' || return 2
-        items+=( "$1" sandbox "$2" )
-        shift 2
-        ;;
-      -p|--profile|-m|--model|--system|-t|--tool|--command|--hook)
+      -p|--profile|-m|--model|--system|-t|--tool|--command|--hook|--sandbox)
         [[ -n $2 && ( $2 == '{'* || $2 != *[[:cntrl:]]* ) ]] ||
           sf_fail "$1 requires a reference or JSON object" || return 2
         if [[ $1 == (-p|--profile) ]]; then
@@ -355,16 +387,14 @@ sf_profile_resolve_args() {
 
   (( ${#items} )) || { sf_profile_resolve "$name"; return; }
   extra=$(sf_jq -cn '
-    include "lib/profile";
     reduce ($ARGS.positional | range(0; length; 3) as $at | .[$at:$at + 3]) as
       [$flag, $field, $value] ({};
-        (if $value | startswith("{") then ($value | try fromjson catch null | objects) //
-          error($flag + " requires " +
-            if $field == "sandbox" then "a JSON object" else "a reference or JSON object" end)
+        (if $field == "sandbox" and ($value | startswith("{") or startswith("[")) then
+          error($flag + " requires a reference")
+        elif $value | startswith("{") then ($value | try fromjson catch null | objects) //
+          error($flag + " requires a reference or JSON object")
         else $value end) as $item |
-        if $field == "sandbox" then
-          ($item | config_sandbox(["options", "sandbox"])) as $sandbox |
-          .sandbox = sandbox_merge([.sandbox // {}, $sandbox])
+        if $field == "sandbox" then .sandbox = $item
         else .[$field] += [$item] end)
   ' --args -- "${items[@]}" 2>&1) || {
     sf_cli_diagnostic "$extra"

@@ -27,15 +27,15 @@ jq -e -s --arg id "$background_id" '
     fail 'background start waited for child answer'
   print -r -- "$background_id" >"$SF_AGENT_ID_FILE"
   if print -r -- '{"operation":"start","profile":"child","task":"at cap"}' |
-      SHELLFISH_SESSION="$background_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$background_parent")" \
+      SHELLFISH_SESSION="$background_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$background_parent")" \
       SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-      "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+      run_agent 3>/dev/null >/dev/null 2>&1; then
     fail 'running background child did not count toward the cap'
   fi
   typeset pending
   pending=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$background_id\"}" |
-    SHELLFISH_SESSION="$background_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$background_parent")" \
-    SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" "$agent/run" 3>/dev/null) ||
+    SHELLFISH_SESSION="$background_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$background_parent")" \
+    SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>/dev/null) ||
     fail 'inspect at background cap failed'
   jq -e '.working == true and .settled == false and .answer == null' \
     <<<$pending >/dev/null || fail 'pending inspection misreported completion'
@@ -48,14 +48,14 @@ jq -e -s --arg id "$background_id" '
   done
   until ! jq -e '.working' <<<"$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$background_id\"}" |
       SHELLFISH_SESSION="$background_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-      "$agent/run" 3>/dev/null)" >/dev/null; do
+      run_agent 3>/dev/null)" >/dev/null; do
     (( waited++ < 100 )) || fail 'background child did not release its lock'
     sleep 0.1
   done
   print -r -- '{"operation":"start","profile":"child","task":"after background"}' |
-    SHELLFISH_SESSION="$background_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$background_parent")" \
+    SHELLFISH_SESSION="$background_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$background_parent")" \
     SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1 ||
+    run_agent 3>/dev/null >/dev/null 2>&1 ||
     fail 'finished background child still counted toward the cap'
   sf_test_run 'inspect child' "$background_parent" >"$stream" ||
     fail 'settled background inspection failed'
@@ -75,7 +75,7 @@ jq -e -s --arg id "$background_id" '
   ' "$background_parent" >/dev/null || fail 'background continuation result is wrong'
   if print -r -- "{\"operation\":\"continue\",\"agent_id\":\"$background_id\",\"task\":\"overlap\"}" |
       SHELLFISH_SESSION="$background_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-      "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+      run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
     fail 'running child was continued again'
   fi
   [[ ! -s "$tmp/refused-state" ]] || fail 'running child wrote state'
@@ -108,28 +108,28 @@ print -r -- "{\"type\":\"state_update\",\"name\":\"subagents/$uncertain_id\",\"v
 typeset uncertain_result
 uncertain_result=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$uncertain_id\"}" |
   SHELLFISH_SESSION="$background_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>"$tmp/uncertain-state") || fail 'uncertain inspection failed'
+  run_agent 3>"$tmp/uncertain-state") || fail 'uncertain inspection failed'
 jq -e '.working == true and .settled == false and
   .answer == "child answer"' \
   <<<$uncertain_result >/dev/null || fail 'a locked child was reported settled'
 [[ ! -s "$tmp/uncertain-state" ]] || fail 'uncertain inspection wrote state'
 if print -r -- "{\"operation\":\"continue\",\"agent_id\":\"$uncertain_id\",\"task\":\"bad\"}" |
     SHELLFISH_SESSION="$background_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+    run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
   fail 'uncertain child was continued'
 fi
 [[ ! -s "$tmp/refused-state" ]] || fail 'uncertain continuation wrote state'
 zsystem flock -u "$uncertain_fd"
 uncertain_result=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$uncertain_id\"}" |
   SHELLFISH_SESSION="$background_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>"$tmp/uncertain-state") || fail 'finished child inspection failed'
+  run_agent 3>"$tmp/uncertain-state") || fail 'finished child inspection failed'
 jq -e '.working == false and .settled == true' \
   <<<"$uncertain_result" >/dev/null || fail 'finished child was reported running'
 
 typeset cancel_parent="$tmp/cancel-parent.jsonl" cancel_id cancel_child
 sf_test_session "$cancel_parent"
 rm -f -- "$SF_AGENT_RELEASE"
-cancel_id=$(SHELLFISH_CONFIG="$(sf_test_session_config "$cancel_parent")" python3 - "$agent/run" "$ROOT/bin/shellfish" "$cancel_parent" \
+cancel_id=$(SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$cancel_parent")" python3 - "$agent/run" "$ROOT/bin/shellfish" "$cancel_parent" \
   "$tmp/cancel-events" <<'PY'
 import json
 import os
@@ -211,9 +211,9 @@ typeset fail_events="$tmp/fail-events"
 ) &
 typeset fail_watcher=$!
 if print -r -- '{"operation":"start","profile":"child","task":"never","background":true}' |
-    SHELLFISH_SESSION="$fail_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$fail_parent")" \
+    SHELLFISH_SESSION="$fail_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$fail_parent")" \
     SHELLFISH_EXECUTABLE="$fail_launcher" \
-    "$agent/run" 3>"$fail_events" >/dev/null 2>"$tmp/fail-error"; then
+    run_agent 3>"$fail_events" >/dev/null 2>"$tmp/fail-error"; then
   fail 'failed launch succeeded'
 fi
 wait "$fail_watcher" || fail 'failed launch did not record its subagent'

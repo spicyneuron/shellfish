@@ -8,10 +8,11 @@
       "type": "string"
     },
     "config": {
-      "type": "object"
+      "type": "object",
+      "description": "Overrides by component name, plus shared settings. Sandboxable tools accept overrides under sandbox.access."
     },
     "sandbox": {
-      "$ref": "#/$defs/sandbox"
+      "$ref": "#/$defs/reference"
     },
     "system": {
       "type": "array",
@@ -45,53 +46,6 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^[^\u0000-\u001f\u007f-\u009f]+$"
-    },
-    "sandbox": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {"type": "boolean"},
-        "user_approval_timeout": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2147483647
-        },
-        "tools": {
-          "type": "object",
-          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"},
-          "additionalProperties": {
-            "type": "object",
-            "description": "Fence configuration. Omit replace or set it false to merge with the tool policy using Fence inheritance. Set replace true to ignore the tool policy. extends requires replace true.",
-            "additionalProperties": false,
-            "dependentSchemas": {
-              "extends": {
-                "required": ["replace"],
-                "properties": {"replace": {"const": true}}
-              }
-            },
-            "properties": {
-              "filesystem": {"type": "object"},
-              "network": {"type": "object"},
-              "command": {"type": "object"},
-              "devices": {"type": "object"},
-              "macos": {"type": "object"},
-              "ssh": {"type": "object"},
-              "replace": {
-                "type": "boolean",
-                "default": false,
-                "description": "Use this Fence policy instead of extending the tool policy."
-              },
-              "extends": {
-                "type": "string",
-                "minLength": 1
-              },
-              "$schema": {"type": "string"},
-              "allowPty": {"type": "boolean"},
-              "forceNewSession": {"type": "boolean"}
-            }
-          }
-        }
-      }
     }
   }
 }

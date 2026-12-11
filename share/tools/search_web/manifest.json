@@ -10,5 +10,5 @@
     }
   },
   "user_text": "**Search** ${input.query}\n${output.stdout}",
-  "sandbox": true
+  "sandbox": {"access": {"domains": ["mcp.exa.ai"]}}
 }

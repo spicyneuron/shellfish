@@ -1,5 +1,6 @@
 {
   "on": "stop",
+  "config": {"allow_threshold":0.8, "max_input_kb":24, "max_rejections":2},
   "user_text": "**Self-review**\n${output.stderr}",
   "user_preview_lines": "full"
 }

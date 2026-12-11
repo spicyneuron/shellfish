@@ -1,8 +1,8 @@
 # Components
 
-Components are executable directories that extend Shellfish. Tools let the model act, commands handle user actions, hooks supply context and workflow policy, and providers connect inference APIs.
+Components are executable directories that extend Shellfish. Tools let the model act, commands handle user actions, hooks supply context and workflow policy, providers connect inference APIs, and sandboxes enforce tool access.
 
-See [Configuration](CONFIG.md) for setup, reference lookup, and runtime settings, [Profiles](PROFILE.md) for agent composition, and [Models](MODELS.md) for inference configuration and standalone requests. Use the [bundled tools](../share/tools/), [commands](../share/commands/), [hooks](../share/hooks/), and [providers](../share/providers/) as starting points.
+See [Configuration](CONFIG.md) for setup, reference lookup, and runtime settings, [Profiles](PROFILE.md) for agent composition, and [Models](MODELS.md) for inference configuration and standalone requests. Use the [bundled tools](../share/tools/), [commands](../share/commands/), [hooks](../share/hooks/), [providers](../share/providers/), and [sandbox](../share/sandboxes/fence/) as starting points.
 
 ## Selection and execution
 
@@ -13,25 +13,34 @@ tools/TOOL/
 commands/COMMAND/
 hooks/HOOK/
 providers/PROVIDER/
+sandboxes/SANDBOX/
 ```
 
 Tools, commands, and hooks require an executable `run`. Providers supply `run` for conversations, `decide` for decisions, or both. An optional `manifest.json` or `manifest.jsonc` describes the component, with an absent manifest treated as `{}`. Each role requires its own metadata, such as a tool's description and input schema or a hook's lifecycle.
 
-Scripts run from the session working directory. Shellfish isolates their process groups and cleans up ordinary descendants on completion or cancellation. Components must finish their own subprocesses, and daemonizing is unsupported.
+Scripts normally run from the session working directory. The sandbox component controls the working directory and paths its tool sees. Shellfish isolates component process groups and cleans up ordinary descendants on completion or cancellation. Components must finish their own subprocesses, and daemonizing is unsupported.
 
-Missing or invalid active components fail session creation. Manifests are read on each invocation, so an invalid edit can fail a later run. Only selected components are active. Profiles select tools, commands, and hooks. Models select providers.
+Missing or invalid active components fail session creation, except for sandboxes. An unavailable sandbox refuses sandboxed calls without preventing the session from opening. Manifests are read on each invocation, so edits apply to later runs. Profiles select tools, commands, hooks, and the sandbox. Models select providers.
 
 ## Environment and trust
 
 Credentials follow the [environment rules](CONFIG.md#environment), including exported-variable precedence over `.env`.
 
-Commands, hooks, and providers are trusted programs running with user permissions. They inherit the process environment and receive every `.env` value. Tools receive only the `.env` names their manifest's `environment` list declares. Unsandboxed tools also inherit the process environment. Sandboxed tools start clean apart from declared and Shellfish-provided values, plus sandbox-provided settings such as network proxies.
+Commands, hooks, providers, and sandboxes are trusted programs running with user permissions. Commands, hooks, and providers inherit the process environment and receive every `.env` value. Tools receive only the `.env` names their manifest's `environment` list declares. Unsandboxed tools also inherit the process environment. Sandboxed tools start clean apart from declared and Shellfish-provided values, plus sandbox-provided settings such as network proxies.
 
 A key kept only in `.env` is invisible to tools that do not declare it. Choosing a custom hook, command, or provider gives that program access to your credentials.
 
-Tools and hooks receive the frozen profile's `config` as `SHELLFISH_CONFIG`, including when sandboxed.
+Tools, commands, hooks, and sandboxes receive their own merged settings as `SHELLFISH_CONFIG`. Declare defaults in the manifest's `config` object. A profile overrides those values by component name. Components validate the settings they consume.
 
-Tools and hooks receive `SHELLFISH_SESSION`, `SHELLFISH_EXECUTABLE`, `SHELLFISH_DIR`, and `SHELLFISH_SHARE_DIR` alongside their configuration. Hooks also receive the model and turn context. Use public `shellfish` commands to compose workflows rather than modifying transcript files directly.
+Profile `config` entries that do not name a selected component are available as `SHELLFISH_SHARED_CONFIG`. For example, the `skill` tool, `/skill`, and `skills/list` use the same shared `skills` filter.
+
+Tools, commands, and hooks receive `SHELLFISH_SESSION`, `SHELLFISH_EXECUTABLE`, `SHELLFISH_DIR`, and `SHELLFISH_SHARE_DIR` alongside their configuration. Hooks also receive the model and turn context. Use public `shellfish` commands to compose workflows rather than modifying transcript files directly.
+
+## Sandboxes
+
+A sandbox component requires an executable `run` and a manifest listing which [access rules](PROFILE.md#sandbox) it can enforce in `capabilities`. Omitted capabilities must be unavailable to the tool, not unrestricted. Shellfish handles approvals and passes resolved access to the sandbox. The sandbox handles enforcement, including how host paths map to the tool's working directory and filesystem. The sandbox gets its own `SHELLFISH_CONFIG` and passes the tool's settings from the launch request's `config` to the tool as its `SHELLFISH_CONFIG`.
+
+Optional `start` and `end` scripts bracket a sandbox session within a turn. A sandbox starts only when an authorized call needs it. Calls in the turn can share sandbox state, which is cleaned up when the turn finishes or is cancelled. Fence needs no setup or teardown. Its built-in command blocklist is an extra protection specific to that component.
 
 ## Channels
 
@@ -70,14 +79,16 @@ A tool manifest describes its model-facing interface and execution policy:
     "required": ["path"],
     "properties": {"path": {"type": "string", "minLength": 1}}
   },
-  "sandbox": true,
-  "allow_sandbox_bypass": true,
+  "sandbox": {
+    "access": {"read": ["."], "write": ["."]},
+    "bypass": true
+  },
   "environment": ["TOOL_SETTING"],
   "user_text": "**Read** ${input.path}\n${output.stdout}"
 }
 ```
 
-`description`, an object `input_schema`, and the boolean `sandbox` are required. `allow_sandbox_bypass` defaults to `false` and is valid only for sandboxed tools. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
+`description` and an object `input_schema` are required. A tool with no `sandbox` object runs with user permissions. With a `sandbox` object, it uses the selected sandbox if one is configured. Set `required: true` to refuse calls without a configured sandbox. The optional `access` object declares baseline [access rules](PROFILE.md#sandbox). Relative paths resolve from the session directory. Set `bypass: true` to let the tool request unrestricted execution for one call. Both flags default to `false` and cannot both be `true`. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
 
 Shellfish calls `run` without arguments, passing one input object on stdin with sandbox request fields removed. The tool validates input before using it. A nonzero exit is a normal tool result, not a failed turn. Tools cannot take lifecycle actions.
 

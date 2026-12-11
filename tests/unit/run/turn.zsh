@@ -60,8 +60,7 @@ print -r -- '{
   "input_schema": {"type": "object", "additionalProperties": false, "required": ["value"],
     "properties": {"value": {"type": "string"}}},
   "environment": ["TOOL_ORDER"],
-  "user_text": "Ordered ${input.value}",
-  "sandbox": false
+  "user_text": "Ordered ${input.value}"
 }' >"${tool:h}/manifest.json"
 SF_TEST_MODEL=$(jq -c --arg provider "${provider:h}" '.provider=$provider' <<<"$SF_TEST_MODEL")
 SF_TEST_PROFILE=$(jq -c --arg tool "${tool:h}" '.tools=[$tool]' <<<"$SF_TEST_PROFILE")
@@ -189,7 +188,7 @@ unset EXPORTED_SECRET
 
 # The client races review hooks. Only the turn owner persists their output.
 sf_test_frozen_profile
-SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.sandbox="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 typeset review_hook="$tmp/reviewer"
 sf_test_hook "$review_hook" '{"on":"permission_request"}' <<'ZSH'
 #!/usr/bin/env zsh
@@ -201,7 +200,7 @@ sleep "${REVIEW_DELAY:-0}"
 jq -cn --arg action "$REVIEW_ACTION" '{action:$action,reason:"review verdict"}' >&3
 ZSH
 sf_test_bind_hooks permission_request "$review_hook"
-sf_test_shell_tool '.sandbox=true | .allow_sandbox_bypass=true'
+sf_test_shell_tool '.sandbox.bypass=true'
 sf_test_session "$tmp/review-header.jsonl"
 python3 - "$ROOT" "$tmp" <<'PY'
 import json
