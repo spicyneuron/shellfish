@@ -32,6 +32,8 @@ A key kept only in `.env` is invisible to tools that do not declare it. Choosing
 
 Tools, commands, hooks, and sandboxes receive their own merged settings as `SHELLFISH_CONFIG`. Declare defaults in the manifest's `config` object. A profile overrides those values by component name. Components validate the settings they consume.
 
+Profile `config` entries that do not name a selected component are available as `SHELLFISH_SHARED_CONFIG`. For example, the `skill` tool, `/skill`, and `skills/list` use the same shared `skills` filter.
+
 Tools, commands, and hooks receive `SHELLFISH_SESSION`, `SHELLFISH_EXECUTABLE`, `SHELLFISH_DIR`, and `SHELLFISH_SHARE_DIR` alongside their configuration. Hooks also receive the model and turn context. Use public `shellfish` commands to compose workflows rather than modifying transcript files directly.
 
 ## Sandboxes

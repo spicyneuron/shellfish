@@ -77,6 +77,7 @@ sf_run_command() {
     sf_run_component_execute "$state/capture" "${cwd:A}" "$state/input" "$plan[capture]" \
       "$SF_RUN[max_content]" sf_run_command_line env "${SF_ENVIRONMENT_VALUES[@]}" \
       "SHELLFISH_SESSION=$session" "SHELLFISH_CONFIG=$plan[config]" \
+      "SHELLFISH_SHARED_CONFIG=$SF_RUN[shared_config]" \
       "SHELLFISH_COMMAND_STATE=$state" "SHELLFISH_COMMANDS=$plan[catalog]" \
       "SHELLFISH_EXECUTABLE=$SF_ENTRY" "SHELLFISH_SHARE_DIR=$SF_SHARE" "SHELLFISH_DIR=$config" \
       "SHELLFISH_MAX_CAPTURE_KB=$(( plan[capture] / 1024 ))" \

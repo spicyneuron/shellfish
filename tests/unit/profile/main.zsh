@@ -545,11 +545,14 @@ print -r -- '{"on":"session_start"}' >"$catalog/hooks/start/manifest.json"
 print -r -- '{"on":"stop"}' >"$catalog/hooks/stop/manifest.json"
 profile=$(jq -cn --arg root "$catalog" '
   {tools:["beta","alpha"],commands:["back","go"],hooks:["stop","start"]} |
-  with_entries(.key as $kind | .value |= map($root + "/" + $kind + "/" + .))
+  with_entries(.key as $kind | .value |= map($root + "/" + $kind + "/" + .)) |
+  . + {sandbox:($root + "/fence"), config:{go:{value:true}, start:{value:true},
+    fence:{value:true}, skills:["code-review"]}}
 ')
 sf_profile_components "$profile"
 jq -e --arg root "$catalog" '
-  keys == ["commands","hooks","tools"] and
+  keys == ["commands","hooks","shared_config","tools"] and
+  .shared_config == {skills:["code-review"]} and
   (.tools | map(.name)) == ["beta","alpha"] and
   (.commands | map(.name)) == ["back","forward"] and
   .commands[1].command == $root + "/commands/go/run" and
@@ -580,7 +583,7 @@ chmod -x "$catalog/commands/go/run"
 sf_profile_components "$profile" && fail 'catalog accepted a nonexecutable command'
 [[ $SF_ERROR == "invalid commands reference: $catalog/commands/go" ]]
 sf_profile_components '{"tools":[],"commands":[],"hooks":[]}'
-jq -e '. == {tools:[],commands:[],hooks:[]}' <<<"$REPLY" >/dev/null ||
+jq -e '. == {tools:[],commands:[],hooks:[],shared_config:{}}' <<<"$REPLY" >/dev/null ||
   fail 'empty component lists left catalog entries'
 
 # Environment values load from the config directory's .env: selected names, or

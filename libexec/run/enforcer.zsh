@@ -30,7 +30,8 @@ sf_run_sandbox_phase() {
   capture=$REPLY
   {
     sf_process_run "$capture" "$sandbox_state" /dev/null "$SF_RUN[max_capture]" 0 : \
-      env "SHELLFISH_CONFIG=$SF_RUN[sandbox_config]" "$script" "$sandbox_state" "$SF_RUN[cwd]" || return
+      env "SHELLFISH_CONFIG=$SF_RUN[sandbox_config]" "SHELLFISH_SHARED_CONFIG=$SF_RUN[shared_config]" \
+      "$script" "$sandbox_state" "$SF_RUN[cwd]" || return
     result=( "${reply[@]}" )
     (( ! result[interrupted] )) || return $result[interrupted]
     if (( result[exit_code] )); then

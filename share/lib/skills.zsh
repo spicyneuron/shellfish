@@ -74,21 +74,17 @@ sf_skills_discover() {
   emulate -L zsh
   setopt extended_glob
   local config_dir=${1-} project_dir=${2:-$PWD} include_disabled=${3:-false} selection
-  local root canonical directory file name description disabled header='{}'
+  local root canonical directory file name description disabled
   local -a roots discovered allowed
   local -A seen_roots seen_names
-  if [[ -n $SHELLFISH_SESSION ]]; then
-    IFS= read -r header <"$SHELLFISH_SESSION" || return 1
-  fi
   selection=$(jq -r '
-    .profile.config // {} |
     if has("skills") then
       .skills |
       if type == "array" and all(.[];
         type == "string" and length <= 64 and test("^[a-z0-9]+(-[a-z0-9]+)*\\z"))
       then .[] else error("config.skills must be an array of skill names") end
     else "*" end
-  ' <<<"$header") || return 1
+  ' <<<"${SHELLFISH_SHARED_CONFIG:-{\}}") || return 1
   allowed=( ${(f)selection} )
   roots=( "$project_dir/.agents/skills" )
   if [[ -n $config_dir ]]; then

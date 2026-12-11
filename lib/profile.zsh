@@ -199,7 +199,11 @@ sf_profile_components() {
         end]) |
     ([.commands[] | .name, .manifest.aliases[]?] |
       group_by(.) | map(select(length > 1))[0][0]) as $name |
-    if $name == null then . else error("duplicate command name: /" + $name) end
+    if $name == null then . else error("duplicate command name: /" + $name) end |
+    [$profile | ("tools", "commands", "hooks", "sandbox") as $kind |
+      .[$kind] | if $kind == "sandbox" then strings else .[] end |
+      [config_name($kind)]] as $owned |
+    .shared_config = ($profile.config // {} | delpaths($owned))
   ' 2>&1) || {
     sf_profile_validation_error "$projection" 'cannot read components'
     return

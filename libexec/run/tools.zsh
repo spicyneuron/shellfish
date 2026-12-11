@@ -71,6 +71,7 @@ sf_run_tool_execute() {
     "LANG=${LANG:-C}" "SHELLFISH_DIR=$config_dir"
     "SHELLFISH_MAX_CAPTURE_KB=$(( max_capture / 1024 ))" "SHELLFISH_MAX_CONTENT_KB=$(( max_content / 1024 ))"
     "SHELLFISH_SESSION=$session"
+    "SHELLFISH_SHARED_CONFIG=$SF_RUN[shared_config]"
     "SHELLFISH_EXECUTABLE=$SF_ENTRY" "SHELLFISH_SHARE_DIR=$SF_SHARE"
   )
   [[ -z ${LC_ALL-} ]] || arguments+=( "LC_ALL=$LC_ALL" )

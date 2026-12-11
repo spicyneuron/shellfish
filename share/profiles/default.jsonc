@@ -19,9 +19,9 @@
     "shell",
     "search_web",
     "fetch_url",
-    "skill"
+    "skill",
     // Delegate tasks to subagents.
-  //   "subagent",
+    // "subagent",
   ],
 
   // Commands typed as /NAME, which run instead of submitting the prompt.

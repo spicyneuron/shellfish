@@ -121,6 +121,7 @@ sf_run_hooks() {
   environment=(
     "${SF_ENVIRONMENT_VALUES[@]}"
     "SHELLFISH_SESSION=$session"
+    "SHELLFISH_SHARED_CONFIG=$SF_RUN[shared_config]"
     "SHELLFISH_MODEL=$plan[1]"
     "SHELLFISH_EXECUTABLE=$SF_ENTRY"
     "SHELLFISH_MODE=${SHELLFISH_MODE-}"
