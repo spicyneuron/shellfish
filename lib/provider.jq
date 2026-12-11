@@ -12,6 +12,8 @@ def model_tools($profile; $tools):
     {name,description:($manifest.description +
       if $sandboxed
       then "\n\nThis tool runs under its sandbox policy."
+      elif $manifest.sandbox == "required"
+      then "\n\nThis tool cannot run without a configured sandbox."
       else "" end),
      input_schema:($manifest.input_schema |
        if $sandboxed then
@@ -24,7 +26,9 @@ def model_tools($profile; $tools):
                {unrestricted:{type:"boolean",description:"Run outside the sandbox for this call only. Use only when listing access cannot help, with every list empty."}}
              else {} end +
              {reason:{type:"string",description:"Why this call needs the access."}}),
-           description:"Omit for normal sandboxed execution. Request only the access this call needs. The user may keep listed access for the session. Grants do not override deny rules. Do not repeat a denied request or ask again for access already granted."}
+           description:("Omit for normal sandboxed execution. Request only the access this call needs. The user may keep listed access for the session. Grants do not override deny rules. Do not ask again for access already granted. " +
+             "<sandbox_notice> blocks are harness feedback, not tool output. An access denial does not necessarily mean the operation failed. " +
+             "If a request is denied, try a method more clearly authorized by the user or ask the user. Do not repeat the same request.")}
        else . end)}];
 
 def provider_request($model; $system; $messages; $tools):

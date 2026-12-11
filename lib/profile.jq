@@ -106,10 +106,10 @@ def tool_manifest:
     ((.required // []) | index("request_sandbox_access") == null)) and
   ((.environment // []) | type == "array" and length == (unique | length) and
     all(.[]; type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$"))) and
-  (.sandbox | type == "boolean") and
+  (.sandbox | IN(false, true, "required")) and
   ((has("sandbox_access") | not) or (.sandbox and (.sandbox_access | sandbox_rules))) and
   ((.allow_sandbox_bypass // false) | type == "boolean") and
-  (if (.allow_sandbox_bypass // false) then .sandbox else true end);
+  (if (.allow_sandbox_bypass // false) then .sandbox == true else true end);
 
 # $path starts with a label, such as "profile work", followed by the field path.
 def config_error($path; $message):

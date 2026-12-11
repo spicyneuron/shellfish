@@ -51,7 +51,7 @@ Keep credentials out of `config`. Settings live under a component's name, such a
 
 ## Sandbox
 
-Tool sandboxing is off by default. Without a selected [sandbox component](COMPONENTS.md#sandboxes), tools run with your permissions and do not ask for sandbox access.
+Tool sandboxing is off by default. Without a selected [sandbox component](COMPONENTS.md#sandboxes), tools run with your permissions and do not ask for sandbox access. Tools that require a sandbox, such as the shell in the readonly profile, refuse calls instead.
 
 To opt in, install [`fence`](https://github.com/fencesandbox/fence) on `PATH` and set `"sandbox": {"component": "fence"}` in your profile, or run `shellfish --sandbox '{"component":"fence"}'` for one session. This applies to tools that declare sandboxing in their manifests. No tool changes are needed.
 

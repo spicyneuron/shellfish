@@ -237,6 +237,9 @@ sf_run_turn() {
             elif [[ -z $SF_TOOL_PLAN[executable] ]]; then
               sf_run_tool_refused "tool is not allowed: $name" 127
               outcome=$REPLY
+            elif [[ $SF_TOOL_PLAN[sandbox_required] == true && $SF_TOOL_PLAN[sandbox] == false ]]; then
+              sf_run_tool_refused "tool requires a sandbox: $name (no sandbox configured)" 126
+              outcome=$REPLY
             elif [[ $SF_TOOL_PLAN[sandbox] == true ]] && ! sf_run_sandbox_check; then
               sf_run_tool_refused "$SF_ERROR" 126
               outcome=$REPLY

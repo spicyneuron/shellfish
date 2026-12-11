@@ -177,7 +177,8 @@ done
 
 for manifest in '.render = {}' '.user_text = "${output.unknown}"' \
     '.user_text = "${input.missing}"' '.sandbox_access.pty=null' \
-    '.sandbox_access.replace=true' '.sandbox=false | del(.allow_sandbox_bypass)'; do
+    '.sandbox_access.replace=true' '.sandbox=false | del(.allow_sandbox_bypass)' \
+    '.sandbox="optional"' '.sandbox="required"'; do
   if jq -c "$manifest" <<<"$valid_manifest" |
       schema_eval 'tool_manifest' >/dev/null 2>&1; then
     fail "tool manifest was accepted: $manifest"

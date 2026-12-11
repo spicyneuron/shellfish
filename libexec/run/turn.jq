@@ -83,7 +83,8 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
    environment:(($tool.manifest.environment // []) | join(" ")),
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,
-   sandbox:$sandboxable};
+   sandbox:$sandboxable,
+   sandbox_required:($manifest.sandbox == "required")};
 
 def tool_refusal($reason; $exit_code):
   {output:{stdout:$reason,stderr:$reason,exit_code:$exit_code},ran:false};
