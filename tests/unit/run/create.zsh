@@ -33,6 +33,18 @@ zsh -f "$entry" run --session-create --session-out "$explicit" ||
   fail 'run ignored --session-out'
 jq -es 'length == 1' "$explicit" >/dev/null || fail 'create did not populate --session-out'
 
+# The bundled profile runs tools as the user and offers no access request.
+typeset starter="$tmp/starter.jsonl" marker="$tmp/host-marker"
+(builtin cd -- "$HOME/work" &&
+  "$entry" run --jsonl --session-create --session-out "$starter" -p @profiles/default.jsonc) >/dev/null
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND="touch ${(q)marker}" \
+  SF_TEST_PROVIDER_REQUEST="$tmp/starter-request.json" sf_test_run 'create marker' "$starter" >/dev/null
+[[ -f $marker ]] || fail 'starter tool did not write outside the session directory'
+jq -e '(.system | contains("request_sandbox_access") | not) and
+  (.tools | any(.name == "shell") and
+    all(.[]; .input_schema.properties | has("request_sandbox_access") | not))' \
+  "$tmp/starter-request.json" >/dev/null || fail 'starter provider request advertised sandbox access'
+
 # Freeze forwarded sandbox grants.
 typeset granted="$tmp/granted.jsonl"
 zsh -f "$entry" run --session-create --session-out "$granted" \

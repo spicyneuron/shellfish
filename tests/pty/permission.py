@@ -8,6 +8,7 @@ from pathlib import Path
 
 from _session import Session, run
 
+FENCE = ["--sandbox", '{"component":"fence"}']
 
 HOLD_PERMISSION_HOOK = r"""#!/usr/bin/env zsh
 (( $# == 0 )) || exit 1
@@ -18,7 +19,7 @@ while [[ ! -e ${SHELLFISH_SESSION:h}/permission-release ]]; do sleep 0.02; done
 
 def test_sandbox_updates_in_place():
     with tempfile.TemporaryDirectory() as grant:
-        session = Session(commands=["sandbox"])
+        session = Session(commands=["sandbox"], args=FENCE)
 
         try:
             path, _ = session.wait_session_records(1)
@@ -54,6 +55,7 @@ def test_sandbox_updates_in_place():
 def test_permission_decision_restores_draft():
     session = Session(
         explicit_session=True,
+        args=FENCE,
         hooks={"hold_permission": HOLD_PERMISSION_HOOK},
         env={
             "SF_TEST_PROVIDER_TOOL_CALL": "1",
@@ -108,6 +110,7 @@ print -r -u3 -- '{"action":"approve","reason":"ok"}'
 '''
         session = Session(
             explicit_session=True,
+            args=FENCE,
             hooks={"review": review},
             env={
                 "SF_TEST_PROVIDER_TOOL_CALL": "1",
@@ -150,6 +153,7 @@ def test_permission_grant_for_session():
     grant = {"request_sandbox_access": {"read": [granted], "reason": "read the fixture"}}
     session = Session(
         explicit_session=True,
+        args=FENCE,
         env={
             "SF_TEST_PROVIDER_TOOL_CALL": "1",
             "SF_TEST_PROVIDER_TOOL_EXTRA": json.dumps(grant),
@@ -182,6 +186,7 @@ def test_permission_stop_cancels_pending_tools():
     for key in (b"\x03", b"s"):
         session = Session(
             explicit_session=True,
+            args=FENCE,
             env={
                 "SF_TEST_PROVIDER_TOOL_CALL": "1",
                 "SF_TEST_PROVIDER_TOOL_BYPASS": "true",

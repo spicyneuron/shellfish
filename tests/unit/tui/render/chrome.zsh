@@ -30,7 +30,7 @@ sf_tui_transcript 79 20 || fail 'rendering the transcript failed'
 sf_tui_reset
 sf_tui_action details '' '' '' '' '' '' || fail 'cannot present empty session details'
 sf_tui_transcript 79 20 || fail 'rendering the transcript failed'
-[[ $SF_TUI_VIEWPORT_TEXT == *'Sandbox: disabled'* ]] ||
+[[ $SF_TUI_VIEWPORT_TEXT == *'Sandbox: not configured'* ]] ||
   fail "disabled sandbox was not rendered: $SF_TUI_VIEWPORT_TEXT"
 sf_tui_reset
 COLUMNS=40

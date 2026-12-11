@@ -7,7 +7,7 @@ mkdir "$tmp/host-temp"
 export TMPDIR="$tmp/host-temp" TMPPREFIX="$tmp/manifest-prefix"
 sf_test_frozen_profile
 typeset session stream="$tmp/stream"
-SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 typeset env_command='print -rn -- "${DECLARED-unset} ${UNDECLARED-unset} ${EXPORTED-unset} ${SHELLFISH_SHARE_DIR-unset}"'
 mkdir -p "$SHELLFISH_DIR"
 print -rl -- DECLARED=declared-file UNDECLARED=undeclared-file >"$SHELLFISH_DIR/.env"
@@ -15,7 +15,6 @@ export EXPORTED=exported
 
 # A sandboxed tool needs fence on PATH when it runs. ZDOTDIR keeps a user's
 # .zshenv from restoring PATH.
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
 typeset no_fence="$tmp/no-fence"
 mkdir "$no_fence"
 ln -s "$commands[jq]" "$commands[zsh]" "$no_fence/"

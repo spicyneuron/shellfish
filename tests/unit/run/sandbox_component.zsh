@@ -49,7 +49,7 @@ printf '%s' "$1" >"${0%/*}/state-path"
 SH
 chmod +x "$backend"/{start,run,end}
 
-SF_TEST_PROFILE=$(jq -c --arg component "$backend" '.sandbox |= (.enabled=true | .component=$component)' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c --arg component "$backend" '.sandbox.component=$component' <<<"$SF_TEST_PROFILE")
 baseline=$SF_TEST_PROFILE
 new_session() {
   ( builtin cd -- "$host_cwd"; sf_test_session "$session" )

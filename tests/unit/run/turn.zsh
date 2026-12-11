@@ -189,7 +189,7 @@ unset EXPORTED_SECRET
 
 # The client races review hooks. Only the turn owner persists their output.
 sf_test_frozen_profile
-SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 typeset review_hook="$tmp/reviewer"
 sf_test_hook "$review_hook" '{"on":"permission_request"}' <<'ZSH'
 #!/usr/bin/env zsh

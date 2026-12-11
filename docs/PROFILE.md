@@ -37,7 +37,7 @@ Sandbox settings live directly in the profile. Profiles do not inherit from each
 List options repeat and append to the selected profile for one session. Repeated `system`, `tools`, `commands`, and `hooks` references collapse to the first.
 
 ```sh
-shellfish --sandbox '{"tools":{"shell":{"write":["./build"]}}}'
+shellfish --sandbox '{"component":"fence","tools":{"shell":{"write":["./build"]}}}'
 shellfish --system ./review.md -t shell_readonly                   # Add a prompt and a tool
 ```
 
@@ -51,7 +51,9 @@ Keep credentials out of `config`. Settings live under a component's name, such a
 
 ## Sandbox
 
-A tool is sandboxed only when both its manifest and the session enable sandboxing. Otherwise it runs with user permissions. Shellfish decides what each tool may access. The selected [sandbox component](COMPONENTS.md#sandboxes) enforces those rules. The bundled Fence component requires [`fence`](https://github.com/fencesandbox/fence) on `PATH`.
+Tool sandboxing is off by default. Without a selected [sandbox component](COMPONENTS.md#sandboxes), tools run with your permissions and do not ask for sandbox access.
+
+To opt in, install [`fence`](https://github.com/fencesandbox/fence) on `PATH` and set `"sandbox": {"component": "fence"}` in your profile, or run `shellfish --sandbox '{"component":"fence"}'` for one session. This applies to tools that declare sandboxing in their manifests. No tool changes are needed.
 
 A tool declares its baseline in its manifest. The profile can adjust it for the session:
 
@@ -71,8 +73,7 @@ A tool declares its baseline in its manifest. The profile can adjust it for the 
 
 | Field | Meaning |
 | --- | --- |
-| `component` | A sandbox reference. Defaults to `default`, which names Fence in the bundled configuration |
-| `enabled` | Defaults to `true`. Set `false` to run every tool with user permissions |
+| `component` | The sandbox component to enforce access rules. Omit to leave sandboxing off |
 | `user_approval_timeout` | Seconds to wait for user approval of a sandbox request, default `120` |
 | `tools.NAME` | Access rules for a selected sandboxed tool. No wildcard tool names |
 | `tools.NAME.replace` | Set `true` to drop the tool's baseline and Shellfish's shared deny rules for that tool |
@@ -112,12 +113,12 @@ The user can approve specific access for the rest of the session, which adds it 
 
 The bundled default profile supplies the agent below. See [Setup](CONFIG.md#setup) to install editable starter configuration.
 
-Both starter profiles enable sandboxing with no extra grants. The default profile includes commented examples for enabling subagents and model-reviewed sandbox access requests.
+Neither starter profile selects a sandbox. The default profile includes commented examples for enabling Fence, subagents, and model-reviewed sandbox access requests.
 
 | Profile | Selects |
 | --- | --- |
-| [`default`](../share/profiles/default.jsonc) | Bundled `general.md`, `tools.md`, and `sandbox.md`, the tools below, and the bundled commands and hooks |
-| [`readonly`](../share/template/profiles/readonly.jsonc) | Its editable `readonly.md` and bundled `tools.md` and `sandbox.md`, read-only file and shell tools, and a smaller hook list |
+| [`default`](../share/profiles/default.jsonc) | Bundled `general.md` and `tools.md`, the tools below, and the bundled commands and hooks |
+| [`readonly`](../share/template/profiles/readonly.jsonc) | Its editable `readonly.md` and bundled `tools.md`, read-only file and shell tools, and a smaller hook list |
 
 | Tool | Role |
 | --- | --- |
@@ -139,7 +140,7 @@ The default profile's `session_start` hooks record context once:
 | `git/environment` | Branch or commit, recent commits, and working-tree summary |
 | `project/instructions` | `AGENTS.md`, falling back to `CLAUDE.md` |
 | `skills/list` | Skills the `skill` tool can load |
-| `sandbox/grants` | Initial per-tool read, write, and domain grants, or a notice that sandboxing is disabled |
+| `sandbox/grants` | Initial per-tool read, write, and domain grants when a sandbox is configured |
 
 The bundled commands are selected by the profile:
 

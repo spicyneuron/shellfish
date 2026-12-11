@@ -78,7 +78,7 @@ jq -e '.tools[0].description | startswith("edited after creation")' \
 sf_test_shell_tool '.environment=["TMPPREFIX"]'
 
 # A tool that opts out runs normally even when session sandboxing is enabled.
-SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 sf_test_shell_tool '.sandbox=false | .allow_sandbox_bypass=false | del(.sandbox_access)'
 typeset opted_out_session="$tmp/opted-out.jsonl" opted_out_stream="$tmp/opted-out.stream"
 sf_test_session "$opted_out_session"
@@ -192,7 +192,7 @@ print -rn -- 'review context'
 print -rn -u2 -- 'review display'
 ZSH
 export PERMISSION_INPUT=$permission_input
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 sf_test_bind_hooks permission_request "$permission"
 session="$tmp/permission-approve.jsonl"
 sf_test_session "$session"
@@ -228,12 +228,12 @@ jq -eRn '
 # The core handles ineligible requests without consulting permission hooks.
 typeset permission_profile=$SF_TEST_PROFILE gate reason flag
 integer gate_status
-for gate in sandbox-disabled unsupported no-reason reason-only blank-unrequested; do
+for gate in no-sandbox unsupported no-reason reason-only blank-unrequested; do
   SF_TEST_PROFILE=$permission_profile
   sf_test_shell_tool '.environment=["TMPPREFIX"]'
   reason='Required by the test fixture' flag=true
   case $gate in
-    sandbox-disabled) SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=false' <<<"$SF_TEST_PROFILE") ;;
+    no-sandbox) SF_TEST_PROFILE=$(jq -c 'del(.sandbox.component)' <<<"$SF_TEST_PROFILE") ;;
     unsupported) sf_test_shell_tool '.allow_sandbox_bypass=false' ;;
     no-reason) reason='' ;;
     reason-only) flag=false ;;
@@ -253,7 +253,7 @@ for gate in sandbox-disabled unsupported no-reason reason-only blank-unrequested
     (.type != "hook_result" or .lifecycle != "permission_request"))' <"$stream" >/dev/null ||
     fail "permission was requested for $gate"
   case $gate in
-    sandbox-disabled)
+    no-sandbox)
       (( gate_status == 0 )) || fail 'disabled sandbox bypass failed the turn'
       jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
         [[0,"unreviewed\nexit 0"]]' "$session" >/dev/null ||
@@ -394,7 +394,7 @@ cat >/dev/null
 exit 4
 ZSH
 typeset pre_profile=$SF_TEST_PROFILE
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.enabled=false' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.sandbox.component)' <<<"$SF_TEST_PROFILE")
 sf_test_bind_hooks pre_tool_use "$pre_fail"
 session="$tmp/pre-failure.jsonl"
 sf_test_session "$session"
@@ -420,7 +420,7 @@ cat >/dev/null
 print -r -u3 -- '{"state_update":[{"name":"post/failure","value":true}]}'
 exit 3
 ZSH
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.enabled=false' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.sandbox.component)' <<<"$SF_TEST_PROFILE")
 sf_test_bind_hooks post_tool_use "$post_fail"
 session="$tmp/post-failure.jsonl"
 sf_test_session "$session"

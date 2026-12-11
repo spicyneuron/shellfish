@@ -217,7 +217,7 @@ usage | 75 ↑ 20% ⦿ 5 ↓ 38% of 200 ◔ |' "$REPLY"
 
 # The header also describes its components and sandbox by name.
 typeset equipped=$(jq -c '.profile += {tools:["@tools/read_file","/x/tools/shell"],
-  hooks:["@hooks/project/environment"],sandbox:{component:"@sandboxes/example",enabled:true,tools:{
+  hooks:["@hooks/project/environment"],sandbox:{component:"@sandboxes/example",tools:{
     read_file:{read:["~/a"],write:[],domains:[]},
     shell:{read:["~/b"],write:["~/c"],domains:["github.com"]}}}}' \
   <<<"$header")

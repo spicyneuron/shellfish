@@ -47,9 +47,10 @@ def add_sandbox_grants($grants):
   sandbox_overlay($grants // {} | with_entries(select(.value != [])));
 
 def sandbox_view($profile; $tools; $grants):
-  {enabled:$profile.sandbox.enabled, grants:$grants, tools:(
+  if $profile.sandbox.component then {grants:$grants, tools:(
     reduce ($tools[] | select(.manifest.sandbox) | .name) as $name ({};
-      .[$name] = ($profile.sandbox.tools[$name] // {} | add_sandbox_grants($grants[$name]))))};
+      .[$name] = ($profile.sandbox.tools[$name] // {} | add_sandbox_grants($grants[$name]))))}
+  else null end;
 
 def selected_tool($tools; $name):
   first($tools[] | select(.name == $name)) // null;
@@ -60,7 +61,7 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
   ($tool.manifest // {}) as $manifest |
   # Hooks and the tool see the operation without the model's access request.
   ($input | del(.request_sandbox_access)) as $operation |
-  ($profile.sandbox.enabled and ($manifest.sandbox // false)) as $sandboxable |
+  ($profile.sandbox.component and ($manifest.sandbox // false)) as $sandboxable |
   (if $tool == null or ($sandboxable | not) then {status:"none"}
    else $input.request_sandbox_access |
      requested_access($manifest.allow_sandbox_bypass // false) |

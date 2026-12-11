@@ -1,6 +1,5 @@
 # Keep an unavailable sandbox in the catalog so only sandboxed calls fail.
 sf_run_sandbox_load() {
-  SF_RUN[sandbox_directory]=$(jq -r '.sandbox.component' <<<"$1") || return
   SF_RUN[sandbox_error]=''
   SF_RUN[sandbox_capabilities]='[]'
   if sf_profile_sandbox "$SF_RUN[sandbox_directory]"; then

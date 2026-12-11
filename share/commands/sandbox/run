@@ -11,6 +11,10 @@ body=$(cat)
 body=${body##[[:space:]]#}
 body=${body%%[[:space:]]#}
 view="$SHELLFISH_COMMAND_STATE/sandbox.json"
+if ! jq -e '.' "$view" >/dev/null; then
+  print -u2 -r -- 'Sandbox: not configured'
+  exit 0
+fi
 tool=${body%%[[:space:]]*}
 
 if [[ $tool == [+-]* ]]; then
@@ -26,7 +30,7 @@ if [[ $body == "$tool" ]]; then
   jq -r --arg tool "$tool" '
     [.tools | to_entries[] | select(($tool == "" or .key == $tool) and .value != {}) |
       .key + ":", (.value | tojson | "  " + .)] as $lines |
-    "Sandbox: " + (if .enabled then "enabled" else "disabled" end),
+    "Sandbox: enabled",
     "Profile access and session grants:",
     (if $lines == [] then "  (none)" else $lines[] end)
   ' "$view" >&2
@@ -57,10 +61,6 @@ label=${access%s}
   exit 0
 }
 
-jq -e '.enabled' "$view" >/dev/null || {
-  print -u2 -r -- 'session sandbox is disabled'
-  exit 0
-}
 grants=$(jq -ce --arg tool "$tool" '.grants[$tool] // {read:[],write:[],domains:[]}' "$view") || exit 1
 
 # Additions can't duplicate an effective grant. Removals only affect additions.

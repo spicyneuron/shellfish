@@ -77,11 +77,13 @@ valid_header=$(jq -cn '
       commands: ["@commands/help"],
       hooks: ["/bin/hook", "@hooks/stop"],
       config: {example:["./literal", null, false]},
-      sandbox: {component:"@sandboxes/fence", enabled: true, tools: {shell:{read:["~/cache"],write:[],domains:["*.example.com"]}}}
+      sandbox: {component:"@sandboxes/fence", tools: {shell:{read:["~/cache"],write:[],domains:["*.example.com"]}}}
     }
   }
 ')
 print -r -- "$valid_header" | schema_eval 'canonical_session_header' >/dev/null
+print -r -- "$valid_header" | jq -c 'del(.profile.sandbox.component)' |
+  schema_eval 'canonical_session_header' >/dev/null
 print -r -- "$valid_header" | jq -c 'del(.profile.config)' |
   schema_eval 'canonical_session_header' >/dev/null
 print -r -- "$valid_header" | jq -c 'del(.model.config)' |
@@ -99,7 +101,7 @@ for patch in '.extra=true' '.profile.extra=true' '.profile.env={}' \
     '.model.context_window=0' 'del(.model)' '.profile.model=.model' '.profile.hooks={}' \
     '.profile.hooks=[{command:"/bin/hook"}]' '.profile.system=["@system/general.md"]' \
     '.profile.system=[{text:1}]' '.profile.sandbox=true' '.profile.sandbox.extra=1' \
-    '.profile.sandbox.component="fence"' 'del(.profile.sandbox.component)' \
+    '.profile.sandbox.component="fence"' '.profile.sandbox.component=null' \
     '.profile.tools=["shell"]' '.profile.tools=["/a/shell","/b/shell"]' \
     '.model.provider="./openai_chat"' '.profile.system=[{text:""}]' '.profile.system+=[{text:"two"}]' \
     '.profile.sandbox.tools.shell.read=[3]' \

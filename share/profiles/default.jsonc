@@ -9,7 +9,7 @@
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
 
   // Files under system/ concatenated into the system prompt.
-  "system": ["general.md", "tools.md", "sandbox.md"],
+  "system": ["general.md", "tools.md"],
 
   // Tools available to the model.
   "tools": [
@@ -65,12 +65,8 @@
   // },
 
   "sandbox": {
-    // Setting false runs every tool with user permissions.
-    "enabled": true,
-    // Pick the sandbox component under sandboxes/.
-    "component": "fence",
-    // Seconds to wait for user approval of a sandbox access request.
-    "user_approval_timeout": 120,
+    // Uncomment to sandbox tools that declare sandbox access.
+    // "component": "fence",
     // Access rules keyed by selected tool name. Lists extend the tool baseline.
     // Grants apply only to the named tool. Existing deny rules still win.
     // Paths starting with ./ or ../ are relative to this profile's directory.

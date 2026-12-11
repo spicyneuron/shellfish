@@ -101,13 +101,16 @@ sf_run_components() {
     include "lib/fields";
     ($components | to_entries[] | entry(.key; .value | tojson)),
     entry("config"; $profile.config // {} | tojson),
+    entry("sandbox_directory"; $profile.sandbox.component // ""),
     entry("lifecycles"; $components |
       [.hooks[].manifest.on] |
       unique | join(" ")),
     ("ok" | field)
   ' || { sf_fail 'cannot prepare components'; return; }
   SF_RUN+=( "${reply[@]}" )
-  sf_run_sandbox_load "$profile"
+  if [[ -n $SF_RUN[sandbox_directory] ]]; then
+    sf_run_sandbox_load
+  fi
 }
 
 sf_run_inspect() {

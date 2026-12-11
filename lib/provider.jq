@@ -8,11 +8,11 @@ def provider_envelope($model):
 def model_tools($profile; $tools):
   [$tools[] |
     .manifest as $manifest |
-    ($profile.sandbox.enabled and $manifest.sandbox) as $sandboxed |
+    ($profile.sandbox.component and $manifest.sandbox) as $sandboxed |
     {name,description:($manifest.description +
       if $sandboxed
-      then "\n\nThis tool runs under its package sandbox policy."
-      else "\n\nSandboxing is disabled; this tool runs with the current user permissions." end),
+      then "\n\nThis tool runs under its sandbox policy."
+      else "" end),
      input_schema:($manifest.input_schema |
        if $sandboxed then
          .properties.request_sandbox_access={type:"object",additionalProperties:false,
@@ -21,10 +21,10 @@ def model_tools($profile; $tools):
              write:{type:"array",items:{type:"string"},description:"Directories to read and write."},
              domains:{type:"array",items:{type:"string"},description:"Hostnames or *.hostname patterns to reach."}} +
              if $manifest.allow_sandbox_bypass // false then
-               {unrestricted:{type:"boolean",description:"Run this call outside the sandbox. Only when listing access cannot help, with every list empty."}}
+               {unrestricted:{type:"boolean",description:"Run outside the sandbox for this call only. Use only when listing access cannot help, with every list empty."}}
              else {} end +
              {reason:{type:"string",description:"Why this call needs the access."}}),
-           description:"For normal sandboxed execution, omit request_sandbox_access or pass {}. Only request approval when this call needs access the sandbox blocks. Name exactly what this call needs. The user may keep listed access for the rest of the session."}
+           description:"Omit for normal sandboxed execution. Request only the access this call needs. The user may keep listed access for the session. Grants do not override deny rules. Do not repeat a denied request or ask again for access already granted."}
        else . end)}];
 
 def provider_request($model; $system; $messages; $tools):

@@ -242,7 +242,7 @@ sf_profile_resolve() {
       config_relative("profile"; $cwd)) as $extra |
     $profile | config_profile(["profile " + $name]) | config_relative("profile"; $dir) |
     reduce ("system", "tools", "commands", "hooks") as $field (.; .[$field] += $extra[$field]) |
-    .sandbox = ({enabled:true} + sandbox_merge([.sandbox, $extra.sandbox])) |
+    .sandbox = sandbox_merge([.sandbox, $extra.sandbox]) |
     .model = (if $extra.model == [] then ["default"] else $extra.model end) |
     reduce ("system", "tools", "commands", "hooks") as $field (.;
       .[$field] |= reduce .[] as $item ([]; if index([$item]) then . else . + [$item] end)) |
@@ -264,7 +264,7 @@ sf_profile_resolve() {
       include "lib/profile";
       {profile:($profile | del(.model)), model:$model} |
       entry("config"; tojson),
-      entry("sandbox"; .profile.sandbox.component // "default"),
+      entry("sandbox"; .profile.sandbox.component // ""),
       entry("references"; [.profile | (.tools[] | ["tools", .]),
         (.commands[] | ["commands", .]), (.hooks[] | ["hooks", .]),
         (.system[] | strings | ["system", .])] |
@@ -277,9 +277,12 @@ sf_profile_resolve() {
   decoded=( "${reply[@]}" )
   config=$decoded[config]
   # Freeze the selected path even when its component is not installed.
-  sf_profile_lookup "$config_dir" sandboxes "$decoded[sandbox]" || [[ -n $REPLY ]] ||
-    { sf_fail "invalid sandbox reference: $decoded[sandbox]"; return; }
-  local sandbox=$REPLY
+  local sandbox=''
+  if [[ -n $decoded[sandbox] ]]; then
+    sf_profile_lookup "$config_dir" sandboxes "$decoded[sandbox]" || [[ -n $REPLY ]] ||
+      { sf_fail "invalid sandbox reference: $decoded[sandbox]"; return; }
+    sandbox=$REPLY
+  fi
   references=( ${(f)decoded[references]} )
 
   {
@@ -325,7 +328,7 @@ sf_profile_resolve() {
         .profile.tools |= map($paths["tools " + .]) |
         .profile.commands |= map($paths["commands " + .]) |
         .profile.hooks |= map($paths["hooks " + .]) |
-        .profile.sandbox.component = $sandbox |
+        if $sandbox != "" then .profile.sandbox.component = $sandbox else . end |
         ((.profile.sandbox.tools | keys) - [.profile.tools[] | split("/") | last]) as $unknown |
         if $unknown != [] then error("sandbox grants name an unselected tool: " + $unknown[0])
         else . end |

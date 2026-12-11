@@ -13,7 +13,7 @@ child="$tmp/.subagent-$id.jsonl"
 [[ -f $child ]] || fail 'hidden child was not created'
 assert_canonical_session "$child"
 jq -e -s '
-  .[0].profile.sandbox.enabled and .[0].profile.tools == [] and
+  .[0].profile.sandbox == {tools:{}} and .[0].profile.tools == [] and
   (.[1:] | map(.type)) == ["state_update","user","assistant"] and
   (.[0] | has("parent") | not) and
   .[1] == {type:"state_update",name:"subagent",value:true} and
@@ -70,7 +70,7 @@ assert_canonical_session "$child"
 jq -e -s '
   [.[] | select(.type == "user") | .content[0].text] ==
     ["child task","next child task","next child task"] and
-  [.[0].profile.sandbox.enabled, .[0].profile.tools] == [true,[]] and
+  .[0].profile.sandbox == {tools:{}} and .[0].profile.tools == [] and
   ([.[] | select(.type == "assistant" and .stop == "end") |
     .content[0].text] | length) == 3
 ' "$child" >/dev/null || fail 'continuation did not reuse the frozen child profile'

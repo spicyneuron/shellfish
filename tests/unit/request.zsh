@@ -101,7 +101,7 @@ ZSH
 done
 head -n 1 "$session" | jq -c --arg root "$tmp/tools/" '
   .profile.tools=[$root + "beta", $root + "alpha"] |
-  .profile.system=[{text:"Frozen system instructions"}] | .profile.sandbox.enabled=true
+  .profile.system=[{text:"Frozen system instructions"}] | .profile.sandbox.component="@sandboxes/fence"
 ' >"$tool_session"
 SF_TEST_PROVIDER_REQUEST="$tmp/turn-request.json" \
   sf_test_run hello "$tool_session" >"$tmp/turn.stream"

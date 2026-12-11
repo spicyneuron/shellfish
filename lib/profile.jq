@@ -148,11 +148,9 @@ def sandbox_paths(f):
 
 # Sandbox settings and per-tool access adjustments.
 def config_sandbox($path):
-  config_object($path; ["component", "enabled", "tools", "user_approval_timeout"]) |
+  config_object($path; ["component", "tools", "user_approval_timeout"]) |
   config_assert((has("component") | not) or (.component | nonempty_control_free_string);
     $path + ["component"]; "invalid sandbox reference") |
-  config_assert((has("enabled") | not) or (.enabled | type == "boolean");
-    $path + ["enabled"]; "must be a boolean") |
   config_assert((has("user_approval_timeout") | not) or (.user_approval_timeout | positive_integer);
     $path + ["user_approval_timeout"]; "must be a positive integer") |
   config_assert((has("tools") | not) or (.tools | type == "object");
@@ -230,7 +228,7 @@ def sandbox_merge($items):
 # Every path in a frozen profile through f.
 def header_paths(f):
   .model.provider |= f | .profile |= (.tools |= map(f) | .commands |= map(f) | .hooks |= map(f) |
-    .sandbox.component |= f |
+    (if .sandbox | has("component") then .sandbox.component |= f else . end) |
     .sandbox.tools |= with_entries(.value |= sandbox_paths(f)));
 
 # Stored paths name bundled files "@...", files under HOME "~/...", and
@@ -268,9 +266,8 @@ def canonical_profile:
   (keys - ["config"]) == ["commands", "hooks", "sandbox", "system", "tools"] and
   ((has("config") | not) or (.config | type == "object")) and
   (.sandbox | type == "object" and
-    (keys - ["user_approval_timeout"]) == ["component", "enabled", "tools"] and
-    (.component | stored_reference) and
-    (.enabled | type == "boolean") and
+    (keys - ["component", "user_approval_timeout"]) == ["tools"] and
+    ((has("component") | not) or (.component | stored_reference)) and
     (.tools | type == "object" and all(.[]; sandbox_override and
       (sandbox_path_fields as $paths |
         all(.[$paths[]][]?; (startswith("./") or startswith("../")) | not)))) and

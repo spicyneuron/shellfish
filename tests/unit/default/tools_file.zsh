@@ -185,7 +185,7 @@ for tool in edit_file write_file; do
     fail "$tool lost its full preview"
   cp -R "$tools/$tool" "$tmp/copied/"
   SF_TEST_PROFILE=$(jq -c --arg tool "$tmp/copied/$tool" \
-    '.tools=[$tool] | .sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
+    '.tools=[$tool] | .sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
   sf_test_session "$tmp/$tool.jsonl"
   SF_TEST_PROVIDER_TOOL_BYPASS=false \
     sf_test_run "${tool%_file}" "$tmp/$tool.jsonl" >"$tmp/$tool.stream"

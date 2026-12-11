@@ -91,7 +91,7 @@ jq -e -s 'all(.[]; .type != "state_update" and
   "$tmp/startup.jsonl" >/dev/null || fail 'no-repository startup was not silent'
 print -r -- 'branch:main' >"$git_state"
 
-startup default --sandbox '{"tools":{
+startup default --sandbox '{"component":"fence","tools":{
   "shell":{"read":["~/reference"],"write":["build"],"deny_write":["private"],"domains":["Example.COM"]},
   "read_file":{"read":["@system"]}
 }}'
@@ -104,10 +104,9 @@ jq -e -s 'any(.[]; .type == "hook_result" and
     contains("- shell domains: [\"example.com\"]") and
     (contains("private") | not)))' "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup did not report initial sandbox grants by tool'
-startup default --sandbox '{"enabled":false,"tools":{"shell":{"write":["build"]}}}'
-jq -e -s 'any(.[]; .type == "hook_result" and
-  (.model_content[0].text // "" | contains("<context script=\"sandbox/grants\">\nSandboxing is disabled for this session.") and
-    (contains("build") | not)))' "$tmp/startup.jsonl" >/dev/null ||
+startup default --sandbox '{"tools":{"shell":{"write":["build"]}}}'
+jq -e -s 'all(.[]; (.model_content[0].text // "" | contains("<context script=\"sandbox/grants\">") | not))' \
+  "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup advertised inactive sandbox grants'
 
 # A version-manager shim must not stall startup under an isolated HOME.
@@ -196,7 +195,7 @@ mkdir -p "$tmp/project/dir" "$tmp/home/share"
 jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   .profile.tools=["@tools/shell","@tools/read_file"] |
   .profile.commands=["@commands/sandbox"] |
-  .profile.sandbox={component:"@sandboxes/fence",enabled:true,tools:{
+  .profile.sandbox={component:"@sandboxes/fence",tools:{
     shell:{read:["@system"],write:["."],domains:["*.example.com"]}}}' \
   "$SF_TEST_SESSIONS/header_only.jsonl" >"$sandbox_session"
 (
@@ -221,6 +220,12 @@ jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   call shell | jq -er .user_text | grep -F '*.example.com' >/dev/null
   [[ $(call shell | jq -er .user_text) != *github.com* ]] || fail 'cleared grant still listed'
   head -n 1 "$sandbox_session" | cmp -s "$tmp/sandbox-header" -
+
+  jq -c 'del(.profile.sandbox.component)' "$tmp/sandbox-header" >"$sandbox_session"
+  for args in '' 'shell +read dir'; do
+    call ${=args} | jq -es 'map([.type,.user_text]) == [["_notice","Sandbox: not configured\n"]]' >/dev/null ||
+      fail 'sandbox command did not report the missing configuration'
+  done
 )
 
 # Startup advertises only allowlisted names and rejects invalid skill settings.

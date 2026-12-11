@@ -60,7 +60,7 @@ for ref; do
         --arg model "m$index" --arg cwd "$tmp" --arg provider "$root/tests/fixtures/provider" '
       {type:"session", format_version:1, cwd:$cwd, created:"2026-01-01T00:00:00Z",
         profile:{system:[{text:"You are a coding agent working in the user'"'"'s project."}],
-          tools:[], commands:[], hooks:[], sandbox:{component:"@sandboxes/fence",enabled:true,tools:{}},
+          tools:[], commands:[], hooks:[], sandbox:{component:"@sandboxes/fence",tools:{}},
           config:{sandbox:{approver:({($key):$model} +
             if $threshold == null then {} else {allow_threshold:$threshold} end)}}},
         model:{provider:$provider, endpoint:"https://example.invalid/test", request:{model:"unused"}}},

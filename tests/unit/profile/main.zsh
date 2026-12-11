@@ -30,11 +30,11 @@ sf_test_profile work '{}'
 
 # -m selects the model, and repeated -m items merge left to right.
 sf_profile_resolve_args -p work -m work -m high
-jq -e --arg provider "$ROOT/share/providers/openai_chat" --arg sandbox "$ROOT/share/sandboxes/fence" '
+jq -e --arg provider "$ROOT/share/providers/openai_chat" '
   .model == {provider:$provider, endpoint:"https://api.openai.com/v1/chat/completions",
     context_window:128000,
     request:{model:"configured",temperature:0.2,reasoning:{effort:"high"}}} and
-  .profile == {system:[],tools:[],commands:[],hooks:[],sandbox:{component:$sandbox,enabled:true,tools:{}}} and
+  .profile == {system:[],tools:[],commands:[],hooks:[],sandbox:{tools:{}}} and
   keys == ["model", "profile"]
 ' <<<"$REPLY" >/dev/null || fail 'model files did not merge in order'
 sf_profile_resolve_args -p work -m work -m high -m '{"request":{"temperature":0.7}}' \
@@ -204,14 +204,15 @@ cp "$ROOT/share/template/system/readonly.md" "$SF_TEST_CONFIG/system/readonly.md
 for name in @profiles/default.jsonc @template/profiles/readonly.jsonc; do
   sf_profile_resolve_args -p "$name" -m default \
     -m '{"request":{"model":"mine"}}'
-  jq -e --arg share "$ROOT/share/" --rawfile sandbox "$ROOT/share/system/sandbox.md" '
+  jq -e --arg share "$ROOT/share/" '
     .model.request == {max_tokens:16384,reasoning:{effort:"medium"},model:"mine"} and
     (.profile |
       ([.commands[], .hooks[], .tools[]] | length > 0 and all(.[]; startswith($share))) and
       (.commands | any(endswith("/help"))) and
       (.commands | map(split("/") | last) |
         index(["user_shell", "user_skill"]) != null and index("skill") == null) and
-      (.system[0].text | contains($sandbox | sub("\n+$"; ""))) and
+      .sandbox == {tools:{}} and
+      (.system[0].text | contains("request_sandbox_access") | not) and
       (.tools | any(endswith("/subagent")) | not) and
       (.hooks | any(endswith("/sandbox/grants"))) and
       (.hooks | any(endswith("/sandbox/approver")) | not))
@@ -333,7 +334,7 @@ fi
 # Grants need not exist.
 mkdir -p "$tmp/flag"
 sf_test_profile boxed '{"tools":["shell","read_file"],
-  "sandbox":{"enabled":false, "user_approval_timeout":30,
+  "sandbox":{"user_approval_timeout":30,
     "tools":{"shell":{"read":["~/my reference", "/opt/ref"],"write":["~/output"],"domains":["github.com"]},
       "read_file":{"read":["~/reference"]}}}}'
 (cd "$tmp" && sf_profile_resolve_args -p boxed -m work \
@@ -341,13 +342,14 @@ sf_test_profile boxed '{"tools":["shell","read_file"],
   --sandbox '{"tools":{"shell":{"write":["./flag"],"domains":["*.NPMjs.org"]}}}' &&
   print -r -- "$REPLY") | read -r REPLY
 jq -e --arg home "${tmp:A}/home" --arg flag "${tmp:A}/flag" --arg share "$ROOT/share" '
-  .profile.sandbox == {component:($share + "/sandboxes/fence"),enabled:false, user_approval_timeout:30, tools:{
+  .profile.sandbox == {user_approval_timeout:30, tools:{
     shell:{read:[$home + "/my reference", "/opt/ref", $share + "/system"],write:[$home + "/output", $flag],domains:["github.com","*.npmjs.org"]},
     read_file:{read:[$home + "/reference"]}}}
 ' <<<"$REPLY" >/dev/null || fail 'sandbox options did not extend profile grants'
 sf_profile_resolve_args -p boxed -m work \
-  --sandbox '{"enabled":false,"user_approval_timeout":15}' --sandbox '{"enabled":true}'
-jq -e '.profile.sandbox.enabled and .profile.sandbox.user_approval_timeout == 15' \
+  --sandbox '{"user_approval_timeout":15}' --sandbox '{"component":"fence"}'
+jq -e --arg component "$ROOT/share/sandboxes/fence" '
+  .profile.sandbox | .component == $component and .user_approval_timeout == 15' \
   <<<"$REPLY" >/dev/null || fail 'later sandbox options did not replace settings'
 
 # Like other references, a component path is relative to the profile or flag.
@@ -367,7 +369,7 @@ if sf_profile_resolve_args -p boxed -m work; then
   fail 'an invalid sandbox path was accepted'
 fi
 [[ $SF_ERROR == 'invalid configuration: profile boxed $["sandbox"]["tools"]["shell"]: must be sandbox access rules with an optional boolean replace' ]]
-for value in '{"enabled": "yes"}' '{"tools":{"shell":{"write":"/x"}}}' '{"paths": []}' \
+for value in '{"component":null}' '{"tools":{"shell":{"write":"/x"}}}' '{"paths": []}' \
     '{"tools":null}' '{"tools":[]}' '{"tools":{"*":{}}}' '{"tools":{"shell":null}}' \
     '{"tools":{"shell":{"read":null}}}' '{"tools":{"shell":{"extra":[]}}}' \
     '{"tools":{"shell":{"domains":null}}}' '{"tools":{"shell":{"domains":"github.com"}}}' \
@@ -412,8 +414,7 @@ sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"read":[
   [[ $(<"$SHELLFISH_DIR/.env") == mine ]]
   cmp "$ROOT/share/profiles/default.jsonc" "$SHELLFISH_DIR/profiles/default.jsonc"
   cmp "$ROOT/share/template/system/readonly.md" "$SHELLFISH_DIR/system/readonly.md"
-  [[ ! -e $SHELLFISH_DIR/system/general.md && ! -e $SHELLFISH_DIR/system/tools.md &&
-    ! -e $SHELLFISH_DIR/system/sandbox.md ]]
+  [[ ! -e $SHELLFISH_DIR/system/general.md && ! -e $SHELLFISH_DIR/system/tools.md ]]
   for name in default readonly; do
     sf_profile_resolve_args -p $name -m default -m '{"request":{"model":"mine"}}' >/dev/null
   done
@@ -451,8 +452,7 @@ sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"read":[
     (.profile.system[0].text | startswith("You are a CLI agent.") and contains("# Tools")) and
     (.profile.commands | any(endswith("/help"))) and
     (.profile.hooks | any(endswith("/project/instructions"))) and
-    (.profile.sandbox.component | endswith("/sandboxes/fence")) and
-    (.profile.sandbox | del(.component)) == {enabled:true,user_approval_timeout:120,tools:{}}' \
+    .profile.sandbox == {tools:{}}' \
     <<<"$REPLY" >/dev/null || fail 'uninitialized configuration did not use the bundled default'
   sf_profile_resolve_args -p '{}' \
     -m '{"provider":"openrouter","request":{"model":"test-model"}}' -t shell

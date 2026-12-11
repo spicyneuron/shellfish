@@ -145,13 +145,13 @@ for catalog_mode in fresh derived background; do
   done
   zsystem flock -u "$lock_fd"
   assert_canonical_session "$catalog_session" end
-  jq -e --arg expected "$expected" '.tools[0].description | startswith($expected + "\n")' \
+  jq -e --arg expected "$expected" '.tools[0].description == $expected' \
     "$catalog_request" >/dev/null || fail "$catalog_mode run used the wrong component snapshot"
   [[ $catalog_mode != fresh ]] || cp "$catalog_session" "$catalog_source"
   SF_TEST_PROVIDER_REQUEST=$catalog_request \
     zsh -f "$entry" run --session "$catalog_session" catalog >/dev/null ||
     fail 'existing session did not reload its catalog'
-  jq -e '.tools[0].description | startswith("original changed\n")' \
+  jq -e '.tools[0].description == "original changed"' \
     "$catalog_request" >/dev/null || fail 'existing session used a stale component snapshot'
 done
 

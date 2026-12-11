@@ -38,14 +38,14 @@ def model_actions:
   [["identity", identity]];
 def commands_actions: [["commands"] + (.profile.commands // [])];
 
-# Component names drop their directory prefix. A disabled sandbox has no
+# Component names drop their directory prefix. An unconfigured sandbox has no
 # grant counts.
 def details_actions:
   def names(kind):
     [.profile[kind][]? | sub("^.*" + kind + "/"; "")] | join(", ");
   [["details", names("tools"), names("commands"), names("hooks")] +
     (.profile.sandbox |
-      if .enabled then [(.component | split("/") | last)] +
+      if .component then [(.component | split("/") | last)] +
         [[.tools[].read[]?], [.tools[].write[]?], [.tools[].domains[]?] | length | tostring]
       else ["", "", "", ""] end)];
 
