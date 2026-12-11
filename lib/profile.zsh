@@ -199,8 +199,7 @@ sf_profile_components() {
              if (.sandbox | has("access")) or ($override | has("sandbox")) then
                .sandbox.access = (((.sandbox.access // {}) * ($override.sandbox.access // {})) |
                  sandbox_paths(expand_path($share; $home)))
-             else . end)} +
-          (if $override | has("sandbox") then {explicit_access:$override.sandbox.access} else {} end)
+             else . end)}
         end]) |
     ([.commands[] | .name, .manifest.aliases[]?] |
       group_by(.) | map(select(length > 1))[0][0]) as $name |

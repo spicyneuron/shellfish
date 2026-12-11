@@ -594,8 +594,7 @@ print -r -- '{"description":"probe","input_schema":{"type":"object"},
 sf_profile_components "$profile"
 jq -e --arg share "$SF_SHARE" --arg home "${HOME:A}" '
   .tools[] | select(.name == "alpha") |
-  .manifest.sandbox.access.read == [$share + "/system",$home + "/cache",".","**/notes"] and
-  (has("explicit_access") | not)
+  .manifest.sandbox.access.read == [$share + "/system",$home + "/cache",".","**/notes"]
 ' <<<"$REPLY" >/dev/null || fail 'manifest access paths were not expanded as baseline access'
 
 chmod -x "$catalog/commands/go/run"

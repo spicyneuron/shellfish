@@ -100,7 +100,7 @@ A tool whose manifest sets `sandbox.bypass` to `true` also permits `unrestricted
 
 The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full 120-second wait restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after 120 seconds. Without an interactive client, reviewer decisions apply immediately; without a decision, access is denied.
 
-The user can approve specific access for the rest of the session, which adds it to the session's grants as `/sandbox` would and tells the model it can reuse that access. Later requests ask only for access not already listed in the profile or granted for the session. Unrestricted execution always requires a fresh approval, and reviewers approve only one call. Requests receive a pending, approved, denied, or cancelled badge independently of component display templates.
+The user can approve specific access for the rest of the session, which adds it to the session's grants as `/sandbox` would and tells the model it can reuse that access. Later requests ask only for access beyond the tool's effective policy, including manifest access, profile overrides, and session grants. Unrestricted execution always requires a fresh approval, and reviewers approve only one call. Requests receive a pending, approved, denied, or cancelled badge independently of component display templates.
 
 ## Starter agent
 

@@ -68,12 +68,17 @@ jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
 SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={deny_read:["@lib"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-library-denied.jsonl"
 ( builtin cd -- "$tmp/project"; sf_test_session "$session" )
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$SF_SHARE/lib" \
+  '{request_sandbox_access:{read:[$dir],reason:"Read the bundled helper"}}') \
+  SF_TEST_PROVIDER_TOOL_COMMAND='
   if cat "$SHELLFISH_SHARE_DIR/lib/capped.zsh" >/dev/null 2>&1; then exit 1; fi
   print -rn -- blocked
 ' sf_test_run library "$session" >"$stream" || fail 'denied library turn failed'
-assert_equal $'blocked\nexit 0' "$(jq -r 'select(.type == "tool_result") | .model_content[0].text' "$stream")" \
-  'baseline library access overrode a policy deny'
+jq -es '
+  all(.[]; .type != "_tool_permission_request") and
+  any(.[]; .type == "tool_result" and .exit_code == 0 and
+    (.model_content[0].text | startswith("blocked\nexit 0")))
+' "$stream" >/dev/null || fail 'covered library access prompted or overrode a policy deny'
 
 # The clean environment preserves Fence's proxy and blocks unlisted domains.
 sf_test_shell_tool '.environment=["TMPPREFIX"] | .sandbox.access.domains=["baseline.example.com"]'
@@ -238,19 +243,16 @@ jq -e --arg dir "$policy_fixture" --arg library "$SF_SHARE/lib" '
 ' "$tmp/fence-policy.json" >/dev/null || fail 'a deny override did not replace just its own list'
 SF_TEST_PROFILE=$native_profile
 
-# A baseline allowlist is not an explicit session approval.
+# The manifest baseline covers requests without adding a session grant.
 session="$tmp/baseline-request.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA='{"request_sandbox_access":{
-  "domains":["baseline.example.com"],"reason":"Use the baseline domain"}}' \
-  sf_test_run baseline "$session" \
-    '{"type":"_tool_permission_response","id":"permission_1","decision":"deny"}' \
-    >"$stream" || fail 'baseline request failed the turn'
+  "write":["."],"domains":["baseline.example.com"],"reason":"Use baseline access"}}' \
+  sf_test_run baseline "$session" >"$stream" || fail 'baseline request failed the turn'
 jq -es '
-  ([.[] | select(.type == "_tool_permission_request") | .access] ==
-    [{read:[],write:[],domains:["baseline.example.com"]}]) and
-  any(.[]; .type == "tool_result" and .sandbox_access == "denied" and .exit_code == 126)
-' "$stream" >/dev/null || fail 'baseline access changed the permission prompt'
+  all(.[]; .type != "_tool_permission_request" and .type != "state_update") and
+  any(.[]; .type == "tool_result" and .exit_code == 0)
+' "$stream" >/dev/null || fail 'baseline access did not run without approval'
 
 # An approved grant request runs the call sandboxed with the extra access.
 typeset granted="$tmp/granted" grant_input
@@ -345,15 +347,15 @@ cat >"$PERMISSION_INPUT"
 print -r -u3 -- '{"action":"deny","reason":"review denied"}'
 ZSH
 export PERMISSION_INPUT=$permission_input
-typeset review_session="$tmp/grant-review.jsonl"
+typeset review_session="$tmp/grant-review.jsonl" notes="$tmp/notes"
 SF_TEST_PROFILE=$(jq -c --arg hook "$permission" '.hooks=[$hook]' <<<"$SF_TEST_PROFILE") \
   sf_test_session "$review_session"
 jq -cn --arg dir "$granted" '{type:"state_update",name:"sandbox/shell",
   value:{read:[],write:[$dir],domains:[]}}' >>"$review_session"
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$granted" \
-  '{request_sandbox_access:{read:["notes",$dir],reason:"Read the notes"}}') \
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$granted" --arg notes "$notes" \
+  '{request_sandbox_access:{read:[$notes + "/../notes",$dir],reason:"Read the notes"}}') \
   sf_test_run review "$review_session" >"$stream" || fail 'reviewed access turn failed'
-jq -e --arg notes "$(pwd -P)/notes" '
+jq -e --arg notes "$notes" '
   .tool_input == {command:"true"} and
   .sandbox_access == {read:[$notes],write:[],domains:[],reason:"Read the notes"}
 ' "$permission_input" >/dev/null || fail 'review hook received unresolved access'

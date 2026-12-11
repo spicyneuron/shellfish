@@ -130,7 +130,7 @@ sf_run_access_prepare() {
     access=$(jq -c --arg kind $kind '.[$kind] = $ARGS.positional' \
       --args "${paths[@]}" <<<"$access") || { sf_fail 'cannot resolve sandbox access'; return; }
   done
-  SF_TOOL_PLAN[access]=$(jq -c --argjson configured "$SF_TOOL_PLAN[configured_access]" \
+  SF_TOOL_PLAN[access]=$(jq -c --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" \
       --arg cwd "$SF_RUN[cwd]" '
     def covered($paths):
       . as $target | any($paths[];
@@ -139,11 +139,9 @@ sf_run_access_prepare() {
             if $part == "" or $part == "." then . elif $part == ".." then .[:-1]
             else . + [$part] end) | "/" + join("/")) as $grant |
         $grant == $target or ($target | startswith(($grant | rtrimstr("/")) + "/")));
-    # Only explicit profile access and session grants suppress prompts.
-    ({read:[], write:[], domains:[]} + $configured) as $grants |
-    .read |= map(select(covered($grants.read + $grants.write) | not)) |
-    .write |= map(select(covered($grants.write) | not)) |
-    .domains |= map(. as $target | select(any($grants.domains[]; . as $grant |
+    .read |= map(select(covered($rules.read + $rules.write) | not)) |
+    .write |= map(select(covered($rules.write) | not)) |
+    .domains |= map(. as $target | select(any($rules.domains[]; . as $grant |
       . == "*" or . == $target or (startswith("*.") and ($target | endswith($grant[1:])))) | not))
   ' <<<"$access") || { sf_fail 'cannot inspect sandbox access'; return; }
   if jq -e 'all(.[]; length == 0)' <<<"$SF_TOOL_PLAN[access]" >/dev/null; then

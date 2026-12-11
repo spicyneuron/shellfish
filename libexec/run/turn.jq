@@ -50,7 +50,8 @@ def add_sandbox_grants($grants):
 def sandbox_view($profile; $tools; $grants; $capabilities):
   if $profile.sandbox then {grants:$grants, capabilities:$capabilities, tools:(
     reduce ($tools[] | select(.manifest.sandbox)) as $tool ({};
-      .[$tool.name] = ($tool.explicit_access // {} | add_sandbox_grants($grants[$tool.name]))))}
+      .[$tool.name] = ($profile.config[$tool.name].sandbox.access // {} |
+        add_sandbox_grants($grants[$tool.name]))))}
   else null end;
 
 def selected_tool($tools; $name):
@@ -156,7 +157,6 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
     (tool_plan($header.profile; $tool; $call; $turn; $max_capture) as $plan |
       ($grants[$plan.name] // {read:[],write:[],domains:[]}) as $kept |
       $plan | .grants = $kept |
-      .configured_access = ($tool.explicit_access // {} | add_sandbox_grants($kept)) |
       .sandbox_rules = (sandbox_defaults + ($tool.manifest.sandbox.access // {}) |
         add_sandbox_grants($kept) | add_sandbox_grants({read:[$share + "/lib"]})) |
       to_entries[] | entry(.key; .value | value))
