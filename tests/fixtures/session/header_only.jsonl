@@ -1,1 +1,1 @@
-{"type":"session","format_version":1,"cwd":"/fixture","created":"2025-01-01T00:00:00Z","profile":{"system":[],"tools":[],"commands":[],"hooks":[],"sandbox":{"tools":{}}},"model":{"provider":"/test","endpoint":"https://example.invalid","request":{"model":"fake-model"}}}
+{"type":"session","format_version":1,"cwd":"/fixture","created":"2025-01-01T00:00:00Z","profile":{"system":[],"tools":[],"commands":[],"hooks":[]},"model":{"provider":"/test","endpoint":"https://example.invalid","request":{"model":"fake-model"}}}

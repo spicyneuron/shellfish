@@ -44,12 +44,13 @@ def session_grants:
       if $record.value == null then del(.[$tool]) else .[$tool] = $record.value end);
 
 def add_sandbox_grants($grants):
-  sandbox_overlay($grants // {} | with_entries(select(.value != [])));
+  reduce ($grants // {} | to_entries[]) as {$key, $value} (.;
+    if $value == [] then . else .[$key] |= (. // []) + ($value - (. // [])) end);
 
 def sandbox_view($profile; $tools; $grants):
-  if $profile.sandbox.component then {grants:$grants, tools:(
-    reduce ($tools[] | select(.manifest.sandbox) | .name) as $name ({};
-      .[$name] = ($profile.sandbox.tools[$name] // {} | add_sandbox_grants($grants[$name]))))}
+  if $profile.sandbox then {grants:$grants, tools:(
+    reduce ($tools[] | select(.manifest.sandbox)) as $tool ({};
+      .[$tool.name] = ($tool.explicit_access // {} | add_sandbox_grants($grants[$tool.name]))))}
   else null end;
 
 def selected_tool($tools; $name):
@@ -61,7 +62,7 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
   ($tool.manifest // {}) as $manifest |
   # Hooks and the tool see the operation without the model's access request.
   ($input | del(.request_sandbox_access)) as $operation |
-  ($profile.sandbox.component and ($manifest.sandbox // false)) as $sandboxable |
+  ($profile.sandbox and ($manifest.sandbox // false)) as $sandboxable |
   (if $tool == null or ($sandboxable | not) then {status:"none"}
    else $input.request_sandbox_access |
      requested_access($manifest.allow_sandbox_bypass // false) |
@@ -80,6 +81,7 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
    permission_reason:($permission.reason // ""),
    access:($permission.access // null),
    executable:($tool.command // ""),
+   config:($manifest.config // {}),
    environment:(($tool.manifest.environment // []) | join(" ")),
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,
@@ -134,7 +136,6 @@ def opened($records; $share; $home):
   entry("profile"; $header.profile | tojson),
   entry("model"; $header.model | tojson),
   entry("cwd"; $header.cwd),
-  entry("user_approval_timeout"; $header.profile.sandbox.user_approval_timeout // 120 | tostring),
   entry("turn_id"; [$records[1:][] | select(.type == "user")] | length + 1 | tostring),
   entry("hook_id";
     [$records[1:][] | select(.type == "hook_result") | .id | tonumber] |
@@ -153,14 +154,11 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
     $state.calls[0] as $call |
     selected_tool($tools; $call.name) as $tool |
     (tool_plan($header.profile; $tool; $call; $turn; $max_capture) as $plan |
-      ($header.profile.sandbox.tools[$plan.name] // {}) as $adjustment |
       ($grants[$plan.name] // {read:[],write:[],domains:[]}) as $kept |
-      ($adjustment | del(.replace) | add_sandbox_grants($kept)) as $configured |
-      $plan | .grants = $kept | .configured_access = $configured |
-      .sandbox_rules = (sandbox_defaults($adjustment.replace) |
-        sandbox_overlay(if $adjustment.replace then {} else $tool.manifest.sandbox_access // {} end) |
-        sandbox_overlay($configured) |
-        sandbox_overlay({read:[$share + "/lib"]})) |
+      $plan | .grants = $kept |
+      .configured_access = ($tool.explicit_access // {} | add_sandbox_grants($kept)) |
+      .sandbox_rules = (sandbox_defaults + ($tool.manifest.sandbox_access // {}) |
+        add_sandbox_grants($kept) | add_sandbox_grants({read:[$share + "/lib"]})) |
       to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then
     (provider_request($header.model; ($header.profile.system[0].text // "");

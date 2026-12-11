@@ -110,7 +110,7 @@ assert_canonical_session "$recovered"
 )
 
 # Signals while awaiting permission settle every call without running a tool.
-SF_TEST_PROFILE=$(jq -c '.sandbox.component="@sandboxes/fence"' <<<"$profile")
+SF_TEST_PROFILE=$(jq -c '.sandbox="@sandboxes/fence"' <<<"$profile")
 session="$tmp/permission-cancel.jsonl"
 sf_test_session "$session"
 python3 - "$ROOT" "$session" "$tmp/permission-ran" <<'PY'

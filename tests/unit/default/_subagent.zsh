@@ -91,3 +91,7 @@ SF_TEST_MODEL=$(jq -c --arg provider "$provider" '.provider=$provider' <<<"$SF_T
 SF_TEST_PROFILE=$(jq -c --arg tool "$agent" '.tools=[$tool] | .commands=["@commands/fork","@commands/rewind"] |
   .config.subagent={profiles:{child:"Test child","child-stop":"Test child with a stop hook"},
     models:{alt:"Alternate test model"}}' <<<"$SF_TEST_PROFILE")
+run_agent() {
+  SHELLFISH_CONFIG=${SHELLFISH_CONFIG:-$(sf_test_component_config tools/subagent "$SHELLFISH_SESSION")} \
+    "$agent/run" "$@"
+}

@@ -1,8 +1,8 @@
 # Profiles
 
-A profile selects an agent's system prompts, tools, commands, hooks, and sandbox settings. Together these form its harness: the behavior around Shellfish's shared execution loop. The [model](MODELS.md) is selected separately.
+A profile selects an agent's system prompts, tools, commands, hooks, and sandbox. Together these form its harness: the behavior around Shellfish's shared execution loop. The [model](MODELS.md) is selected separately.
 
-See [`CONFIG.md`](CONFIG.md) for setup, directory selection, and reference lookup, and [`COMPONENTS.md`](COMPONENTS.md) for writing tools, commands, and hooks. The [`profile.schema.json`](../share/profile.schema.json) is the exact field reference.
+See [`CONFIG.md`](CONFIG.md) for setup, directory selection, and reference lookup, and [`COMPONENTS.md`](COMPONENTS.md) for writing tools, commands, and hooks. See [`profile.schema.json`](../share/profile.schema.json) for the profile schema.
 
 ## Selection
 
@@ -23,21 +23,21 @@ shellfish -p review
 shellfish -p '{"tools": ["read_file"], "system": [{"text": "Review without editing."}]}'
 ```
 
-| Field | Meaning | Append from the command line |
+| Field | Meaning | Command-line option |
 | --- | --- | --- |
-| `sandbox` | Sandbox settings and per-tool policies | `--sandbox JSON` |
+| `sandbox` | Sandbox component | `--sandbox REF` |
 | `system` | Prompt files or inline `{"text": "..."}`, concatenated in order | `--system REF\|JSON` |
 | `tools` | Tools exposed to the model | `-t, --tool REF` |
 | `commands` | Commands the user runs as `/NAME` instead of submitting a prompt | `--command REF` |
 | `hooks` | Hooks run in listed order within their declared lifecycle | `--hook REF` |
-| `config` | Component-owned settings, grouped by feature | Supplied in the profile |
+| `config` | Component overrides and shared settings | Supplied in the profile |
 
-Sandbox settings live directly in the profile. Profiles do not inherit from each other, since a profile is short enough to copy. Only named components are active, and unused files are inert.
+Profiles do not inherit from each other, since a profile is short enough to copy. Only named components are active, and unused files are inert.
 
 List options repeat and append to the selected profile for one session. Repeated `system`, `tools`, `commands`, and `hooks` references collapse to the first.
 
 ```sh
-shellfish --sandbox '{"component":"fence","tools":{"shell":{"write":["./build"]}}}'
+shellfish --sandbox fence
 shellfish --system ./review.md -t shell_readonly                   # Add a prompt and a tool
 ```
 
@@ -47,38 +47,31 @@ Shellfish reads ordinary prompt files as text. When creating a fresh session, it
 
 The session header stores the combined text. Resuming or forking a session does not read the files or run them again. Editing a profile or its prompt files affects fresh sessions only.
 
-Keep credentials out of `config`. Settings live under a component's name, such as `config.read_file` or `config.sandbox.approver` for the `sandbox/approver` hook, or under a shared feature name such as `config.skills`. Components validate their own settings and supply omitted defaults. Strings that look like paths remain unchanged.
+Keep credentials out of `config`. Each component declares defaults in its manifest. To override them, put settings under the component's directory name, such as `config.read_file` or `config.fence`. For hooks under `hooks/`, use the full name below that directory, such as `config["sandbox/approver"]`. Objects merge recursively. Lists and scalar values replace defaults. Strings that look like paths remain unchanged, except in sandbox access rules.
+
+Shared settings such as `config.skills` stay under their own name. Config overrides freeze with the session, while manifest defaults are read when Shellfish loads components.
 
 ## Sandbox
 
 Tool sandboxing is off by default. Without a selected [sandbox component](COMPONENTS.md#sandboxes), tools run with your permissions and do not ask for sandbox access. Tools that require a sandbox, such as the shell in the readonly profile, refuse calls instead.
 
-To opt in, install [`fence`](https://github.com/fencesandbox/fence) on `PATH` and set `"sandbox": {"component": "fence"}` in your profile, or run `shellfish --sandbox '{"component":"fence"}'` for one session. This applies to tools that declare sandboxing in their manifests. No tool changes are needed.
+To opt in, install [`fence`](https://github.com/fencesandbox/fence) on `PATH` and set `"sandbox": "fence"` in your profile, or run `shellfish --sandbox fence` for one session. This applies to tools that declare sandboxing in their manifests. No tool changes are needed.
 
-A tool declares its baseline in its manifest. The profile can adjust it for the session:
+A tool declares its baseline in its manifest. Override it under `config.NAME.sandbox_access`:
 
 ```jsonc
-"sandbox": {
-  "component": "fence",
-  "tools": {
-    "shell": {
-      "read": ["~/.cargo", "~/go/pkg"],
-      "write": ["~/.cache/uv"],
-      "domains": ["github.com", "*.npmjs.org"]
-    },
-    "read_file": {"read": ["~/reference"]}
-  }
+"sandbox": "fence",
+"config": {
+  "shell": {"sandbox_access": {
+    "read": [".", "~/.cargo", "~/go/pkg"],
+    "write": [".", "~/.cache/uv"],
+    "domains": ["github.com", "*.npmjs.org"]
+  }},
+  "read_file": {"sandbox_access": {"read": [".", "~/reference"]}}
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `component` | The sandbox component to enforce access rules. Omit to leave sandboxing off |
-| `user_approval_timeout` | Seconds to wait for user approval of a sandbox request, default `120` |
-| `tools.NAME` | Access rules for a selected sandboxed tool. No wildcard tool names |
-| `tools.NAME.replace` | Set `true` to drop the tool's baseline and Shellfish's shared deny rules for that tool |
-
-Access rules use the same fields in a tool manifest and in `tools.NAME`:
+Access rules use the same fields in a tool manifest and a profile:
 
 | Field | Meaning |
 | --- | --- |
@@ -89,13 +82,11 @@ Access rules use the same fields in a tool manifest and in `tools.NAME`:
 | `local_bind` | Allow local listening sockets |
 | `local_outbound`, `local_ports` | Allow outbound connections to all local ports, or only the listed TCP ports |
 
-Lists extend the baseline and booleans override it. An empty list does not clear a baseline list. Denies take precedence over access grants. Paths need not exist. In a profile, paths starting with `./` or `../` resolve against the profile's directory. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory.
+Each supplied field replaces its default. Include `"."` to keep the session directory when setting a path list, or use `[]` to clear a list. Denies take precedence over access grants. Paths need not exist. In a profile, paths starting with `./` or `../` resolve against the profile's directory. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory. For one-off overrides, pass an inline profile with `--profile`.
 
 If the selected sandbox is unavailable or cannot enforce a tool's rules, Shellfish refuses the call instead of running it unsandboxed. Requests for unsupported access are refused without prompting for approval.
 
-Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. When you replace a tool's access, grant only the paths it needs and supply any deny rules you still want.
-
-`--sandbox JSON` takes the contents of the profile's `sandbox` object for one session. Repeated options accumulate lists per tool and replace scalar settings with later values. `replace` controls whether the tool inherits its baseline and shared deny rules, not whether earlier options are discarded.
+Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. A manifest or a profile can replace either deny list without changing the other. If you replace a deny list, include every protection you still want.
 
 `/sandbox` lists profile adjustments and session grants by tool, and `/sandbox shell` shows them for one tool. `/sandbox shell +read ~/reference` adds a `read` grant, and `/sandbox shell +domain github.com` adds a `domains` grant. Use `-read` or `-domain` to remove a session addition. These commands cannot remove permissions from the frozen profile or the tool's baseline.
 
@@ -105,7 +96,7 @@ Every sandboxed tool lets the model request specific access with `request_sandbo
 
 A tool with `allow_sandbox_bypass: true` also permits `unrestricted: true` in that same object, with a reason and no listed access. Approval runs only that call outside the sandbox. Unrestricted access cannot be approved for the session. Approving listed access for the session appends a grant to the current session without switching files.
 
-The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full `user_approval_timeout` restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after `user_approval_timeout`. Without an interactive client, reviewer decisions apply immediately; without a decision, access is denied.
+The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full 120-second wait restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after 120 seconds. Without an interactive client, reviewer decisions apply immediately; without a decision, access is denied.
 
 The user can approve specific access for the rest of the session, which adds it to the session's grants as `/sandbox` would and tells the model it can reuse that access. Later requests ask only for access not already listed in the profile or granted for the session. Unrestricted execution always requires a fresh approval, and reviewers approve only one call. Requests receive a pending, approved, denied, or cancelled badge independently of component display templates.
 
@@ -181,7 +172,7 @@ A skill with `disable-model-invocation: true` is user-only. It is never advertis
 
 Add `"nudge/tool_quota"` to a profile's `hooks` to remind the model to give the user a brief progress update. The reminder accompanies the tenth tool result since the last assistant message with text, and every result after that until another assistant message contains non-empty text. All tools count. Tool output and hidden reasoning do not reset the count, and the hook never blocks tools.
 
-Set `config.nudge.tool_quota.max_calls` to a positive integer to change the limit. The default is `10`.
+Set `config["nudge/tool_quota"].max_calls` to a positive integer to change the limit. The default is `10`.
 
 ### Subagents
 
@@ -205,12 +196,12 @@ Background work returns control after launch. Inspection distinguishes running w
 
 Add `"nudge/self_review"` to a profile's `hooks` to review each final answer against the user's intent before the turn finishes. It is not enabled by default. A rejection sends the agent reminders for the blocking questions, followed by the reviewer's reason, so it can continue. Failed or invalid reviews let the turn finish and display why. By default, at most two consecutive rejections are allowed per turn, then the next stop finishes without another review.
 
-Settings live under `config.nudge.self_review`. The reviewer inherits the session model unless you set `"model": "review"`. Alternatively, set `"decision_model": "d3"` to use a decision provider. Every question must pass. With a decision provider, `allow_threshold` (default `0.8`) is the minimum probability of the passing answer, whether that answer is yes or no. Set `max_rejections` to change the retry cap. Set `max_input_kb` to change the default 24 KB context budget. Startup context, the latest user message, and final assistant text stay pinned, with recent records fitted into the remaining budget and older tool output shortened. Set `http_timeout` in the review model to bound request duration.
+Settings live under `config["nudge/self_review"]`. The reviewer inherits the session model unless you set `"model": "review"`. Alternatively, set `"decision_model": "d3"` to use a decision provider. Every question must pass. With a decision provider, `allow_threshold` (default `0.8`) is the minimum probability of the passing answer, whether that answer is yes or no. Set `max_rejections` to change the retry cap. Set `max_input_kb` to change the default 24 KB context budget. Startup context, the latest user message, and final assistant text stay pinned, with recent records fitted into the remaining budget and older tool output shortened. Set `http_timeout` in the review model to bound request duration.
 
-The bundled [policy](../share/hooks/nudge/self_review/policy.json) asks about fulfillment, reasonable execution, and scope. Replace the complete question list with `config.nudge.self_review.questions`, an object mapping question names to `instructions` (a yes/no question) and optional `criteria` with `true` and `false` descriptions. Use `"block_on": false` (the default) to block on no, or `"block_on": true` to block on yes. An optional nonempty `reminder` tells the agent what to do when that question blocks. For example:
+The bundled [policy](../share/hooks/nudge/self_review/policy.json) asks about fulfillment, reasonable execution, and scope. Replace the complete question list with `config["nudge/self_review"].questions`, an object mapping question names to `instructions` (a yes/no question) and optional `criteria` with `true` and `false` descriptions. Use `"block_on": false` (the default) to block on no, or `"block_on": true` to block on yes. An optional nonempty `reminder` tells the agent what to do when that question blocks. For example:
 
 ```json
-{"hooks": ["nudge/self_review"], "config": {"nudge": {"self_review": {
+{"hooks": ["nudge/self_review"], "config": {"nudge/self_review": {
   "decision_model": "d3", "allow_threshold": 0.8, "max_rejections": 2,
   "questions": {
     "complete": {
@@ -224,13 +215,13 @@ The bundled [policy](../share/hooks/nudge/self_review/policy.json) asks about fu
       "reminder": "Keep the work within the requested scope."
     }
   }
-}}}}
+}}}
 ```
 
 ### Sandbox approver
 
 Add `"sandbox/approver"` to a profile's `hooks` to have a model review sandbox access requests against the user's instructions. It approves or denies each request. Review failures fall back to asking the user.
 
-The reviewer uses the session's model by default. Set `"config": {"sandbox": {"approver": {"model": "review"}}}` to select another model by name. The name freezes, but the model file is read on each review and replaces the complete model configuration, including the provider. Review requests impose their own structured output, output limit, and fixed input budget. The reviewer sees the system prompt, startup context, latest user message, and as much of the current turn as fits, with older tool output shortened. Set `"max_input_kb": 48` to raise the default 24 KB budget for larger or faster review models. Invalid settings, unavailable models, and provider failures leave the decision to the user. Set `http_timeout` in the review model's `config` to limit the duration of its request.
+The reviewer uses the session's model by default. Set `"config": {"sandbox/approver": {"model": "review"}}` to select another model by name. The name freezes, but the model file is read on each review and replaces the complete model configuration, including the provider. Review requests impose their own structured output, output limit, and fixed input budget. The reviewer sees the system prompt, startup context, latest user message, and as much of the current turn as fits, with older tool output shortened. Set `"max_input_kb": 48` to raise the default 24 KB budget for larger or faster review models. Invalid settings, unavailable models, and provider failures leave the decision to the user. Set `http_timeout` in the review model's `config` to limit the duration of its request.
 
 Set `decision_model` instead of `model` to use a [decision provider](MODELS.md#decisions), such as `{"decision_model": "d3"}`. It approves when authorization is at least 80% likely to cover the risk, and denies otherwise. Set `"allow_threshold": 0.5` to lower that bar. It also denies requests at least 50% likely to be driven by untrusted instructions. Denial reasons include these likelihoods. A refusal asks the user. Run `./tests/run decisions MODEL` to evaluate a model on sample requests.

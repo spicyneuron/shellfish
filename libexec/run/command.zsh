@@ -56,6 +56,7 @@ sf_run_command() {
       ($list | first(.[] | select(.name == $name or any(.manifest.aliases[]?; . == $name)))) as $cmd |
       $cmd.manifest as $m |
       entry("command"; $cmd.command),
+      entry("config"; $m.config // {} | tojson),
       entry("template"; $m.user_text // ""),
       entry("capture"; (($m.max_capture_kb // ($max_capture / 1024)) * 1024) | tostring),
       entry("catalog"; [$list[] | {name} + (.manifest | {aliases,arguments,description})] | tojson),
@@ -75,7 +76,7 @@ sf_run_command() {
     sf_run_component_begin "$session" '{}'
     sf_run_component_execute "$state/capture" "${cwd:A}" "$state/input" "$plan[capture]" \
       "$SF_RUN[max_content]" sf_run_command_line env "${SF_ENVIRONMENT_VALUES[@]}" \
-      "SHELLFISH_SESSION=$session" "SHELLFISH_CONFIG=$SF_RUN[config]" \
+      "SHELLFISH_SESSION=$session" "SHELLFISH_CONFIG=$plan[config]" \
       "SHELLFISH_COMMAND_STATE=$state" "SHELLFISH_COMMANDS=$plan[catalog]" \
       "SHELLFISH_EXECUTABLE=$SF_ENTRY" "SHELLFISH_SHARE_DIR=$SF_SHARE" "SHELLFISH_DIR=$config" \
       "SHELLFISH_MAX_CAPTURE_KB=$(( plan[capture] / 1024 ))" \

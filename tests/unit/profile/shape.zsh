@@ -76,13 +76,14 @@ valid_header=$(jq -cn '
       tools: ["@tools/shell", "~/tools/jira"],
       commands: ["@commands/help"],
       hooks: ["/bin/hook", "@hooks/stop"],
-      config: {example:["./literal", null, false]},
-      sandbox: {component:"@sandboxes/fence", tools: {shell:{read:["~/cache"],write:[],domains:["*.example.com"]}}}
+      sandbox: "@sandboxes/fence",
+      config: {example:["./literal", null, false],
+        shell:{sandbox_access:{read:["~/cache"],write:[],domains:["*.example.com"]}}}
     }
   }
 ')
 print -r -- "$valid_header" | schema_eval 'canonical_session_header' >/dev/null
-print -r -- "$valid_header" | jq -c 'del(.profile.sandbox.component)' |
+print -r -- "$valid_header" | jq -c 'del(.profile.sandbox)' |
   schema_eval 'canonical_session_header' >/dev/null
 print -r -- "$valid_header" | jq -c 'del(.profile.config)' |
   schema_eval 'canonical_session_header' >/dev/null
@@ -96,22 +97,22 @@ for patch in '.extra=true' '.profile.extra=true' '.profile.env={}' \
     '.profile.config=null' '.profile.config=[]' '.profile.config=false' \
     '.model.config=null' '.model.config=[]' '.model.config=false' \
     '.profile."$schema"="x"' 'del(.profile.hooks)' 'del(.profile.commands)' \
-    '.profile.commands=["relative"]' '.profile.commands=["/a/bad name"]' 'del(.profile.sandbox)' \
+    '.profile.commands=["relative"]' '.profile.commands=["/a/bad name"]' \
     '.model.extra=true' 'del(.model.endpoint)' 'del(.model.request.model)' \
     '.model.context_window=0' 'del(.model)' '.profile.model=.model' '.profile.hooks={}' \
     '.profile.hooks=[{command:"/bin/hook"}]' '.profile.system=["@system/general.md"]' \
-    '.profile.system=[{text:1}]' '.profile.sandbox=true' '.profile.sandbox.extra=1' \
-    '.profile.sandbox.component="fence"' '.profile.sandbox.component=null' \
+    '.profile.system=[{text:1}]' '.profile.sandbox=true' '.profile.sandbox={}' \
+    '.profile.sandbox="fence"' '.profile.sandbox=null' \
     '.profile.tools=["shell"]' '.profile.tools=["/a/shell","/b/shell"]' \
     '.model.provider="./openai_chat"' '.profile.system=[{text:""}]' '.profile.system+=[{text:"two"}]' \
-    '.profile.sandbox.tools.shell.read=[3]' \
-    '.profile.sandbox.tools.shell.execute=["./relative"]' \
-    '.profile.sandbox.tools.shell.extends="../policy.json"' \
-    '.profile.sandbox.tools.missing={read:[],write:[],domains:[]}' \
-    '.profile.sandbox.tools.shell.read=null' '.profile.sandbox.tools=[]' \
-    '.profile.sandbox.tools.shell.replace="yes"' \
-    '.profile.sandbox.tools.shell.domains=null' \
-    '.profile.sandbox.tools.shell.domains=[3]' \
+    '.profile.config.shell.sandbox_access.read=[3]' \
+    '.profile.config.shell.sandbox_access.execute=["./relative"]' \
+    '.profile.config.shell.sandbox_access.extends="../policy.json"' \
+    '.profile.config.missing.sandbox_access={read:[]}' \
+    '.profile.config.shell.sandbox_access.read=null' \
+    '.profile.config.shell.sandbox_access.replace="yes"' \
+    '.profile.config.shell.sandbox_access.domains=null' \
+    '.profile.config.shell.sandbox_access.domains=[3]' \
     '.cwd="./project"'; do
   if jq -c "$patch" <<<"$valid_header" |
       schema_eval 'canonical_session_header' >/dev/null 2>&1; then
@@ -125,9 +126,9 @@ jq -L "$ROOT" -e --arg share /opt/sf/share --arg home /home/me '
   {profile, model} as $stored |
   ($stored | header_expand($share; $home)) as $expanded |
   $expanded.profile.tools == ["/opt/sf/share/tools/shell", "/home/me/tools/jira"] and
-  $expanded.profile.sandbox.component == "/opt/sf/share/sandboxes/fence" and
-  $expanded.profile.sandbox.tools.shell.read == ["/home/me/cache"] and
-  $expanded.profile.sandbox.tools.shell.domains == ["*.example.com"] and
+  $expanded.profile.sandbox == "/opt/sf/share/sandboxes/fence" and
+  $expanded.profile.config.shell.sandbox_access.read == ["/home/me/cache"] and
+  $expanded.profile.config.shell.sandbox_access.domains == ["*.example.com"] and
   $expanded.model.provider == "/opt/sf/share/providers/openai_chat" and
   ($expanded | header_store($share; $home)) == $stored
 ' <<<"$valid_header" >/dev/null || fail 'stored profile paths did not round-trip'
@@ -137,10 +138,10 @@ jq -L "$ROOT" -e --arg share /opt/sf/share --arg home /home/me '
   include "lib/profile";
   header_expand($share; $home) |
   .profile.tools = ["/opt/sf/share/profiles/default/tools/shell", "/opt/other/jira"] |
-  .profile.sandbox.tools.shell.write = ["/opt/sf/share/tools"] |
+  .profile.config.shell.sandbox_access.write = ["/opt/sf/share/tools"] |
   header_store($share; $home) |
   .profile.tools == ["@profiles/default/tools/shell", "/opt/other/jira"] and
-  .profile.sandbox.tools.shell.write == ["@tools"]
+  .profile.config.shell.sandbox_access.write == ["@tools"]
 ' <<<"$valid_header" >/dev/null || fail 'bundled paths did not store with "@"'
 
 # Tool manifests validate sandboxing.

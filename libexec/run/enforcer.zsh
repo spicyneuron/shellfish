@@ -2,8 +2,8 @@
 sf_run_sandbox_load() {
   SF_RUN[sandbox_error]=''
   SF_RUN[sandbox_capabilities]='[]'
-  if sf_profile_sandbox "$SF_RUN[sandbox_directory]"; then
-    SF_RUN[sandbox_capabilities]=$REPLY
+  if sf_profile_sandbox "$SF_RUN[sandbox_directory]" "$(jq -c '.config // {}' <<<"$1")"; then
+    SF_RUN+=( "${reply[@]}" )
   else
     SF_RUN[sandbox_error]=$SF_ERROR
   fi
@@ -30,7 +30,7 @@ sf_run_sandbox_phase() {
   capture=$REPLY
   {
     sf_process_run "$capture" "$sandbox_state" /dev/null "$SF_RUN[max_capture]" 0 : \
-      "$script" "$sandbox_state" "$SF_RUN[cwd]" || return
+      env "SHELLFISH_CONFIG=$SF_RUN[sandbox_config]" "$script" "$sandbox_state" "$SF_RUN[cwd]" || return
     result=( "${reply[@]}" )
     (( ! result[interrupted] )) || return $result[interrupted]
     if (( result[exit_code] )); then

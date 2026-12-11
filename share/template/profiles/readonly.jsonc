@@ -8,5 +8,6 @@
   "hooks": [
     "project/instructions", "sandbox/grants",
     "autocompact", "git/identity"
-  ]
+  ],
+  // "sandbox": "fence"
 }

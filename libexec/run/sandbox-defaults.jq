@@ -1,8 +1,7 @@
-# Shared deny rules apply unless the profile replaces access for this tool.
-def sandbox_defaults($replace):
+# Manifest and profile access replace these defaults field by field.
+def sandbox_defaults:
   {read:[], write:[], execute:[], domains:[], pty:false,
-   local_bind:false, local_outbound:false, local_ports:[], deny_read:[], deny_write:[]} +
-  if $replace then {} else
+   local_bind:false, local_outbound:false, local_ports:[]} +
   {deny_read:[
      "**/.env",
      "**/.env.*",
@@ -46,4 +45,4 @@ def sandbox_defaults($replace):
      "**/.git-credentials", "**/.npmrc", "**/.pypirc",
      "**/*.key", "**/*.pem", "**/*.p12", "**/*.pfx",
      "**/.shellfish", "**/.shellfish/**"
-   ]} end;
+   ]};

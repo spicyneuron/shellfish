@@ -19,16 +19,16 @@ sf_run_hook_project() {
         if $manifest.match == null or ($input | test($manifest.match.pattern)) then
           # Use the configured hook name in model context.
           {template:$manifest.user_text, input:$input,
-           script:($directory |
-             if test("/hooks/") then sub(".*/hooks/"; "") else split("/") | last end),
+           script:.name,
            draft:({type:"_execution_start",lifecycle:$lifecycle,
              user_text:render_template($manifest.user_text; {input:$input})} +
              ($manifest | with_entries(select(.key == "user_preview_lines")))),
            max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024
              else $max_capture end)} |
           [$directory, (.max_capture | tostring),
-           (.draft | if .user_text == "" then "" else tojson end), tojson]
-        else [$directory, "", "", ""] end | .[] | field;
+           (.draft | if .user_text == "" then "" else tojson end), tojson,
+           ($manifest.config // {} | tojson)]
+        else [$directory, "", "", "", ""] end | .[] | field;
       . as $input |
       ($model.request.model | field),
       ($hooks[] | select(.manifest.on == $lifecycle) | planned($input)),
@@ -121,7 +121,6 @@ sf_run_hooks() {
   environment=(
     "${SF_ENVIRONMENT_VALUES[@]}"
     "SHELLFISH_SESSION=$session"
-    "SHELLFISH_CONFIG=$SF_RUN[config]"
     "SHELLFISH_MODEL=$plan[1]"
     "SHELLFISH_EXECUTABLE=$SF_ENTRY"
     "SHELLFISH_MODE=${SHELLFISH_MODE-}"
@@ -137,7 +136,7 @@ sf_run_hooks() {
   if ! print -rn -- "$input_text" >"$input"; then
     error="cannot prepare $lifecycle hook input"
   else
-    for (( i = 2; i <= ${#plan}; i += 4 )); do
+    for (( i = 2; i <= ${#plan}; i += 5 )); do
       command=$plan[i]
       [[ -d $command && -x $command/run ]] || {
         error="hook command is not executable: $command"
@@ -157,6 +156,7 @@ sf_run_hooks() {
       elif ! sf_run_component_execute "${watch[@]}" "$directory" "${SF_RUN[cwd]:A}" "$input" "$max_capture" \
           "$max_content" sf_run_hook_line /usr/bin/env "${environment[@]}" "SHELLFISH_MAX_CAPTURE_KB=$(( max_capture / 1024 ))" \
           "SHELLFISH_MAX_CONTENT_KB=$(( max_content / 1024 ))" \
+          "SHELLFISH_CONFIG=$plan[i+4]" \
           "$command/run" "$@"; then
         error=$SF_ERROR
       else

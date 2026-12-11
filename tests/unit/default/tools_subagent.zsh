@@ -13,7 +13,7 @@ child="$tmp/.subagent-$id.jsonl"
 [[ -f $child ]] || fail 'hidden child was not created'
 assert_canonical_session "$child"
 jq -e -s '
-  .[0].profile.sandbox == {tools:{}} and .[0].profile.tools == [] and
+  .[0].profile.sandbox == null and .[0].profile.tools == [] and
   (.[1:] | map(.type)) == ["state_update","user","assistant"] and
   (.[0] | has("parent") | not) and
   .[1] == {type:"state_update",name:"subagent",value:true} and
@@ -57,7 +57,7 @@ jq -e -s '
 typeset inspected
 inspected=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$id\"}" |
   SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>/dev/null) || fail 'inspect failed'
+  run_agent 3>/dev/null) || fail 'inspect failed'
 jq -e --arg id "$id" '.agent_id == $id and
   .working == false and .settled == true and .answer == "child answer"' \
   <<<"$inspected" >/dev/null || fail 'inspect output is wrong'
@@ -70,7 +70,7 @@ assert_canonical_session "$child"
 jq -e -s '
   [.[] | select(.type == "user") | .content[0].text] ==
     ["child task","next child task","next child task"] and
-  .[0].profile.sandbox == {tools:{}} and .[0].profile.tools == [] and
+  .[0].profile.sandbox == null and .[0].profile.tools == [] and
   ([.[] | select(.type == "assistant" and .stop == "end") |
     .content[0].text] | length) == 3
 ' "$child" >/dev/null || fail 'continuation did not reuse the frozen child profile'
@@ -83,13 +83,13 @@ jq -e -s --arg id "$id" '
 ' "$session" >/dev/null || fail 'continuation results were not durable'
 if print -r -- '{"operation":"continue","agent_id":"00000000000000000000000000000000","task":"bad"}' |
     SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+    run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
   fail 'unknown continuation ID was accepted'
 fi
 [[ ! -s "$tmp/refused-state" ]] || fail 'unknown continuation wrote state'
 if print -r -- '{"operation":"start","profile":"child","task":"recurse"}' |
     SHELLFISH_SESSION="$child" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+    run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'child recursion was accepted'
 fi
 typeset limited_session="$tmp/limited-parent.jsonl"
@@ -100,8 +100,8 @@ for value in null false 1 '[]' '"text"' '{"unknown":1}' '{"max_active":null}' \
     if .type == "session" then .profile.config.subagent=$value else . end
   ' "$session" >"$limited_session"
   if print -r -- '{"operation":"start","profile":"child","task":"bad limit"}' |
-      SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_session_config "$limited_session")" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-      "$agent/run" 3>"$tmp/refused-state" >"$tmp/limit.out" 2>"$tmp/limit.err"; then
+      SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$limited_session")" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
+      run_agent 3>"$tmp/refused-state" >"$tmp/limit.out" 2>"$tmp/limit.err"; then
     fail "invalid subagent configuration was accepted: $value"
   fi
   grep -q 'config.subagent' "$tmp/limit.err"
@@ -121,8 +121,8 @@ hold() {
 }
 for slot in 1 2 3 4; do hold occupied-$slot "$limited_session"; done
 if print -r -- '{"operation":"start","profile":"child","task":"default cap"}' |
-    SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_session_config "$limited_session")" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state" >"$tmp/limit.out"; then
+    SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$limited_session")" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
+    run_agent 3>"$tmp/refused-state" >"$tmp/limit.out"; then
   fail 'default active-subagent limit was ignored'
 fi
 grep -q 'active subagent limit reached (4)' "$tmp/limit.out"
@@ -131,26 +131,26 @@ jq -c 'if .type == "session" then .profile.config.subagent.max_active=1 else . e
   "$session" >"$limited_session"
 hold occupied "$limited_session"
 if print -r -- '{"operation":"start","profile":"child","task":"at cap"}' |
-    SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_session_config "$limited_session")" \
+    SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$limited_session")" \
     SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+    run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'full active-subagent limit was ignored'
 fi
 if print -r -- "{\"operation\":\"continue\",\"agent_id\":\"$id\",\"task\":\"at cap\"}" |
-    SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_session_config "$limited_session")" \
+    SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$limited_session")" \
     SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+    run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
   fail 'continuation ignored full active-subagent limit'
 fi
 [[ ! -s "$tmp/refused-state" ]] || fail 'capped continuation wrote state'
 print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$id\"}" |
-  SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_session_config "$limited_session")" \
+  SHELLFISH_SESSION="$limited_session" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$limited_session")" \
   SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>/dev/null >/dev/null || fail 'inspect was blocked at the cap'
+  run_agent 3>/dev/null >/dev/null || fail 'inspect was blocked at the cap'
 for fd in $held; do zsystem flock -u $fd; done
 if print -r -- '{"operation":"inspect","agent_id":"00000000000000000000000000000000"}' |
     SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+    run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'unknown subagent ID was accepted'
 fi
 typeset bad_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -158,12 +158,12 @@ print -r -- "{\"type\":\"state_update\",\"name\":\"subagents/$bad_id\",\"value\"
 print -r -- '{}' >"$tmp/.subagent-$bad_id.jsonl"
 if print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$bad_id\"}" |
     SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+    run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'invalid child transcript was inspected'
 fi
 if print -r -- "{\"operation\":\"continue\",\"agent_id\":\"$bad_id\",\"task\":\"bad\"}" |
     SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+    run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
   fail 'invalid child transcript was continued'
 fi
 [[ ! -s "$tmp/refused-state" ]] || fail 'invalid child wrote state'
@@ -171,13 +171,13 @@ typeset missing_id=cccccccccccccccccccccccccccccccc
 print -r -- "{\"type\":\"state_update\",\"name\":\"subagents/$missing_id\",\"value\":true}" >>"$session"
 if print -r -- "{\"operation\":\"continue\",\"agent_id\":\"$missing_id\",\"task\":\"bad\"}" |
     SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+    run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
   fail 'missing child transcript was continued'
 fi
 [[ ! -s "$tmp/refused-state" ]] || fail 'missing child wrote state'
 if print -r -- "{\"operation\":\"continue\",\"agent_id\":\"$id\",\"task\":\"bad\",\"profile\":\"child\"}" |
     SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+    run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
   fail 'continuation accepted a profile override'
 fi
 
@@ -232,7 +232,7 @@ stop_id=$(jq -r -s '[.[] | select(.type == "state_update" and
 stop_child="$tmp/.subagent-$stop_id.jsonl"
 stop_inspection=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$stop_id\"}" |
   SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>"$tmp/refused-state") || fail 'stop-hook inspection failed'
+  run_agent 3>"$tmp/refused-state") || fail 'stop-hook inspection failed'
 jq -e '.working == false and .settled == true and
   .answer == "child answer" and .last_record == "hook_result"' \
   <<<$stop_inspection >/dev/null || fail 'stop-hook inspection was misreported'
@@ -250,13 +250,13 @@ integer failed_code=0
 failed_result=$(jq -cn --arg id "$stop_id" \
   '{operation:"continue",agent_id:$id,task:"child error"}' |
   SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>"$tmp/refused-state") || failed_code=$?
+  run_agent 3>"$tmp/refused-state") || failed_code=$?
 (( failed_code != 0 )) || fail 'failed continuation succeeded'
 jq -e --argjson code "$failed_code" '.exit_code == $code and .answer == null' \
   <<<$failed_result >/dev/null || fail 'failed continuation returned an old answer'
 stop_inspection=$(jq -cn --arg id "$stop_id" '{operation:"inspect",agent_id:$id}' |
   SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>"$tmp/refused-state") || fail 'failed continuation inspection failed'
+  run_agent 3>"$tmp/refused-state") || fail 'failed continuation inspection failed'
 jq -en --argjson result "$failed_result" --argjson inspection "$stop_inspection" \
   '$inspection.working == false and $inspection.settled == true and
    $inspection.answer == $result.answer' >/dev/null || fail 'failed outcomes disagree'
@@ -266,7 +266,7 @@ typeset retry_result
 retry_result=$(jq -cn --arg id "$stop_id" \
   '{operation:"continue",agent_id:$id,task:"retry child task"}' |
   SF_AGENT_STOP_DENY=1 SHELLFISH_SESSION="$stop_parent" \
-  SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" "$agent/run" 3>"$tmp/refused-state") ||
+  SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>"$tmp/refused-state") ||
   fail 'stop-hook retry failed'
 jq -e '.exit_code == 0 and .answer == "child answer"' <<<$retry_result >/dev/null ||
   fail 'stop-hook retry lost its answer'
@@ -295,7 +295,7 @@ for phase in pending denied finished failed; do
   assert_canonical_session "$outcome_child"
   outcome_result=$(jq -cn --arg id "$outcome_id" '{operation:"inspect",agent_id:$id}' |
     SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$tmp/refused-state") || fail "$phase inspection failed"
+    run_agent 3>"$tmp/refused-state") || fail "$phase inspection failed"
   jq -e --arg phase "$phase" --argjson result "$retry_result" '
     .working == false and .last_record == "state_update" and
     .settled == ($phase == "finished" or $phase == "failed") and
@@ -308,7 +308,7 @@ print -r -- "$id" >"$SF_AGENT_ID_FILE"
 typeset own_result own_id
 own_result=$(print -r -- '{"operation":"start","task":"child task"}' |
   SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  "$agent/run" 3>/dev/null) || fail 'start with the parent profile failed'
+  run_agent 3>/dev/null) || fail 'start with the parent profile failed'
 jq -e '.answer == "child answer"' <<<"$own_result" >/dev/null || fail 'parent-profile child did not answer'
 own_id=$(jq -r '.agent_id' <<<"$own_result")
 jq -e -n --slurpfile parent "$session" --slurpfile child "$tmp/.subagent-$own_id.jsonl" '
@@ -333,7 +333,7 @@ for mark_input in '{"operation":"start","task":"/mark"}' \
     '{"operation":"start","fork":true,"task":"/mark"}'; do
   mark_result=$(print -r -- "$mark_input" |
     SHELLFISH_SESSION="$mark_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null) || fail "command task failed: $mark_input"
+    run_agent 3>/dev/null) || fail "command task failed: $mark_input"
   [[ ! -e $SF_AGENT_MARKER ]] || fail "subagent ran a command: $mark_input"
   jq -e '.answer == "child answer"' <<<"$mark_result" >/dev/null ||
     fail "command task did not reach the child model: $mark_input"
@@ -392,28 +392,28 @@ jq -e -s 'map(.type) == ["session","user","error","state_update","user","assista
   "$tmp/.subagent-$recovered_id.jsonl" >/dev/null || fail 'recovered prefix was not inherited'
 if print -r -- '{"operation":"start","profile":"child","fork":true,"task":"bad"}' |
     SHELLFISH_SESSION="$fork_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+    run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'both fork origins were accepted'
 fi
 # A model-chosen profile cannot be a path or leave profiles/.
 for profile in "$tmp/evil.jsonc" '~/evil.jsonc' '@profiles/coding.jsonc' '../evil'; do
   if jq -cn --arg profile "$profile" '{operation:"start",profile:$profile,task:"bad"}' |
-      SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$fork_parent")" \
-      SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+      SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$fork_parent")" \
+      SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>/dev/null >/dev/null 2>&1; then
     fail "subagent accepted profile reference: $profile"
   fi
 done
 if print -r -- '{"operation":"start","fork":false,"task":"bad"}' |
     SHELLFISH_SESSION="$fork_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+    run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'false fork origin was accepted'
 fi
 
 # list reports the configured choices, and only those can start.
 typeset choices model_result model_id
 choices=$(print -r -- '{"operation":"list"}' |
-  SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$fork_parent")" \
-  SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" "$agent/run" 3>/dev/null) || fail 'list failed'
+  SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$fork_parent")" \
+  SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>/dev/null) || fail 'list failed'
 jq -e '. == {profiles:{child:"Test child","child-stop":"Test child with a stop hook"},
   models:{alt:"Alternate test model"}}' <<<"$choices" >/dev/null ||
   fail 'list did not report the configured choices'
@@ -422,15 +422,15 @@ for input in '{"operation":"start","profile":"unlisted","task":"bad"}' \
     '{"operation":"start","fork":true,"model":"alt","task":"bad"}' \
     '{"operation":"list","task":"bad"}'; do
   if print -r -- "$input" |
-      SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$fork_parent")" \
-      SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" "$agent/run" 3>"$tmp/refused-state" >/dev/null 2>&1; then
+      SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$fork_parent")" \
+      SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then
     fail "unavailable choice was accepted: $input"
   fi
   [[ ! -s "$tmp/refused-state" ]] || fail "unavailable choice wrote state: $input"
 done
 model_result=$(print -r -- '{"operation":"start","profile":"child","model":"alt","task":"child task"}' |
-  SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_session_config "$fork_parent")" \
-  SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" "$agent/run" 3>/dev/null) ||
+  SHELLFISH_SESSION="$fork_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$fork_parent")" \
+  SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>/dev/null) ||
   fail 'start with a listed model failed'
 jq -e '.answer == "child answer"' <<<"$model_result" >/dev/null || fail 'chosen-model child did not answer'
 model_id=$(jq -r '.agent_id' <<<"$model_result")
@@ -458,7 +458,7 @@ print -r -- '{"type":"user","content":[{"type":"text","text":"fork now"}]}' >>"$
 typeset watcher=$!
 if print -r -- '{"operation":"start","fork":true,"task":"delegated task"}' |
     SHELLFISH_SESSION="$bad_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>"$bad_events" >/dev/null 2>&1; then
+    run_agent 3>"$bad_events" >/dev/null 2>&1; then
   fail 'noncanonical completed prefix ran a child turn'
 fi
 wait "$watcher" || fail 'reservation watcher failed'
@@ -472,6 +472,6 @@ sf_test_session "$malformed_parent"
 print -r -- '{broken' >>"$malformed_parent"
 if print -r -- '{"operation":"start","fork":true,"task":"bad"}' |
     SHELLFISH_SESSION="$malformed_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    "$agent/run" 3>/dev/null >/dev/null 2>&1; then
+    run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'malformed parent JSON was accepted'
 fi

@@ -127,7 +127,7 @@ assert_canonical_session() {
 sf_test_frozen_profile() {
   typeset -g SF_TEST_PROFILE SF_TEST_MODEL
   SF_TEST_PROFILE=$(jq -cn --arg tool "$ROOT/share/tools/shell" '
-    {system:[], tools:[$tool], commands:[], hooks:[], sandbox:{tools:{}}}
+    {system:[], tools:[$tool], commands:[], hooks:[]}
   ')
   SF_TEST_MODEL=$(jq -cn --arg provider "${SF_TEST_PROVIDER:h}" '
     {provider:$provider,endpoint:"https://example.invalid/test",request:{model:"test-model"}}
@@ -168,8 +168,16 @@ sf_test_hook() {
   chmod +x "$directory/run"
 }
 
-# The profile config the core passes a session's components.
-sf_test_session_config() { head -n 1 -- "$1" | jq -c '.profile.config // {}'; }
+# For tests that invoke a bundled component directly.
+sf_test_component_config() {
+  local name=$1 session=$2
+  head -n 1 -- "$session" | jq -c --arg name "$name" --slurpfile manifest "$ROOT/share/$name/manifest.json" '
+    ($name | sub("^[^/]+/"; "")) as $key |
+    (.profile.config // {} | if has($key) then .[$key] else {} end) as $override |
+    if $override | type == "object" then ($manifest[0].config // {}) * $override
+    else $override end
+  '
+}
 
 sf_test_session() {
   local session=$1 cwd created header

@@ -44,9 +44,10 @@ def details_actions:
   def names(kind):
     [.profile[kind][]? | sub("^.*" + kind + "/"; "")] | join(", ");
   [["details", names("tools"), names("commands"), names("hooks")] +
-    (.profile.sandbox |
-      if .component then [(.component | split("/") | last)] +
-        [[.tools[].read[]?], [.tools[].write[]?], [.tools[].domains[]?] | length | tostring]
+    (.profile |
+      if .sandbox then [(.sandbox | split("/") | last)] +
+        [("read", "write", "domains") as $kind |
+          [.config[]? | objects | .sandbox_access[$kind][]?] | length | tostring]
       else ["", "", "", ""] end)];
 
 # A result or draft carries its own preview hint.

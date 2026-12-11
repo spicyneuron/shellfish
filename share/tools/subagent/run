@@ -47,9 +47,7 @@ read_outcome() {
 }
 
 # Subagents cannot delegate.
-typeset detach='(.tools // []) as $tools |
-  .tools = ($tools | map(select(rtrimstr("/") | split("/") | last != $self))) |
-  if .sandbox.tools then .sandbox.tools |= del(.[$self]) else . end'
+typeset detach='.tools |= map(select(rtrimstr("/") | split("/") | last != $self))'
 typeset marker='{"type":"state_update","name":"subagent","value":true}'
 
 input=$(cat) || fail 'cannot read input'
@@ -86,11 +84,8 @@ settings=$(jq -ce '
   def choices: type == "object" and all(to_entries[];
     (.key | test("^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)*$")) and
     (.value | type == "string" and length > 0));
-  if has("subagent") then .subagent else {} end |
   if type == "object" and (keys - ["max_active", "models", "profiles"]) == [] then .
   else error("config.subagent must be an object containing only max_active, profiles, and models") end |
-  {max_active:(if has("max_active") then .max_active else 4 end),
-   profiles:(.profiles // {}), models:(.models // {})} |
   if .max_active | type == "number" and floor == . and . > 0 then .
   else error("config.subagent.max_active must be a positive integer") end |
   if (.profiles | choices) and (.models | choices) then .

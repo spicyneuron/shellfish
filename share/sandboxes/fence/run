@@ -10,7 +10,8 @@ runner=$(command -v fence) || refuse 'sandboxing requires fence on PATH'
 case $runner in /*) ;; *) runner=$PWD/$runner ;; esac
 state=$1 request=$2
 cwd=$(printf '%s\n' "$request" | jq -er '.cwd') &&
-  executable=$(printf '%s\n' "$request" | jq -er '.executable') ||
+  executable=$(printf '%s\n' "$request" | jq -er '.executable') &&
+  tool_config=$(printf '%s\n' "$request" | jq -ce '.config') ||
   refuse 'cannot read sandbox request'
 scratch=$(mktemp -d "$state/call.XXXXXX") || refuse 'cannot prepare sandbox call'
 trap 'rm -rf -- "$scratch"' EXIT
@@ -32,6 +33,7 @@ fi
 # Fence adds proxy variables to the tool's filtered environment.
 (
   cd -- "$cwd" || refuse "sandbox working directory is unavailable: $cwd"
+  export SHELLFISH_CONFIG="$tool_config"
   exec "$runner" "$@" -- "$executable"
 )
 code=$?

@@ -5,8 +5,8 @@ setopt extended_glob no_aliases no_multios pipe_fail
 
 local config policy system header context target settings response content result reason feedback
 local model decision_model='' counter selection name value
-local allow_threshold=0.8
-integer max_input_kb=24 max_rejections=2 rejected=0
+local allow_threshold
+integer max_input_kb max_rejections rejected=0
 local -a overrides
 
 finish_review() {
@@ -21,11 +21,9 @@ config=$(jq -ce '
   def name: type == "string" and
     test("^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$");
   def positive: type == "number" and . == floor and . > 0;
-  (.nudge // {}) | if has("self_review") then .self_review else {} end |
   select(type == "object" and
     (keys - ["model","decision_model","allow_threshold","max_input_kb","max_rejections","questions"]) == [] and
     ((has("model") and has("decision_model")) | not) and
-    ((has("allow_threshold") | not) or has("decision_model")) and
     ((has("model") | not) or (.model | name)) and
     ((has("decision_model") | not) or (.decision_model | name)) and
     ((has("allow_threshold") | not) or (.allow_threshold | type == "number" and . > 0 and . <= 1)) and
@@ -110,7 +108,7 @@ else
       --argjson context "$context" --argjson settings "$settings" '
     ($header | del(.model.request.response_schema) | .model *= $settings |
       .profile |= (.system=[{text:$system}] | .tools=[] | .hooks=[] |
-        .sandbox = {tools:{}})),
+        del(.sandbox, .config))),
     {type:"user",content:[{type:"text",text:($context | tojson)}]}
   ' >"$SHELLFISH_TURN_STATE/self-review.jsonl" || failed_review 'Could not construct review session.'
   response=$("$SHELLFISH_EXECUTABLE" request "${overrides[@]}" \

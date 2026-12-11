@@ -100,8 +100,7 @@ sf_run_components() {
   sf_jq_fields -cn --argjson components "$REPLY" --argjson profile "$profile" '
     include "lib/fields";
     ($components | to_entries[] | entry(.key; .value | tojson)),
-    entry("config"; $profile.config // {} | tojson),
-    entry("sandbox_directory"; $profile.sandbox.component // ""),
+    entry("sandbox_directory"; $profile.sandbox // ""),
     entry("lifecycles"; $components |
       [.hooks[].manifest.on] |
       unique | join(" ")),
@@ -109,7 +108,7 @@ sf_run_components() {
   ' || { sf_fail 'cannot prepare components'; return; }
   SF_RUN+=( "${reply[@]}" )
   if [[ -n $SF_RUN[sandbox_directory] ]]; then
-    sf_run_sandbox_load
+    sf_run_sandbox_load "$profile"
   fi
 }
 
@@ -124,7 +123,6 @@ sf_run_inspect() {
   SF_RUN[profile]=$SF_RUN_STEP[profile]
   SF_RUN[model]=$SF_RUN_STEP[model]
   SF_RUN[cwd]=$SF_RUN_STEP[cwd]
-  SF_RUN[user_approval_timeout]=$SF_RUN_STEP[user_approval_timeout]
   SF_RUN[hook_id]=$SF_RUN_STEP[hook_id]
   if (( ! catalog_ready )); then
     sf_run_components "$SF_RUN[profile]" || return

@@ -30,13 +30,13 @@ Commands, hooks, providers, and sandboxes are trusted programs running with user
 
 A key kept only in `.env` is invisible to tools that do not declare it. Choosing a custom hook, command, or provider gives that program access to your credentials.
 
-Tools and hooks receive the frozen profile's `config` as `SHELLFISH_CONFIG`, including when sandboxed.
+Tools, commands, hooks, and sandboxes receive their own merged settings as `SHELLFISH_CONFIG`. Declare defaults in the manifest's `config` object. A profile overrides those values by component name. Components validate the settings they consume.
 
-Tools and hooks receive `SHELLFISH_SESSION`, `SHELLFISH_EXECUTABLE`, `SHELLFISH_DIR`, and `SHELLFISH_SHARE_DIR` alongside their configuration. Hooks also receive the model and turn context. Use public `shellfish` commands to compose workflows rather than modifying transcript files directly.
+Tools, commands, and hooks receive `SHELLFISH_SESSION`, `SHELLFISH_EXECUTABLE`, `SHELLFISH_DIR`, and `SHELLFISH_SHARE_DIR` alongside their configuration. Hooks also receive the model and turn context. Use public `shellfish` commands to compose workflows rather than modifying transcript files directly.
 
 ## Sandboxes
 
-A sandbox component requires an executable `run` and a manifest listing which [access rules](PROFILE.md#sandbox) it can enforce in `capabilities`. Omitted capabilities must be unavailable to the tool, not unrestricted. Shellfish handles approvals and passes resolved access to the sandbox. The sandbox handles enforcement, including how host paths map to the tool's working directory and filesystem.
+A sandbox component requires an executable `run` and a manifest listing which [access rules](PROFILE.md#sandbox) it can enforce in `capabilities`. Omitted capabilities must be unavailable to the tool, not unrestricted. Shellfish handles approvals and passes resolved access to the sandbox. The sandbox handles enforcement, including how host paths map to the tool's working directory and filesystem. The sandbox gets its own `SHELLFISH_CONFIG` and passes the tool's settings from the launch request's `config` to the tool as its `SHELLFISH_CONFIG`.
 
 Optional `start` and `end` scripts bracket a sandbox session within a turn. A sandbox starts only when an authorized call needs it. Calls in the turn can share sandbox state, which is cleaned up when the turn finishes or is cancelled. Fence needs no setup or teardown. Its built-in command blocklist is an extra protection specific to that component.
 

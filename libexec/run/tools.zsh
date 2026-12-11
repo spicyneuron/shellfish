@@ -70,7 +70,7 @@ sf_run_tool_execute() {
     "HOME=${HOME:-$cwd}" "PATH=$PATH" "TERM=${TERM:-dumb}"
     "LANG=${LANG:-C}" "SHELLFISH_DIR=$config_dir"
     "SHELLFISH_MAX_CAPTURE_KB=$(( max_capture / 1024 ))" "SHELLFISH_MAX_CONTENT_KB=$(( max_content / 1024 ))"
-    "SHELLFISH_SESSION=$session" "SHELLFISH_CONFIG=$SF_RUN[config]"
+    "SHELLFISH_SESSION=$session"
     "SHELLFISH_EXECUTABLE=$SF_ENTRY" "SHELLFISH_SHARE_DIR=$SF_SHARE"
   )
   [[ -z ${LC_ALL-} ]] || arguments+=( "LC_ALL=$LC_ALL" )
@@ -79,11 +79,12 @@ sf_run_tool_execute() {
   arguments+=( "TMPDIR=$temp_dir" "TMPPREFIX=$temp_dir/zsh" )
   if [[ $sandbox == true ]]; then
     # The component receives host paths separately from the tool's stdin and fd 3.
-    spec=$(jq -c --arg cwd "$cwd" --arg executable "$command" \
-      '{cwd:$cwd,executable:$executable,rules:.}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
+    spec=$(jq -c --arg cwd "$cwd" --arg executable "${command:A}" \
+      --argjson config "$SF_TOOL_PLAN[config]" \
+      '{cwd:$cwd,executable:$executable,rules:.,config:$config}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
       { sf_fail 'cannot prepare sandbox request'; return; }
     # A successful exec replaces the launcher and never runs its exit trap.
-    process_command=( /usr/bin/env -i "${arguments[@]}" /bin/sh -c '
+    process_command=( /usr/bin/env -i "${arguments[@]}" "SHELLFISH_CONFIG=$SF_RUN[sandbox_config]" /bin/sh -c '
       if [ -n "${BASH_VERSION-}" ]; then shopt -s execfail; fi
       trap '\''printf "cannot launch sandbox component: %s (exit %s)\n" "$1" "$?"'\'' 0
       exec "$@"
@@ -91,7 +92,7 @@ sf_run_tool_execute() {
       "$SF_RUN[sandbox_directory]/run" "$sandbox_state" "$spec" )
     cwd=$sandbox_state
   else
-    process_command=( /usr/bin/env "${arguments[@]}" "$command" )
+    process_command=( /usr/bin/env "${arguments[@]}" "SHELLFISH_CONFIG=$SF_TOOL_PLAN[config]" "$command" )
   fi
   sf_run_component_begin "$session" "$SF_TOOL_PLAN[component]"
   sf_run_component_start "$SF_TOOL_PLAN[component]" || {

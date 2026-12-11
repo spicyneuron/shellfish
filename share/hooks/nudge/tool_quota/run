@@ -4,8 +4,8 @@ emulate -R zsh
 setopt no_aliases
 
 exec jq -nr --argjson config "${SHELLFISH_CONFIG:-{\}}" '
-  (try $config.nudge.tool_quota.max_calls catch null |
-    if type == "number" and . > 0 and . == floor then . else 10 end) as $limit |
+  ($config.max_calls |
+    if type == "number" and . > 0 and . == floor then . else error("invalid max_calls") end) as $limit |
   reduce inputs as $record (0;
     if $record.type == "assistant" and
       any($record.content[]; .type == "text" and .text != "") then 0

@@ -18,17 +18,17 @@ for profile in \
     fail "invalid profile was accepted: $profile"
   fi
 done
-print -r -- '{"sandbox":{},"system":["x.md"],"tools":[],"hooks":["h"]}' |
+print -r -- '{"sandbox":"fence","system":["x.md"],"tools":[],"hooks":["h"]}' |
   profile_eval 'config_profile(["p"])' >/dev/null
-print -r -- '{"sandbox":{"tools":{"shell":{"read":["./x"]}}},"system":[{"text":"t"}]}' |
+print -r -- '{"config":{"shell":{"sandbox_access":{"read":["./x"]}}},"system":[{"text":"t"}]}' |
   profile_eval 'config_profile(["p"])' >/dev/null
 profile_eval '
-  {sandbox:{tools:{shell:{replace:true,
+  {config:{shell:{sandbox_access:{
     read:[".","cache","./relative","~/cache","**/notes"],
     execute:["~/bin"],deny_write:[],domains:["*"],pty:false,
     local_bind:true,local_outbound:false,local_ports:[8080]}}}} |
   config_profile(["p"]) | config_relative("profile"; "/profiles") |
-  .sandbox.tools.shell == {replace:true,
+  .config.shell.sandbox_access == {
     read:[".","cache","/profiles/relative","~/cache","**/notes"],
     execute:["~/bin"],deny_write:[],domains:["*"],pty:false,
     local_bind:true,local_outbound:false,local_ports:[8080]}
@@ -104,8 +104,9 @@ fi
   mkdir -p "$SF_SHARE/hooks"
   print -r -- 'not executable' >"$SF_SHARE/hooks/disabled"
   sf_test_profile bad '{"hooks":["@hooks/disabled"]}'
-  if sf_profile_resolve_args -p bad -m probe; then
+  sf_profile_resolve_args -p bad -m probe
+  if sf_profile_components "$(jq -c .profile <<<"$REPLY")"; then
     fail 'non-executable hook was accepted'
   fi
-  [[ $SF_ERROR == 'invalid hooks reference: @hooks/disabled' ]]
+  [[ $SF_ERROR == "invalid hooks reference: $SF_SHARE/hooks/disabled" ]]
 )

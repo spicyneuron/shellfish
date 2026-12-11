@@ -1,5 +1,6 @@
 zmodload zsh/datetime
 zmodload zsh/zselect
+typeset -ri SF_PERMISSION_SECONDS=120
 
 # Poll client input, then apply the default once its countdown ends. These
 # locals belong to sf_run_permission, and review hooks poll through it too.
@@ -21,7 +22,7 @@ sf_run_permission_poll() {
     case $choice in
       (hold)
         permission_held=1
-        sf_run_permission_countdown deny '' "$SF_RUN[user_approval_timeout]" || return 1 ;;
+        sf_run_permission_countdown deny '' "$SF_PERMISSION_SECONDS" || return 1 ;;
       (approve|approve_session|deny)
         permission_decision=$choice
         [[ $choice != deny ]] || permission_reason='sandbox access denied by user'
@@ -52,7 +53,7 @@ sf_run_permission() {
   local session=$1 turn_state=$2 permission_id='' permission_decision=''
   local permission_reason='' permission_error='' permission_default=deny
   local permission_default_reason='' request
-  float permission_deadline=$(( EPOCHREALTIME + SF_RUN[user_approval_timeout] ))
+  float permission_deadline=$(( EPOCHREALTIME + SF_PERMISSION_SECONDS ))
   integer permission_held=0 reviewing=0
   local -A review
   (( SF_RUN[permission_count] += 1 ))
@@ -66,7 +67,7 @@ sf_run_permission() {
   sf_run_emit "$(jq -cn --arg id "$permission_id" --arg name "$SF_TOOL_PLAN[name]" \
     --argjson input "$SF_TOOL_PLAN[execution_input]" --arg reason "$SF_TOOL_PLAN[permission_reason]" \
     --argjson access "$SF_TOOL_PLAN[access]" --argjson reviewing $reviewing \
-    --argjson timeout "$SF_RUN[user_approval_timeout]" '
+    --argjson timeout "$SF_PERMISSION_SECONDS" '
       {type:"_tool_permission_request",id:$id,tool:{name:$name,input:$input},
        access:$access,reason:$reason,timeout:$timeout,reviewing:($reviewing == 1)}')" || return 1
   {

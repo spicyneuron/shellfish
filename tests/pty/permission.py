@@ -8,7 +8,7 @@ from pathlib import Path
 
 from _session import Session, run
 
-FENCE = ["--sandbox", '{"component":"fence"}']
+FENCE = ["--sandbox", "fence"]
 
 HOLD_PERMISSION_HOOK = r"""#!/usr/bin/env zsh
 (( $# == 0 )) || exit 1

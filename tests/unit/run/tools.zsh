@@ -78,7 +78,7 @@ jq -e '.tools[0].description | startswith("edited after creation")' \
 sf_test_shell_tool '.environment=["TMPPREFIX"]'
 
 # A tool that opts out runs normally even when session sandboxing is enabled.
-SF_TEST_PROFILE=$(jq -c '.sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.sandbox="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 sf_test_shell_tool '.sandbox=false | .allow_sandbox_bypass=false | del(.sandbox_access)'
 typeset opted_out_session="$tmp/opted-out.jsonl" opted_out_stream="$tmp/opted-out.stream"
 sf_test_session "$opted_out_session"
@@ -192,7 +192,7 @@ print -rn -- 'review context'
 print -rn -u2 -- 'review display'
 ZSH
 export PERMISSION_INPUT=$permission_input
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | .sandbox="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 sf_test_bind_hooks permission_request "$permission"
 session="$tmp/permission-approve.jsonl"
 sf_test_session "$session"
@@ -233,7 +233,7 @@ for gate in no-sandbox unsupported no-reason reason-only blank-unrequested; do
   sf_test_shell_tool '.environment=["TMPPREFIX"]'
   reason='Required by the test fixture' flag=true
   case $gate in
-    no-sandbox) SF_TEST_PROFILE=$(jq -c 'del(.sandbox.component)' <<<"$SF_TEST_PROFILE") ;;
+    no-sandbox) SF_TEST_PROFILE=$(jq -c 'del(.sandbox)' <<<"$SF_TEST_PROFILE") ;;
     unsupported) sf_test_shell_tool '.allow_sandbox_bypass=false' ;;
     no-reason) reason='' ;;
     reason-only) flag=false ;;
@@ -354,7 +354,7 @@ fi
 [[ ! -e $tool_marker ]] || fail 'unrestricted session approval executed the tool'
 grep -q 'invalid permission response' "$tmp/invalid-approval.err" ||
   fail 'unrestricted session approval did not fail closed'
-head -1 "$session" | jq -e '.profile.sandbox.tools == {}' >/dev/null ||
+head -1 "$session" | jq -e '.profile.config.shell.sandbox_access == null' >/dev/null ||
   fail 'unrestricted session approval changed the session grants'
 
 # Without an answer, the client request is denied and the turn continues.
@@ -367,24 +367,8 @@ jq -e -s 'map(select(.type == "tool_result"))[0] |
   .sandbox_access == "denied"' \
   "$session" >/dev/null || fail 'closed client did not deny the request'
 
-session="$tmp/permission-timeout.jsonl"
-SF_TEST_PROFILE=$(jq -c '.sandbox.user_approval_timeout=1' <<<"$SF_TEST_PROFILE") \
-  sf_test_session "$session"
-# Keep the client connected without delaying the test past the turn's exit.
-mkfifo "$tmp/permission-client"
-exec {client}<>"$tmp/permission-client"
-jq -cn '{type:"user",content:[{type:"text",text:"permission"}]}' >&$client
-print -r -- '{"type":"_tool_permission_response","id":"permission_0","decision":"approve_session"}' >&$client
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_BYPASS=true \
-  "$ROOT/bin/shellfish" run --jsonl --session "$session" <&$client >"$stream" ||
-  fail 'permission timeout failed the turn'
-exec {client}>&-
-jq -e -s 'map(select(.type == "_tool_permission_request"))[0].timeout == 1' \
-  "$stream" >/dev/null || fail 'permission request omitted the configured timeout'
-jq -e -s 'map(select(.type == "tool_result"))[0] |
-  .exit_code == 126 and (.model_content[0].text | endswith("Reason: sandbox access approval timed out\n</sandbox_notice>")) and
-  .sandbox_access == "denied"' \
-  "$session" >/dev/null || fail 'stale answer or timeout did not deny the request'
+jq -e -s 'map(select(.type == "_tool_permission_request"))[0].timeout == 120' \
+  "$stream" >/dev/null || fail 'permission request did not advertise the standard timeout'
 
 # A failing pre hook settles every pending call before the error.
 typeset pre_fail="$tmp/pre-fail"
@@ -394,7 +378,7 @@ cat >/dev/null
 exit 4
 ZSH
 typeset pre_profile=$SF_TEST_PROFILE
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.sandbox.component)' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.sandbox)' <<<"$SF_TEST_PROFILE")
 sf_test_bind_hooks pre_tool_use "$pre_fail"
 session="$tmp/pre-failure.jsonl"
 sf_test_session "$session"
@@ -420,7 +404,7 @@ cat >/dev/null
 print -r -u3 -- '{"state_update":[{"name":"post/failure","value":true}]}'
 exit 3
 ZSH
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.sandbox.component)' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.sandbox)' <<<"$SF_TEST_PROFILE")
 sf_test_bind_hooks post_tool_use "$post_fail"
 session="$tmp/post-failure.jsonl"
 sf_test_session "$session"

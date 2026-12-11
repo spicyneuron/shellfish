@@ -75,16 +75,16 @@ HOME="$home" sf_skills_discover "$flavor/custom" "$tmp/elsewhere"
 
 # Load only valid advertised skills.
 loaded=$(cd "$project" && print -rn -- '{"name":"shared"}' | HOME="$home" \
-  SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool")
+  SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool")
 [[ $loaded == "<skill name=\"shared\" directory=\"${project:A}/.agents/skills/shared\">"*$'# shared instructions'*'</skill>' ]]
 [[ $loaded != *$'\nname: shared\n'* ]]
 HOME="$home" SHELLFISH_DIR="$config" "$ROOT/bin/shellfish" init >/dev/null
 loaded=$(cd "$project" && print -rn -- '{"name":"skill-creator"}' | HOME="$home" \
-  SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool")
+  SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool")
 [[ $loaded == "<skill name=\"skill-creator\" directory=\"${config:A}/skills/skill-creator\">"*'</skill>' ]]
 [[ $loaded != *$'\ndescription: Use when creating or editing project-local skills.\n'* ]]
 loaded=$(cd "$project" && print -rn -- '{"name":"linked"}' | HOME="$home" \
-  SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool")
+  SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool")
 [[ $loaded == "<skill name=\"linked\" directory=\"${tmp:A}/linked-skills/linked\">"*$'# linked instructions'*'</skill>' ]]
 make_skill "$tmp/odd & \"root\"" odd 'odd description'
 sf_skills_body "$tmp/odd & \"root\"/odd/SKILL.md"
@@ -92,11 +92,11 @@ loaded=$(sf_skills_wrap odd "$tmp/odd & \"root\"/odd" "$REPLY")
 [[ $loaded == *'directory="'*'odd &amp; &quot;root&quot;/odd">'* ]]
 [[ $loaded != *'description: odd description'* ]]
 if (cd "$project" && print -rn -- '{"name":"hidden"}' | HOME="$home" \
-    SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool" >/dev/null 2>&1); then
+    SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool" >/dev/null 2>&1); then
   fail 'skill tool loaded a model-disabled skill'
 fi
 listed=$(cd "$project" && HOME="$home" SHELLFISH_DIR="$config" SHELLFISH_SHARE_DIR="$ROOT/share" \
-  SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$ROOT/share/hooks/skills/list/run" 2>/dev/null)
+  SHELLFISH_SESSION="$session" zsh -f "$ROOT/share/hooks/skills/list/run" 2>/dev/null)
 [[ $listed == *'- shared:'* && $listed != *hidden* ]] || fail "skill list exposed a user-only skill: $listed"
 
 # /skill stages an allowed skill for the next prompt, even if it is user-only.
@@ -133,13 +133,13 @@ session="$tmp/filtered.jsonl"
 export SHELLFISH_SESSION="$session"
 for name in shared personal; do
   loaded=$(cd "$project" && print -rn -- "{\"name\":\"$name\"}" | HOME="$home" \
-    SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool")
+    SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool")
   [[ $loaded == *"# $name instructions"* ]]
 done
 [[ $loaded == *"directory=\"${home:A}/.agents/skills/personal\""* ]]
 for name in config-only hidden skill-creator missing; do
   if (cd "$project" && print -rn -- "{\"name\":\"$name\"}" | HOME="$home" \
-      SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool" >/dev/null); then
+      SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool" >/dev/null); then
     fail "skill tool loaded an unavailable skill: $name"
   fi
 done
@@ -150,7 +150,7 @@ session="$tmp/no-skills.jsonl"
 (cd "$project" && sf_test_session "$session")
 export SHELLFISH_SESSION="$session"
 if (cd "$project" && print -rn -- '{"name":"shared"}' | HOME="$home" \
-    SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool" >/dev/null); then
+    SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool" >/dev/null); then
   fail 'an empty allowlist allowed tool loading'
 fi
 
@@ -161,7 +161,7 @@ for value in null false 1 '"shared"' '{}' '[null]' '[1]' '["bad_name"]' '["*"]' 
   (cd "$project" && sf_test_session "$session")
   export SHELLFISH_SESSION="$session"
   if (cd "$project" && print -rn -- '{"name":"shared"}' | HOME="$home" \
-      SHELLFISH_DIR="$config" SHELLFISH_CONFIG="$(sf_test_session_config "$session")" zsh -f "$tool" >"$tmp/invalid.out" 2>"$tmp/invalid.err"); then
+      SHELLFISH_DIR="$config" SHELLFISH_SESSION="$session" zsh -f "$tool" >"$tmp/invalid.out" 2>"$tmp/invalid.err"); then
     fail "skill tool accepted invalid config.skills: $value"
   fi
   grep -q 'config.skills must be an array of skill names' "$tmp/invalid.err"

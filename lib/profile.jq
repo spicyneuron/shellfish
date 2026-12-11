@@ -49,7 +49,8 @@ def render_template($template; $values):
 # Shared presentation with caller-supplied keys and template fields.
 def component_manifest($attrs; $fields):
   type == "object" and
-  ((keys - ["user_text", "user_preview_lines", "max_capture_kb"] - $attrs) | length == 0) and
+  ((keys - ["config", "user_text", "user_preview_lines", "max_capture_kb"] - $attrs) | length == 0) and
+  ((has("config") | not) or (.config | type == "object")) and
   (.user_text == null or (.user_text | component_template($fields))) and
   ((has("user_preview_lines") | not) or (.user_preview_lines | component_preview_hint)) and
   ((has("max_capture_kb") | not) or (.max_capture_kb | positive_integer));
@@ -80,7 +81,8 @@ def sandbox_rule_fields:
   sandbox_path_fields + ["domains", "pty", "local_bind", "local_outbound", "local_ports"];
 
 def sandbox_manifest:
-  type == "object" and keys == ["capabilities"] and
+  type == "object" and (keys - ["config"]) == ["capabilities"] and
+  ((has("config") | not) or (.config | type == "object")) and
   (.capabilities | type == "array" and (length == (unique | length)) and
     ((. - sandbox_rule_fields) == []));
 
@@ -137,56 +139,46 @@ def config_model($path):
   config_assert((has("request") | not) or (.request | type == "object");
     $path + ["request"]; "must be an object");
 
-def sandbox_override:
-  type == "object" and
-  ((has("replace") | not) or (.replace | type == "boolean")) and
-  (del(.replace) | sandbox_rules);
-
 def sandbox_paths(f):
   sandbox_path_fields as $paths |
   with_entries(if .key | IN($paths[]) then .value |= map(f) else . end);
 
-# Sandbox settings and per-tool access adjustments.
-def config_sandbox($path):
-  config_object($path; ["component", "tools", "user_approval_timeout"]) |
-  config_assert((has("component") | not) or (.component | nonempty_control_free_string);
-    $path + ["component"]; "invalid sandbox reference") |
-  config_assert((has("user_approval_timeout") | not) or (.user_approval_timeout | positive_integer);
-    $path + ["user_approval_timeout"]; "must be a positive integer") |
-  config_assert((has("tools") | not) or (.tools | type == "object");
-    $path + ["tools"]; "must be an object") |
-  reduce ((.tools // {}) | keys[]) as $name (.;
-    config_assert($name | tool_name; $path + ["tools", $name]; "invalid tool name") |
-    .tools[$name] |= (
-      config_assert(sandbox_override; $path + ["tools", $name]; "must be sandbox access rules with an optional boolean replace") |
-      if has("domains") then .domains |= map(ascii_downcase) else . end));
+# Only sandbox_access has core-defined fields inside profile config.
+def access_overrides:
+  (.config // {}) | to_entries[] |
+  select(.value | type == "object" and has("sandbox_access"));
+
+def profile_access(f):
+  reduce access_overrides.key as $name (.; .config[$name].sandbox_access |= f);
 
 # A profile selects components, holds sandbox settings and opaque configuration.
 # Absent lists are empty. Options add a model list.
-def profile_fields: ["sandbox", "system", "tools", "commands", "hooks"];
+def profile_fields: ["system", "tools", "commands", "hooks"];
 def config_profile($path; $fields):
-  config_object($path; ["$schema", "config"] + $fields) |
+  config_object($path; ["$schema", "config", "sandbox"] + $fields) |
   del(."$schema") |
   config_assert((has("config") | not) or (.config | type == "object");
     $path + ["config"]; "must be an object") |
+  config_assert((has("sandbox") | not) or (.sandbox | nonempty_control_free_string);
+    $path + ["sandbox"]; "invalid sandbox reference") |
+  reduce access_overrides.key as $name (.;
+    .config[$name].sandbox_access |= (
+      config_assert(sandbox_rules; $path + ["config", $name, "sandbox_access"]; "invalid sandbox access rules") |
+      if has("domains") then .domains |= map(ascii_downcase) else . end)) |
   (if has("model") and (.model | type != "array") then .model |= [.] else . end) |
   reduce $fields[] as $field (.;
-    if $field == "sandbox" then
-      if has("sandbox") then .sandbox |= config_sandbox($path + ["sandbox"])
-      else .sandbox = {} end
-    else
-      .[$field] //= [] |
-      config_assert(.[$field] | type == "array"; $path + [$field]; "must be a list") |
-      reduce range(0; .[$field] | length) as $at (.; ($path + [$field, $at]) as $item |
-        .[$field][$at] |= (
-          if nonempty_control_free_string then .
-          elif $field == "model" then config_model($item)
-          elif $field == "system" and type == "object" and keys == ["text"] and
-            (.text | nul_free_string) then .
-          else config_error($item; "must be a reference" +
-            if $field == "system" then " or {\"text\": ...}"
-            elif $field == "model" then " or object" else "" end)
-          end)) end);
+    .[$field] //= [] |
+    config_assert(.[$field] | type == "array"; $path + [$field]; "must be a list") |
+    reduce range(0; .[$field] | length) as $at (.; ($path + [$field, $at]) as $item |
+      .[$field][$at] |= (
+        if nonempty_control_free_string then .
+        elif $field == "model" then config_model($item)
+        elif $field == "system" and type == "object" and keys == ["text"] and
+          (.text | nul_free_string) then .
+        else config_error($item; "must be a reference" +
+          if $field == "system" then " or {\"text\": ...}"
+          elif $field == "model" then " or object" else "" end)
+        end)));
 def config_profile($path): config_profile($path; profile_fields);
 
 # A "./" or "../" reference in a config file is relative to the file's $dir.
@@ -199,12 +191,11 @@ def relative_to($dir):
 def config_relative($kind; $dir):
   def each($field; f): if has($field) then .[$field] |= f else . end;
   if $kind == "model" then each("provider"; relative_to($dir))
-  elif $kind == "sandbox" then each("component"; relative_to($dir)) |
-    each("tools"; with_entries(.value |= sandbox_paths(relative_to($dir))))
-  else each("sandbox"; config_relative("sandbox"; $dir)) |
-    reduce ("model", "system", "tools", "commands", "hooks") as $field (.;
-    each($field; map(if type == "object" and $field != "system"
-      then config_relative($field; $dir) else relative_to($dir) end))) end;
+  else each("sandbox"; relative_to($dir)) |
+    profile_access(sandbox_paths(relative_to($dir))) |
+    reduce (profile_fields[], "model") as $field (.;
+      each($field; map(if $field == "model" and type == "object"
+        then config_relative("model"; $dir) else relative_to($dir) end))) end;
 
 # Model items merge left to right: objects recursively, anything else replaced.
 def model_merge($models):
@@ -214,22 +205,11 @@ def model_merge($models):
   end |
   if (.provider // "") == "" then error("a model provider is required") else . end;
 
-# Access lists accumulate in order, scalars replace, and objects merge recursively.
-def sandbox_overlay($extra):
-  reduce ($extra | to_entries[]) as {$key, $value} (.;
-    .[$key] |= if type == "object" and ($value | type) == "object"
-      then sandbox_overlay($value)
-      elif type == "array" and ($value | type) == "array"
-      then . + ($value - .) else $value end);
-
-def sandbox_merge($items):
-  reduce $items[] as $item ({tools:{}}; sandbox_overlay($item));
-
 # Every path in a frozen profile through f.
 def header_paths(f):
   .model.provider |= f | .profile |= (.tools |= map(f) | .commands |= map(f) | .hooks |= map(f) |
-    (if .sandbox | has("component") then .sandbox.component |= f else . end) |
-    .sandbox.tools |= with_entries(.value |= sandbox_paths(f)));
+    (if has("sandbox") then .sandbox |= f else . end) |
+    profile_access(sandbox_paths(f)));
 
 # Stored paths name bundled files "@...", files under HOME "~/...", and
 # anything else absolutely. An empty $share stores nothing as bundled.
@@ -263,20 +243,17 @@ def canonical_model:
 # again changes nothing.
 def canonical_profile:
   type == "object" and
-  (keys - ["config"]) == ["commands", "hooks", "sandbox", "system", "tools"] and
+  (keys - ["config", "sandbox"]) == ["commands", "hooks", "system", "tools"] and
   ((has("config") | not) or (.config | type == "object")) and
-  (.sandbox | type == "object" and
-    (keys - ["component", "user_approval_timeout"]) == ["tools"] and
-    ((has("component") | not) or (.component | stored_reference)) and
-    (.tools | type == "object" and all(.[]; sandbox_override and
-      (sandbox_path_fields as $paths |
-        all(.[$paths[]][]?; (startswith("./") or startswith("../")) | not)))) and
-    ((has("user_approval_timeout") | not) or (.user_approval_timeout | positive_integer))) and
+  ((has("sandbox") | not) or (.sandbox | stored_reference)) and
   (.system | type == "array" and length <= 1 and all(.[]; type == "object" and
     keys == ["text"] and (.text | nul_free_string) and .text != "")) and
   (.tools | type == "array") and (.commands | type == "array") and (.hooks | type == "array") and
   all(.tools[], .commands[], .hooks[]; stored_reference) and
-  ((.sandbox.tools | keys) - [.tools[] | split("/") | last] | length == 0) and
+  ([.tools[] | split("/") | last] as $tools |
+  all(access_overrides; (.key | IN($tools[])) and (.value.sandbox_access |
+    sandbox_rules and (sandbox_path_fields as $paths |
+      all(.[$paths[]][]?; (startswith("./") or startswith("../")) | not))))) and
   (.tools | map(split("/") | last) | all(.[]; tool_name) and length == (unique | length)) and
   (.commands | map(split("/") | last) | all(.[]; tool_name));
 

@@ -21,7 +21,7 @@
     "fetch_url",
     "skill"
     // Delegate tasks to subagents.
-    // "subagent",
+  //   "subagent",
   ],
 
   // Commands typed as /NAME, which run instead of submitting the prompt.
@@ -49,40 +49,24 @@
 
     // Automatic functionality.
     "autocompact",
-    "git/identity"
+    "git/identity",
     // "sandbox/approver",
   ],
 
-  // Optional settings for the components above.
+  // Uncomment to sandbox tools with Fence.
+  // "sandbox": "fence",
+
+  // Override manifest defaults by component name. Lists replace defaults.
   // "config": {
+  //   "skills": ["code-review"],
   //   "subagent": {
   //     "profiles": {"readonly": "Investigate and answer questions without changing files"},
   //     "max_active": 4
   //   },
-  //   "sandbox": {
-  //     "approver": {"model": "default"}
-  //   }
-  // },
-
-  "sandbox": {
-    // Uncomment to sandbox tools that declare sandbox access.
-    // "component": "fence",
-    // Access rules keyed by selected tool name. Lists extend the tool baseline.
-    // Grants apply only to the named tool. Existing deny rules still win.
-    // Paths starting with ./ or ../ are relative to this profile's directory.
-    // Use ~ for home paths, or . for the session directory.
-    // Set "replace": true to omit the tool's baseline and shared deny rules,
-    // including those for secrets and .shellfish directories, for that tool only.
-    "tools": {
-      // Let uv install packages using its cache and PyPI.
-      // "shell": {
-      //   "read": ["~/.cache/uv"], "write": ["~/.cache/uv"],
-      //   "domains": ["pypi.org", "files.pythonhosted.org"]
-      // },
-      // Edit a shared library outside the session directory.
-      // "edit_file": {
-      //   "read": ["~/projects/shared"], "write": ["~/projects/shared"]
-      // },
-    }
-  }
+  //   "sandbox/approver": {"model": "default"},
+  //   "shell": {"sandbox_access": {
+  //     "read": [".", "~/.cache/uv"], "write": [".", "~/.cache/uv"],
+  //     "domains": ["pypi.org", "files.pythonhosted.org"]
+  //   }}
+  // }
 }

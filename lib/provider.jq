@@ -8,7 +8,7 @@ def provider_envelope($model):
 def model_tools($profile; $tools):
   [$tools[] |
     .manifest as $manifest |
-    ($profile.sandbox.component and $manifest.sandbox) as $sandboxed |
+    ($profile.sandbox and $manifest.sandbox) as $sandboxed |
     {name,description:($manifest.description +
       if $sandboxed
       then "\n\nThis tool runs under its sandbox policy."

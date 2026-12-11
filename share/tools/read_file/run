@@ -57,10 +57,9 @@ image_size() {
 if image_format "$file_path"; then
   source_format=$REPLY image=$file_path note=''
   settings=$(jq -r '
-    .read_file // {} |
     if type == "object" and
       (keys - ["image_format", "image_max_edge", "image_quality"]) == [] then
-      "\(.image_format // "webp") \(.image_quality // 75) \(.image_max_edge // 2000)"
+      "\(.image_format) \(.image_quality) \(.image_max_edge)"
     else error end
   ' <<<"${SHELLFISH_CONFIG:-{\}}" 2>/dev/null) || settings=''
   read -r format quality max_edge <<<"$settings"

@@ -25,9 +25,9 @@ print -rn -- $small_png | base64 -d >"$tmp/small.png"
 print -rn -- $wide_png | base64 -d >"$tmp/wide.png"
 if (( $+commands[sips] || $+commands[magick] || ($+commands[identify] && $+commands[convert]) )); then
   # Images default to WebP, or JPEG where only sips, which cannot write WebP, is present.
-  typeset encoded=webp png='{"read_file":{"image_format":"png"}}'
+  typeset encoded=webp png='{"image_format":"png","image_quality":75,"image_max_edge":2000}'
   (( $+commands[magick] || ($+commands[identify] && $+commands[convert]) )) || encoded=jpeg
-  assert_equal "[image 4x2 $encoded]" "$(run_tool read_file '{"file_path":"small.png"}')"
+  assert_equal "[image 4x2 $encoded]" "$(SHELLFISH_CONFIG=$(jq -c .config "$ROOT/share/tools/read_file/manifest.json") run_tool read_file '{"file_path":"small.png"}')"
   jq -e --arg prefix "data:image/$encoded;base64," '.content | length == 1 and
     .[0].type == "image" and (.[0].url | startswith($prefix))' \
     "$tmp/fd3" >/dev/null || fail 'read_file did not return an encoded image as content'
@@ -42,19 +42,19 @@ if (( $+commands[sips] || $+commands[magick] || ($+commands[identify] && $+comma
     "$(SHELLFISH_CONFIG=$png run_tool read_file '{"file_path":"wide.png"}')"
   : >|"$tmp/fd3"
   assert_equal '[image 1000x4 png, downscaled from 2500x10]' \
-    "$(SHELLFISH_CONFIG='{"read_file":{"image_format":"png","image_max_edge":1000}}' \
+    "$(SHELLFISH_CONFIG='{"image_format":"png","image_quality":75,"image_max_edge":1000}' \
       run_tool read_file '{"file_path":"wide.png"}')"
   : >|"$tmp/fd3"
   print -r -- 'GIF89a is not an image' >"$tmp/fake.gif"
   assert_equal 'read_file: cannot decode image fake.gif' \
-    "$(run_tool read_file '{"file_path":"fake.gif"}' || true)"
+    "$(SHELLFISH_CONFIG=$png run_tool read_file '{"file_path":"fake.gif"}' || true)"
   { cat "$tmp/small.png"; head -c 1024 /dev/zero; } >"$tmp/padded.png"
   assert_equal 'read_file: padded.png is too large to view (1108 bytes)' \
     "$(SHELLFISH_MAX_CONTENT_KB=1 SHELLFISH_CONFIG=$png \
       run_tool read_file '{"file_path":"padded.png"}' || true)"
-  for config in '{"read_file":{"image_format":"avif"}}' '{"read_file":{"image_quality":0}}' \
-      '{"read_file":{"quality":40}}' '{"read_file":5}' '{"read_file":{"image_max_edge":0}}' \
-      '{"read_file":{"image_max_edge":8001}}'; do
+  for config in '{"image_format":"avif"}' '{"image_quality":0}' \
+      '{"quality":40}' '5' '{"image_max_edge":0}' \
+      '{"image_max_edge":8001}'; do
     assert_equal 'read_file: config.read_file allows image_format (webp, jpeg, png), image_quality (1-100), and image_max_edge (1-8000)' \
       "$(SHELLFISH_CONFIG=$config run_tool read_file '{"file_path":"small.png"}' || true)"
   done
@@ -65,6 +65,7 @@ mkdir -p "$tmp/bare"
 for command in jq head od tr; do ln -sf "${commands[$command]}" "$tmp/bare/$command"; done
 assert_equal 'read_file: viewing small.png needs sips or ImageMagick to check it' \
   "$(cd -- "$tmp" && print -rn -- '{"file_path":"small.png"}' |
+    SHELLFISH_CONFIG="$(jq -c .config "$tools/read_file/manifest.json")" \
     PATH=$tmp/bare "${commands[zsh]}" -f "$tools/read_file/run" 3>>"$tmp/fd3" || true)"
 printf 'GIF\0binary' >"$tmp/blob.bin"
 assert_equal 'read_file: blob.bin appears to be binary' \
@@ -185,7 +186,7 @@ for tool in edit_file write_file; do
     fail "$tool lost its full preview"
   cp -R "$tools/$tool" "$tmp/copied/"
   SF_TEST_PROFILE=$(jq -c --arg tool "$tmp/copied/$tool" \
-    '.tools=[$tool] | .sandbox.component="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
+    '.tools=[$tool] | .sandbox="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
   sf_test_session "$tmp/$tool.jsonl"
   SF_TEST_PROVIDER_TOOL_BYPASS=false \
     sf_test_run "${tool%_file}" "$tmp/$tool.jsonl" >"$tmp/$tool.stream"
@@ -203,9 +204,8 @@ for tool in "$tools"/*(/); do
        elif $name == "search_web" then {domains:["mcp.exa.ai"]}
        elif $name == "read_file" then {read:["."]}
        elif $name | IN("edit_file", "write_file") then {read:["."],write:["."]}
-       elif $name | IN("shell", "shell_readonly") then
-         {read:["."],write:["."],execute:["."],pty:true} +
-         (if $name == "shell_readonly" then {deny_write:["**"]} else {} end)
+       elif $name == "shell" then {read:["."],write:["."],execute:["."],pty:true}
+       elif $name == "shell_readonly" then {read:["."],execute:["."],deny_write:[".","**"],pty:true}
        else null end)
   ' "$tool/manifest.json" >/dev/null || fail "${tool:t} has unexpected sandbox access"
 done

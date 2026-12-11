@@ -8,10 +8,11 @@
       "type": "string"
     },
     "config": {
-      "type": "object"
+      "type": "object",
+      "description": "Overrides by component name, plus shared settings. Sandboxable tools accept sandbox_access."
     },
     "sandbox": {
-      "$ref": "#/$defs/sandbox"
+      "$ref": "#/$defs/reference"
     },
     "system": {
       "type": "array",
@@ -45,51 +46,6 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^[^\u0000-\u001f\u007f-\u009f]+$"
-    },
-    "accessList": {
-      "type": "array",
-      "items": {"$ref": "#/$defs/reference"}
-    },
-    "sandbox": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "component": {"$ref": "#/$defs/reference"},
-        "user_approval_timeout": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2147483647
-        },
-        "tools": {
-          "type": "object",
-          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"},
-          "additionalProperties": {
-            "type": "object",
-            "description": "Access rules for a selected tool. Lists extend its baseline and booleans override it.",
-            "additionalProperties": false,
-            "properties": {
-              "read": {"$ref": "#/$defs/accessList"},
-              "write": {"$ref": "#/$defs/accessList"},
-              "execute": {"$ref": "#/$defs/accessList"},
-              "deny_read": {"$ref": "#/$defs/accessList"},
-              "deny_write": {"$ref": "#/$defs/accessList"},
-              "domains": {"$ref": "#/$defs/accessList"},
-              "pty": {"type": "boolean"},
-              "local_bind": {"type": "boolean"},
-              "local_outbound": {"type": "boolean"},
-              "local_ports": {
-                "type": "array",
-                "items": {"type": "integer", "minimum": 1, "maximum": 65535}
-              },
-              "replace": {
-                "type": "boolean",
-                "default": false,
-                "description": "Ignore the tool baseline and Shellfish's shared deny rules for this tool."
-              }
-            }
-          }
-        }
-      }
     }
   }
 }

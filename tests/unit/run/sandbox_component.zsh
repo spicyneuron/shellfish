@@ -8,10 +8,14 @@ sf_test_frozen_profile
 typeset backend="$tmp/backend" session="$tmp/session.jsonl" stream="$tmp/stream"
 typeset host_cwd="$tmp/project" marker="$tmp/unprotected" baseline
 mkdir "$backend" "$host_cwd"
-print -r -- '{"capabilities":["read","write","execute","deny_read","deny_write","pty"]}' >"$backend/manifest.json"
+print -r -- '{"capabilities":["read","write","execute","deny_read","deny_write","pty"],
+  "config":{"options":{"keep":true,"modes":["default"]}}}' >"$backend/manifest.json"
 cat >"$backend/start" <<'SH'
 #!/bin/sh
 set -eu
+jq -e '. == {options:{keep:true,modes:["profile"]}}' <<EOF >/dev/null
+$SHELLFISH_CONFIG
+EOF
 printf 'start\n' >>"${0%/*}/trace"
 printf '%s\n' "$2" >"$1/host-cwd"
 if [ -f "${0%/*}/fail-start" ]; then
@@ -22,11 +26,15 @@ SH
 cat >"$backend/run" <<'SH'
 #!/bin/sh
 set -eu
+jq -e '. == {options:{keep:true,modes:["profile"]}}' <<EOF >/dev/null
+$SHELLFISH_CONFIG
+EOF
 printf 'run\n' >>"${0%/*}/trace"
 test "$PWD" = "$1"
 jq -en --argjson spec "$2" --rawfile host "$1/host-cwd" '
   $spec.cwd == ($host | rtrimstr("\n")) and
   ($spec.executable | endswith("/tools/shell/run")) and
+  $spec.config == {tool_only:true} and
   ($spec.rules | .write == ["."] and .pty and
     (.deny_read | index("**/.env.*") != null))
 ' >/dev/null
@@ -40,6 +48,9 @@ SH
 cat >"$backend/end" <<'SH'
 #!/bin/sh
 set -eu
+jq -e '. == {options:{keep:true,modes:["profile"]}}' <<EOF >/dev/null
+$SHELLFISH_CONFIG
+EOF
 test "$(cat "$1/host-cwd")" = "$2"
 if [ -f "${0%/*}/cancel-session" ]; then
   tail -n 1 "$(cat "${0%/*}/cancel-session")" >"${0%/*}/at-end.json"
@@ -49,7 +60,8 @@ printf '%s' "$1" >"${0%/*}/state-path"
 SH
 chmod +x "$backend"/{start,run,end}
 
-SF_TEST_PROFILE=$(jq -c --arg component "$backend" '.sandbox.component=$component' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c --arg component "$backend" ' .sandbox=$component |
+  .config.backend.options.modes=["profile"] | .config.shell.tool_only=true' <<<"$SF_TEST_PROFILE")
 baseline=$SF_TEST_PROFILE
 new_session() {
   ( builtin cd -- "$host_cwd"; sf_test_session "$session" )
@@ -80,7 +92,7 @@ assert_canonical_session "$session"
 
 # A configured component that disappears does not prevent transcript loading,
 # but the core refuses sandboxed calls rather than running the tool directly.
-SF_TEST_PROFILE=$(jq -c --arg component "$tmp/missing" '.sandbox.component=$component' <<<"$baseline")
+SF_TEST_PROFILE=$(jq -c --arg component "$tmp/missing" '.sandbox=$component' <<<"$baseline")
 new_session
 run_turn
 assert_refused 'sandbox component has no executable run'
@@ -92,7 +104,7 @@ mkdir "$broken"
 cp "$backend/manifest.json" "$broken/"
 print -r -- "#!$tmp/missing-interpreter" >"$broken/run"
 chmod +x "$broken/run"
-SF_TEST_PROFILE=$(jq -c --arg component "$broken" '.sandbox.component=$component' <<<"$baseline")
+SF_TEST_PROFILE=$(jq -c --arg component "$broken" '.sandbox=$component' <<<"$baseline")
 new_session
 run_turn
 jq -es '
@@ -103,7 +115,7 @@ jq -es '
 # Unsupported profile rules and requests are refused before starting the
 # sandbox, prompting for approval, or changing the session grants.
 : >"$backend/trace"
-SF_TEST_PROFILE=$(jq -c '.sandbox.tools.shell={domains:["example.com"]}' <<<"$baseline")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox_access={domains:["example.com"]}' <<<"$baseline")
 new_session
 run_turn
 assert_refused 'sandbox component cannot enforce: domains'
