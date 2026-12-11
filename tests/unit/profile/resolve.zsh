@@ -12,7 +12,7 @@ profile_eval() {
 # Provider settings belong to model files, not profile fields.
 for profile in \
     '{"driver":{}}' '{"request":{}}' '{"env":{}}' '{"extend":["default"]}' \
-    '{"model":"m"}' '{"sandbox":{"tools":{"shell":{"read":["/old"]}}}}' '{"hooks":{"stop":[]}}' \
+    '{"model":"m"}' '{"sandbox":{"tools":{"shell":{"filesystem":{"allowRead":["/old"]}}}}}' '{"hooks":{"stop":[]}}' \
     '{"tools":"read_file"}' '{"tools":[{}]}' '{"system":[{"text":1}]}' '{"themes":{}}'; do
   if print -r -- "$profile" | profile_eval 'config_profile(["p"])' >/dev/null 2>&1; then
     fail "invalid profile was accepted: $profile"
@@ -20,24 +20,19 @@ for profile in \
 done
 print -r -- '{"sandbox":{},"system":["x.md"],"tools":[],"hooks":["h"]}' |
   profile_eval 'config_profile(["p"])' >/dev/null
-print -r -- '{"sandbox":{"tools":{"shell":{"filesystem":{"allowRead":["./x"]}}}},"system":[{"text":"t"}]}' |
+print -r -- '{"sandbox":{"tools":{"shell":{"read":["./x"]}}},"system":[{"text":"t"}]}' |
   profile_eval 'config_profile(["p"])' >/dev/null
 profile_eval '
-  {sandbox:{tools:{shell:{replace:true,extends:"@base",
-    filesystem:{allowRead:[".","cache","./relative","~/cache","**/notes"],
-      allowExecute:["~/bin"],denyWrite:[]},
-    network:{allowedDomains:["*"]},command:{useDefaults:false}}}}} |
+  {sandbox:{tools:{shell:{replace:true,
+    read:[".","cache","./relative","~/cache","**/notes"],
+    execute:["~/bin"],deny_write:[],domains:["*"],pty:false,
+    local_bind:true,local_outbound:false,local_ports:[8080]}}}} |
   config_profile(["p"]) | config_relative("profile"; "/profiles") |
-  .sandbox.tools.shell == {replace:true,extends:"@base",
-    filesystem:{allowRead:[".","cache","/profiles/relative","~/cache","**/notes"],
-      allowExecute:["~/bin"],denyWrite:[]},
-    network:{allowedDomains:["*"]},command:{useDefaults:false}}
-' -n >/dev/null || fail 'Fence policy properties or native paths were changed'
-profile_eval '
-  {sandbox:{tools:{shell:{replace:true,extends:"policies/base.jsonc"}}}} |
-  config_profile(["p"]) | config_relative("profile"; "/profiles") |
-  .sandbox.tools.shell.extends == "/profiles/policies/base.jsonc"
-' -n >/dev/null || fail 'a Fence inheritance path resolved outside its profile'
+  .sandbox.tools.shell == {replace:true,
+    read:[".","cache","/profiles/relative","~/cache","**/notes"],
+    execute:["~/bin"],deny_write:[],domains:["*"],pty:false,
+    local_bind:true,local_outbound:false,local_ports:[8080]}
+' -n >/dev/null || fail 'sandbox settings or session-relative paths were changed'
 for model in \
     '{"driver":"openai_chat"}' '{"context_window":0}' '{"endpoint":"ftp://example.invalid"}' \
     '{"request":"x"}' '{"tools":[]}'; do

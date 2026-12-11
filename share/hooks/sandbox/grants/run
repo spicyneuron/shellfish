@@ -11,9 +11,7 @@ grants=$(jq -r '
   else
     [ .tools | to_entries[] | .key as $tool | .value |
       ("read", "write", "domains") as $kind |
-      (if $kind == "read" then .filesystem.allowRead
-       elif $kind == "write" then .filesystem.allowWrite
-       else .network.allowedDomains end) |
+      .[$kind] |
       select(length > 0) | "- \($tool) \($kind): \(tojson)"
     ] |
     select(length > 0) |

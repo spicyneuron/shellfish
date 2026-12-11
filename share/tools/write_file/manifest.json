@@ -12,5 +12,6 @@
   "user_text": "**Write** ${input.file_path}\n${output.stdout}",
   "user_preview_lines": "full",
   "sandbox": true,
+  "sandbox_access": {"read": ["."], "write": ["."]},
   "allow_sandbox_bypass": true
 }

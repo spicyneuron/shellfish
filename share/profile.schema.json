@@ -46,6 +46,10 @@
       "minLength": 1,
       "pattern": "^[^\u0000-\u001f\u007f-\u009f]+$"
     },
+    "accessList": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/reference"}
+    },
     "sandbox": {
       "type": "object",
       "additionalProperties": false,
@@ -61,33 +65,27 @@
           "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"},
           "additionalProperties": {
             "type": "object",
-            "description": "Fence configuration. Omit replace or set it false to merge with the tool policy using Fence inheritance. Set replace true to ignore the tool policy. extends requires replace true.",
+            "description": "Access rules for a selected tool. Lists extend its baseline and booleans override it.",
             "additionalProperties": false,
-            "dependentSchemas": {
-              "extends": {
-                "required": ["replace"],
-                "properties": {"replace": {"const": true}}
-              }
-            },
             "properties": {
-              "filesystem": {"type": "object"},
-              "network": {"type": "object"},
-              "command": {"type": "object"},
-              "devices": {"type": "object"},
-              "macos": {"type": "object"},
-              "ssh": {"type": "object"},
+              "read": {"$ref": "#/$defs/accessList"},
+              "write": {"$ref": "#/$defs/accessList"},
+              "execute": {"$ref": "#/$defs/accessList"},
+              "deny_read": {"$ref": "#/$defs/accessList"},
+              "deny_write": {"$ref": "#/$defs/accessList"},
+              "domains": {"$ref": "#/$defs/accessList"},
+              "pty": {"type": "boolean"},
+              "local_bind": {"type": "boolean"},
+              "local_outbound": {"type": "boolean"},
+              "local_ports": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1, "maximum": 65535}
+              },
               "replace": {
                 "type": "boolean",
                 "default": false,
-                "description": "Use this Fence policy instead of extending the tool policy."
-              },
-              "extends": {
-                "type": "string",
-                "minLength": 1
-              },
-              "$schema": {"type": "string"},
-              "allowPty": {"type": "boolean"},
-              "forceNewSession": {"type": "boolean"}
+                "description": "Ignore the tool baseline. Shared protections still apply."
+              }
             }
           }
         }

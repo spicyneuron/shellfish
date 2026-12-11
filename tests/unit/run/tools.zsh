@@ -79,7 +79,7 @@ sf_test_shell_tool '.environment=["TMPPREFIX"]'
 
 # A tool that opts out runs normally even when session sandboxing is enabled.
 SF_TEST_PROFILE=$(jq -c '.sandbox.enabled=true' <<<"$SF_TEST_PROFILE")
-sf_test_shell_tool '.sandbox=false | .allow_sandbox_bypass=false'
+sf_test_shell_tool '.sandbox=false | .allow_sandbox_bypass=false | del(.sandbox_access)'
 typeset opted_out_session="$tmp/opted-out.jsonl" opted_out_stream="$tmp/opted-out.stream"
 sf_test_session "$opted_out_session"
 SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run opted-out "$opted_out_session" >"$opted_out_stream" ||

@@ -37,7 +37,7 @@ Sandbox settings live directly in the profile. Profiles do not inherit from each
 List options repeat and append to the selected profile for one session. Repeated `system`, `tools`, `commands`, and `hooks` references collapse to the first.
 
 ```sh
-shellfish --sandbox '{"tools":{"shell":{"filesystem":{"allowWrite":["./build"]}}}}'
+shellfish --sandbox '{"tools":{"shell":{"write":["./build"]}}}'
 shellfish --system ./review.md -t shell_readonly                   # Add a prompt and a tool
 ```
 
@@ -51,59 +51,48 @@ Keep credentials out of `config`. Settings live under a component's name, such a
 
 ## Sandbox
 
-A tool is sandboxed only when both its manifest and the session enable sandboxing. Shellfish uses [`fence`](https://github.com/fencesandbox/fence), found on `PATH`, with the tool's `fence.jsonc` policy. Otherwise the tool runs with user permissions.
+A tool is sandboxed only when both its manifest and the session enable sandboxing. Otherwise it runs with user permissions. Shellfish currently enforces sandbox access with [`fence`](https://github.com/fencesandbox/fence) on `PATH`.
 
-The profile's `sandbox` object holds standing settings:
+A tool declares its baseline in its manifest. The profile can adjust it for the session:
 
 ```jsonc
 "sandbox": {
   "tools": {
     "shell": {
-      "filesystem": {
-        "allowRead": ["~/.cargo", "~/go/pkg"],
-        "allowWrite": ["~/.cache/uv"]
-      },
-      "network": {"allowedDomains": ["github.com", "*.npmjs.org"]}
+      "read": ["~/.cargo", "~/go/pkg"],
+      "write": ["~/.cache/uv"],
+      "domains": ["github.com", "*.npmjs.org"]
     },
-    "read_file": {"filesystem": {"allowRead": ["~/reference"]}}
+    "read_file": {"read": ["~/reference"]}
   }
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `enabled` | Defaults to `true`. `false` runs every tool with user permissions |
+| `enabled` | Defaults to `true`. Set `false` to run every tool with user permissions |
 | `user_approval_timeout` | Seconds to wait for user approval of a sandbox request, default `120` |
-| `tools.NAME` | A [Fence configuration](https://github.com/fencesandbox/fence/blob/main/docs/configuration.md) for the selected tool |
-| `tools.NAME.replace` | Defaults to `false`. Set `true` to replace the tool's policy instead of extending it |
+| `tools.NAME` | Access rules for a selected sandboxed tool. No wildcard tool names |
+| `tools.NAME.replace` | Set `true` to start without the tool's baseline. Shellfish's shared protections still apply |
 
-Each tool receives only its own policy, keyed by its selected name, such as `shell` or `read_file`. Policies cannot target unselected tools, tools whose manifest disables sandboxing, or `*`. Paths need not exist, so one profile can serve several machines. Explicit `./` and `../` paths resolve against the profile's directory, while `.` and bare Fence patterns are relative to the session directory. A profile without sandbox settings uses the tool policies plus Shellfish's runtime access described below. See [`profile.schema.json`](../share/profile.schema.json) for Shellfish settings and Fence's documentation for policy fields.
+Access rules use the same fields in a tool manifest and in `tools.NAME`:
 
-By default, your configuration extends the tool's policy using Fence's native merge rules: lists append and deduplicate, ordinary booleans combine with OR, and optional settings such as `command.useDefaults` override when supplied. Empty lists do not clear inherited rules. Deny rules still win over access grants.
+| Field | Meaning |
+| --- | --- |
+| `read`, `write`, `execute` | Paths the tool may read, write, or execute from |
+| `deny_read`, `deny_write` | Paths and patterns to protect even when access is granted |
+| `domains` | Websites the tool may reach. Use hostnames, `*.example.com` for subdomains, or `*` for all domains |
+| `pty` | Allow the tool to allocate a pseudo-terminal |
+| `local_bind` | Allow local listening sockets |
+| `local_outbound`, `local_ports` | Allow outbound connections to all local ports, or only the listed TCP ports |
 
-To remove or narrow bundled denies, use `replace: true` and supply the policy you want. Omitted fields use Fence's defaults, not the bundled tool's defaults:
+Lists extend the baseline and booleans override it. An empty list does not clear a baseline list. Denies take precedence over access grants. Paths need not exist. In a profile, paths starting with `./` or `../` resolve against the profile's directory. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory.
 
-```jsonc
-"shell": {
-  "replace": true,
-  "filesystem": {
-    "defaultDenyRead": true,
-    "allowRead": ["."],
-    "allowWrite": ["."],
-    "denyRead": ["**/*.key", "**/*.pem"],
-    "denyWrite": ["**/.shellfish", "**/.shellfish/**"]
-  },
-  "command": {"useDefaults": true}
-}
-```
+Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule.
 
-In a profile, Fence's `extends` requires `replace: true` and can share configuration files or templates. Fence's mandatory protections remain in force, and tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to policy deny rules. Bundled policies block writes to `.shellfish` directories because their contents run outside the sandbox. Replacing those policies can remove that protection. A `SHELLFISH_DIR` with another name inside a writable path is not protected.
+`--sandbox JSON` takes the contents of the profile's `sandbox` object for one session. Repeated options accumulate lists per tool and replace scalar settings with later values. `replace` controls inheritance from the tool's baseline, not whether earlier options are discarded.
 
-`network.allowedDomains` accepts Fence's hostname patterns, including `*`. Allowing every domain relaxes network isolation, so prefer specific hosts. Local binding and outbound access remain separate Fence settings.
-
-`--sandbox JSON` takes the contents of the profile's `sandbox` object for one session. Repeated options accumulate lists per tool and replace scalar settings with later values. `replace` controls inheritance from the tool's policy, not whether earlier command-line options are discarded.
-
-`/sandbox` lists configured policies grouped by selected tool, and `/sandbox shell` inspects one tool. `/sandbox shell +read ~/reference` adds to `filesystem.allowRead`, and `/sandbox shell +domain github.com` adds to `network.allowedDomains`. Use `-read` or `-domain` to remove a session addition. These commands add or remove runtime grants in the current session. They cannot remove permissions from the frozen profile or the tool’s baseline policy.
+`/sandbox` lists profile adjustments and session grants by tool, and `/sandbox shell` shows them for one tool. `/sandbox shell +read ~/reference` adds a `read` grant, and `/sandbox shell +domain github.com` adds a `domains` grant. Use `-read` or `-domain` to remove a session addition. These commands cannot remove permissions from the frozen profile or the tool's baseline.
 
 ### Sandbox access approval
 
@@ -113,7 +102,7 @@ A tool with `allow_sandbox_bypass: true` also permits `unrestricted: true` in th
 
 The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full `user_approval_timeout` restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after `user_approval_timeout`. Without an interactive client, reviewer decisions apply immediately; without a decision, access is denied.
 
-The user can approve specific access for the rest of the session, which adds it to the session's grants as `/sandbox` would and tells the model it can reuse that access. Later requests ask only for access not already granted to that tool. Unrestricted execution always requires a fresh approval, and reviewers approve only one call. Requests receive a pending, approved, denied, or cancelled badge independently of component display templates.
+The user can approve specific access for the rest of the session, which adds it to the session's grants as `/sandbox` would and tells the model it can reuse that access. Later requests ask only for access not already listed in the profile or granted for the session. Unrestricted execution always requires a fresh approval, and reviewers approve only one call. Requests receive a pending, approved, denied, or cancelled badge independently of component display templates.
 
 ## Starter agent
 

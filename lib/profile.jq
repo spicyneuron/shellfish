@@ -75,9 +75,22 @@ def command_manifest:
   ((.aliases // []) | type == "array" and length == (unique | length) and
     all(.[]; tool_name));
 
+def sandbox_path_fields: ["read", "write", "execute", "deny_read", "deny_write"];
+
+def sandbox_rules:
+  type == "object" and
+  (keys - sandbox_path_fields - ["domains", "pty", "local_bind", "local_outbound",
+    "local_ports"] | length == 0) and
+  all(to_entries[]; .key as $field | .value |
+    if $field | IN("pty", "local_bind", "local_outbound") then type == "boolean"
+    elif $field == "local_ports" then
+      type == "array" and all(.[]; positive_integer and . <= 65535)
+    else type == "array" and all(.[]; nonempty_control_free_string)
+    end);
+
 def tool_manifest:
   component_manifest(["allow_sandbox_bypass", "description", "environment", "input_schema",
-    "sandbox"]; .input_schema.properties // {} | keys | map("input." + .)) and
+    "sandbox", "sandbox_access"]; .input_schema.properties // {} | keys | map("input." + .)) and
   (.description | nul_free_string and length > 0) and
   (.input_schema | type == "object" and .type == "object" and
     ((.properties // {}) | type == "object") and
@@ -88,6 +101,7 @@ def tool_manifest:
   ((.environment // []) | type == "array" and length == (unique | length) and
     all(.[]; type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$"))) and
   (.sandbox | type == "boolean") and
+  ((has("sandbox_access") | not) or (.sandbox and (.sandbox_access | sandbox_rules))) and
   ((.allow_sandbox_bypass // false) | type == "boolean") and
   (if (.allow_sandbox_bypass // false) then .sandbox else true end);
 
@@ -117,31 +131,16 @@ def config_model($path):
   config_assert((has("request") | not) or (.request | type == "object");
     $path + ["request"]; "must be an object");
 
-# Fence owns policy validation. Shellfish validates the fields it interprets.
-def sandbox_policy:
+def sandbox_override:
   type == "object" and
-  (keys - ["$schema", "replace", "extends", "filesystem", "network", "command",
-    "devices", "macos", "ssh", "allowPty", "forceNewSession"] | length == 0) and
   ((has("replace") | not) or (.replace | type == "boolean")) and
-  ((has("extends") | not) or (.extends | nonempty_control_free_string)) and
-  ((has("extends") | not) or .replace == true) and
-  all(("filesystem", "network", "command", "devices", "macos", "ssh") as $key |
-    select(has($key)) | .[$key]; type == "object") and
-  all((.filesystem // {}) | to_entries[] |
-    select(.key | IN("allowRead", "allowExecute", "allowWrite", "denyRead", "denyWrite")) | .value;
-    type == "array" and all(.[]; nonempty_control_free_string)) and
-  ((.network | has("allowedDomains") | not) or
-    (.network.allowedDomains | type == "array" and all(.[]; nonempty_control_free_string)));
+  (del(.replace) | sandbox_rules);
 
-# Only explicit references are relocated. Fence paths such as "." and globs
-# retain their meaning relative to the session working directory.
-def policy_paths(f):
-  (if has("extends") and .extends != "@base" then .extends |= f else . end) |
-  if has("filesystem") then .filesystem |= with_entries(
-    if .key | IN("allowRead", "allowExecute", "allowWrite", "denyRead", "denyWrite")
-    then .value |= map(f) else . end) else . end;
+def sandbox_paths(f):
+  sandbox_path_fields as $paths |
+  with_entries(if .key | IN($paths[]) then .value |= map(f) else . end);
 
-# Sandbox settings and per-tool Fence policies.
+# Sandbox settings and per-tool access adjustments.
 def config_sandbox($path):
   config_object($path; ["enabled", "tools", "user_approval_timeout"]) |
   config_assert((has("enabled") | not) or (.enabled | type == "boolean");
@@ -153,9 +152,8 @@ def config_sandbox($path):
   reduce ((.tools // {}) | keys[]) as $name (.;
     config_assert($name | tool_name; $path + ["tools", $name]; "invalid tool name") |
     .tools[$name] |= (
-      config_assert(sandbox_policy; $path + ["tools", $name]; "must be a Fence policy with an optional boolean replace; extends requires replace: true") |
-      if .network | has("allowedDomains") then .network.allowedDomains |= map(ascii_downcase)
-      else . end));
+      config_assert(sandbox_override; $path + ["tools", $name]; "must be sandbox access rules with an optional boolean replace") |
+      if has("domains") then .domains |= map(ascii_downcase) else . end));
 
 # A profile selects components, holds sandbox settings and opaque configuration.
 # Absent lists are empty. Options add a model list.
@@ -195,10 +193,7 @@ def relative_to($dir):
 def config_relative($kind; $dir):
   def each($field; f): if has($field) then .[$field] |= f else . end;
   if $kind == "model" then each("provider"; relative_to($dir))
-  elif $kind == "sandbox" then each("tools"; with_entries(.value |= (
-    (if has("extends") and (.extends | contains("/") and test("^[^/~@.]"))
-     then .extends |= ("./" + .) else . end) |
-    policy_paths(relative_to($dir)))))
+  elif $kind == "sandbox" then each("tools"; with_entries(.value |= sandbox_paths(relative_to($dir))))
   else each("sandbox"; config_relative("sandbox"; $dir)) |
     reduce ("model", "system", "tools", "commands", "hooks") as $field (.;
     each($field; map(if type == "object" and $field != "system"
@@ -226,7 +221,7 @@ def sandbox_merge($items):
 # Every path in a frozen profile through f.
 def header_paths(f):
   .model.provider |= f | .profile |= (.tools |= map(f) | .commands |= map(f) | .hooks |= map(f) |
-    .sandbox.tools |= with_entries(.value |= policy_paths(f)));
+    .sandbox.tools |= with_entries(.value |= sandbox_paths(f)));
 
 # Stored paths name bundled files "@...", files under HOME "~/...", and
 # anything else absolutely. An empty $share stores nothing as bundled.
@@ -265,10 +260,9 @@ def canonical_profile:
   (.sandbox | type == "object" and
     (keys - ["user_approval_timeout"]) == ["enabled", "tools"] and
     (.enabled | type == "boolean") and
-    (.tools | type == "object" and all(.[]; sandbox_policy and
-      all(.extends? // empty, .filesystem.allowRead[]?, .filesystem.allowExecute[]?,
-        .filesystem.allowWrite[]?, .filesystem.denyRead[]?, .filesystem.denyWrite[]?;
-        (startswith("./") or startswith("../")) | not))) and
+    (.tools | type == "object" and all(.[]; sandbox_override and
+      (sandbox_path_fields as $paths |
+        all(.[$paths[]][]?; (startswith("./") or startswith("../")) | not)))) and
     ((has("user_approval_timeout") | not) or (.user_approval_timeout | positive_integer))) and
   (.system | type == "array" and length <= 1 and all(.[]; type == "object" and
     keys == ["text"] and (.text | nul_free_string) and .text != "")) and

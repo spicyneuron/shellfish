@@ -7,6 +7,7 @@ include "lib/fields";
 include "lib/profile";
 include "lib/session";
 include "lib/provider";
+include "libexec/run/sandbox-defaults";
 
 # The access a call requests, as {access, reason}, {problem}, or null for none.
 # Models that fill every schema field send empty requests, so null, false, "",
@@ -42,16 +43,17 @@ def session_grants:
     ({}; ($record.name | ltrimstr("sandbox/")) as $tool |
       if $record.value == null then del(.[$tool]) else .[$tool] = $record.value end);
 
-def sandbox_policy_with_grants($policy; $grants):
-  $policy |
-  if ($grants.read // []) != [] then .filesystem.allowRead |= ((. // []) + $grants.read | unique) else . end |
-  if ($grants.write // []) != [] then .filesystem.allowWrite |= ((. // []) + $grants.write | unique) else . end |
-  if ($grants.domains // []) != [] then .network.allowedDomains |= ((. // []) + $grants.domains | unique) else . end;
+def add_sandbox_rules($extra):
+  reduce ($extra | to_entries[]) as {$key, $value} (.;
+    .[$key] |= if type == "array" then . + ($value - .) else $value end);
+
+def add_sandbox_grants($grants):
+  add_sandbox_rules($grants // {} | with_entries(select(.value != [])));
 
 def sandbox_view($profile; $tools; $grants):
   {enabled:$profile.sandbox.enabled, grants:$grants, tools:(
     reduce ($tools[] | select(.manifest.sandbox) | .name) as $name ({};
-      .[$name] = sandbox_policy_with_grants($profile.sandbox.tools[$name] // {}; $grants[$name])))};
+      .[$name] = ($profile.sandbox.tools[$name] // {} | add_sandbox_grants($grants[$name]))))};
 
 # Everything execution and settlement need for one call.
 def tool_plan($profile; $tools; $call; $turn; $max_capture):
@@ -83,7 +85,7 @@ def tool_plan($profile; $tools; $call; $turn; $max_capture):
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,
    sandbox:$sandboxable,
-   policy:($profile.sandbox.tools[$name] // {})};
+   baseline:($manifest.sandbox_access // {})};
 
 def tool_refusal($reason; $exit_code):
   {output:{stdout:$reason,stderr:$reason,exit_code:$exit_code},ran:false};
@@ -149,9 +151,15 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
     entry("next"; "tool"),
     entry("call_index"; $state.call_total - ($state.calls | length) + 1 | tostring),
     ($records | session_grants) as $grants |
-    (tool_plan($header.profile; $tools; $state.calls[0]; $turn; $max_capture) |
-      .grants = ($grants[.name] // {read:[],write:[],domains:[]}) |
-      .policy = sandbox_policy_with_grants(.policy; .grants) |
+    (tool_plan($header.profile; $tools; $state.calls[0]; $turn; $max_capture) as $plan |
+      ($header.profile.sandbox.tools[$plan.name] // {}) as $adjustment |
+      ($grants[$plan.name] // {read:[],write:[],domains:[]}) as $kept |
+      ($adjustment | del(.replace) | add_sandbox_grants($kept)) as $configured |
+      $plan | del(.baseline) | .grants = $kept | .configured_access = $configured |
+      .sandbox_rules = (sandbox_defaults |
+        add_sandbox_rules(if $adjustment.replace then {} else $plan.baseline end) |
+        add_sandbox_rules($configured) |
+        add_sandbox_rules({read:[$share + "/lib"]})) |
       to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then
     (provider_request($header.model; ($header.profile.system[0].text // "");

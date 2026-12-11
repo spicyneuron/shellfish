@@ -77,7 +77,7 @@ valid_header=$(jq -cn '
       commands: ["@commands/help"],
       hooks: ["/bin/hook", "@hooks/stop"],
       config: {example:["./literal", null, false]},
-      sandbox: {enabled: true, tools: {shell:{filesystem:{allowRead:["~/cache"],allowWrite:[]},network:{allowedDomains:["*.example.com"]}}}}
+      sandbox: {enabled: true, tools: {shell:{read:["~/cache"],write:[],domains:["*.example.com"]}}}
     }
   }
 ')
@@ -101,14 +101,14 @@ for patch in '.extra=true' '.profile.extra=true' '.profile.env={}' \
     '.profile.system=[{text:1}]' '.profile.sandbox=true' '.profile.sandbox.extra=1' \
     '.profile.tools=["shell"]' '.profile.tools=["/a/shell","/b/shell"]' \
     '.model.provider="./openai_chat"' '.profile.system=[{text:""}]' '.profile.system+=[{text:"two"}]' \
-    '.profile.sandbox.tools.shell.filesystem.allowRead=[3]' \
-    '.profile.sandbox.tools.shell.filesystem.allowExecute=["./relative"]' \
+    '.profile.sandbox.tools.shell.read=[3]' \
+    '.profile.sandbox.tools.shell.execute=["./relative"]' \
     '.profile.sandbox.tools.shell.extends="../policy.json"' \
-    '.profile.sandbox.tools.missing={filesystem:{allowRead:[],allowWrite:[]},network:{allowedDomains:[]}}' \
-    '.profile.sandbox.tools.shell.filesystem.allowRead=null' '.profile.sandbox.tools=[]' \
+    '.profile.sandbox.tools.missing={read:[],write:[],domains:[]}' \
+    '.profile.sandbox.tools.shell.read=null' '.profile.sandbox.tools=[]' \
     '.profile.sandbox.tools.shell.replace="yes"' \
-    '.profile.sandbox.tools.shell.network.allowedDomains=null' \
-    '.profile.sandbox.tools.shell.network.allowedDomains=[3]' \
+    '.profile.sandbox.tools.shell.domains=null' \
+    '.profile.sandbox.tools.shell.domains=[3]' \
     '.cwd="./project"'; do
   if jq -c "$patch" <<<"$valid_header" |
       schema_eval 'canonical_session_header' >/dev/null 2>&1; then
@@ -122,8 +122,8 @@ jq -L "$ROOT" -e --arg share /opt/sf/share --arg home /home/me '
   {profile, model} as $stored |
   ($stored | header_expand($share; $home)) as $expanded |
   $expanded.profile.tools == ["/opt/sf/share/tools/shell", "/home/me/tools/jira"] and
-  $expanded.profile.sandbox.tools.shell.filesystem.allowRead == ["/home/me/cache"] and
-  $expanded.profile.sandbox.tools.shell.network.allowedDomains == ["*.example.com"] and
+  $expanded.profile.sandbox.tools.shell.read == ["/home/me/cache"] and
+  $expanded.profile.sandbox.tools.shell.domains == ["*.example.com"] and
   $expanded.model.provider == "/opt/sf/share/providers/openai_chat" and
   ($expanded | header_store($share; $home)) == $stored
 ' <<<"$valid_header" >/dev/null || fail 'stored profile paths did not round-trip'
@@ -133,10 +133,10 @@ jq -L "$ROOT" -e --arg share /opt/sf/share --arg home /home/me '
   include "lib/profile";
   header_expand($share; $home) |
   .profile.tools = ["/opt/sf/share/profiles/default/tools/shell", "/opt/other/jira"] |
-  .profile.sandbox.tools.shell.filesystem.allowWrite = ["/opt/sf/share/tools"] |
+  .profile.sandbox.tools.shell.write = ["/opt/sf/share/tools"] |
   header_store($share; $home) |
   .profile.tools == ["@profiles/default/tools/shell", "/opt/other/jira"] and
-  .profile.sandbox.tools.shell.filesystem.allowWrite == ["@tools"]
+  .profile.sandbox.tools.shell.write == ["@tools"]
 ' <<<"$valid_header" >/dev/null || fail 'bundled paths did not store with "@"'
 
 # Tool manifests validate sandboxing.
@@ -151,6 +151,7 @@ valid_manifest=$(jq -cn '
     },
     user_text: "${input.command}\n${output.stdout}",
     sandbox: true,
+    sandbox_access: {read:["."],pty:true,local_ports:[8080]},
     allow_sandbox_bypass: true
   }
 ')
@@ -171,7 +172,8 @@ for manifest in "$ROOT"/share/tools/*/manifest.json; do
 done
 
 for manifest in '.render = {}' '.user_text = "${output.unknown}"' \
-    '.user_text = "${input.missing}"'; do
+    '.user_text = "${input.missing}"' '.sandbox_access.pty=null' \
+    '.sandbox_access.replace=true' '.sandbox=false | del(.allow_sandbox_bypass)'; do
   if jq -c "$manifest" <<<"$valid_manifest" |
       schema_eval 'tool_manifest' >/dev/null 2>&1; then
     fail "tool manifest was accepted: $manifest"
@@ -185,7 +187,7 @@ for field in request_sandbox_access; do
 done
 
 # Sandbox bypass requires sandboxing.
-if jq -c '.sandbox = false' <<<"$valid_manifest" |
+if jq -c '.sandbox = false | del(.sandbox_access)' <<<"$valid_manifest" |
     schema_eval 'tool_manifest' >/dev/null 2>&1; then
   fail 'allow_sandbox_bypass with sandbox=false was accepted'
 fi

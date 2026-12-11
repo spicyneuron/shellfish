@@ -180,7 +180,6 @@ done
 # File changes show their complete diff.
 sf_test_frozen_profile
 mkdir "$tmp/copied"
-cp "$tools/base.fence.jsonc" "$tmp/copied/"
 for tool in edit_file write_file; do
   jq -e '.user_preview_lines == "full"' "$tools/$tool/manifest.json" >/dev/null ||
     fail "$tool lost its full preview"
@@ -195,68 +194,18 @@ for tool in edit_file write_file; do
     <"$tmp/$tool.stream" >/dev/null || fail "copied sandboxed $tool failed"
 done
 
-# Every bundled tool runs, and a sandboxed one carries its own policy.
+# Bundled baselines declare only the access their tools need.
 for tool in "$tools"/*(/); do
   [[ -f $tool/run && -x $tool/run ]] || fail "${tool:t} has no executable run"
-  ! jq -e '.sandbox == true' "$tool/manifest.json" >/dev/null ||
-    [[ -f $tool/fence.jsonc ]] || fail "${tool:t} is sandboxed without a policy"
-done
-
-# Every sandboxed tool has common protections and tool-specific access.
-typeset policy resolved settings override
-mkdir -p "$tmp/policies"
-cp "$tools/base.fence.jsonc" "$tmp/policies/"
-for policy in "$tools"/*/fence.jsonc; do
-  mkdir -p "$tmp/policies/${policy:h:t}"
-  cp "$policy" "$tmp/policies/${policy:h:t}/"
-done
-for policy in "$tmp"/policies/*/fence.jsonc; do
-  settings=$policy
-  resolved=$(fence config show --settings "$settings" 2>/dev/null) ||
-    fail "${policy:h:t} has an invalid sandbox policy"
-  jq -e --arg tool "${policy:h:t}" '
-    ["**/.env", "**/.env.*", "**/*.key", "**/*.pem", "**/*.p12", "**/*.pfx",
-     "**/.direnv/**", "**/.git-credentials", "**/.netrc", "**/.npmrc", "**/.pypirc",
-     "~/.*hist*", "~/.aws/**",
-     "~/.cache/huggingface/token", "~/.cargo/credentials.toml",
-     "~/.claude/.credentials.json", "~/.claude/oauth-token",
-     "~/.codex/.credentials.json", "~/.codex/auth.json",
-     "~/.config/colima/_lima/_config/**", "~/.config/gh/hosts.yml",
-     "~/.config/git/credentials", "~/.config/glab-cli/config.yml", "~/.config/op/**",
-     "~/.config/pnpm/auth.ini", "~/.config/pnpm/rc", "~/.config/rclone/rclone.conf",
-     "~/.docker/config.json", "~/.git-credentials", "~/.gnupg/**", "~/.netrc",
-     "~/.npmrc", "~/.ssh/**", "~/.viminfo", "~/.vimtmp/**", "~/.zsh_sessions/**"] as $read |
-    ["**/.env", "**/.env.*", "**/.direnv/**", "**/.netrc",
-     "**/.git-credentials", "**/.npmrc", "**/.pypirc",
-     "**/*.key", "**/*.pem", "**/*.p12", "**/*.pfx"] as $write |
-    ($tool | IN("fetch_url", "search_web")) as $web |
-    ($tool | IN("shell", "shell_readonly")) as $shell |
-    .filesystem.defaultDenyRead == true and
-    .filesystem.denyRead == $read and
-    .filesystem.denyWrite == ($write + ["**/.shellfish", "**/.shellfish/**"] +
-      if $tool == "shell_readonly" then ["**"] else [] end) and
-    (.filesystem.allowRead // []) == (if $web then [] else ["."] end) and
-    (.filesystem.allowWrite // []) == (if $web or $tool == "read_file" then [] else ["."] end) and
-    (.filesystem.allowExecute // []) == (if $shell then ["."] else [] end) and
-    (.allowPty // false) == $shell and
-    (.network.allowedDomains // []) ==
-      (if $tool == "fetch_url" then ["r.jina.ai"]
-       elif $tool == "search_web" then ["mcp.exa.ai"] else [] end) and
-    .network.allowLocalBinding != true and .network.allowLocalOutbound != true and
-    .command.useDefaults == true
-  ' <<<"$resolved" >/dev/null || fail "${policy:h:t} has unexpected sandbox permissions"
-
-  # Profile additions survive the tool's relative inheritance chain.
-  override="$tmp/${policy:h:t}-override.json"
-  jq -n --arg policy "$policy" '{extends:$policy,
-    filesystem:{allowRead:["/extra/read"],allowWrite:["/extra/write"]},
-    network:{allowedDomains:["extra.test"]}}' >"$override"
-  fence config show --settings "$override" 2>/dev/null |
-    jq -e --argjson base "$resolved" '
-      .filesystem.allowRead == (($base.filesystem.allowRead // []) + ["/extra/read"]) and
-      .filesystem.allowWrite == (($base.filesystem.allowWrite // []) + ["/extra/write"]) and
-      .filesystem.denyRead == $base.filesystem.denyRead and
-      .filesystem.denyWrite == $base.filesystem.denyWrite and
-      .network.allowedDomains == (($base.network.allowedDomains // []) + ["extra.test"])
-    ' >/dev/null || fail "${policy:h:t} lost sandbox overrides or base protections"
+  jq -e --arg name "${tool:t}" '
+    .sandbox_access ==
+      (if $name == "fetch_url" then {domains:["r.jina.ai"]}
+       elif $name == "search_web" then {domains:["mcp.exa.ai"]}
+       elif $name == "read_file" then {read:["."]}
+       elif $name | IN("edit_file", "write_file") then {read:["."],write:["."]}
+       elif $name | IN("shell", "shell_readonly") then
+         {read:["."],write:["."],execute:["."],pty:true} +
+         (if $name == "shell_readonly" then {deny_write:["**"]} else {} end)
+       else null end)
+  ' "$tool/manifest.json" >/dev/null || fail "${tool:t} has unexpected sandbox access"
 done

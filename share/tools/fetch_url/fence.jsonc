@@ -1,6 +1,0 @@
-{
-  "extends": "../base.fence.jsonc",
-  "network": {
-    "allowedDomains": ["r.jina.ai"]
-  }
-}

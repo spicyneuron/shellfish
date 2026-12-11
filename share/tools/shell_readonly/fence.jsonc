@@ -1,4 +1,0 @@
-{
-  "extends": "../shell/fence.jsonc",
-  "filesystem": {"denyWrite": ["**"]}
-}

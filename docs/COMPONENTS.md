@@ -71,13 +71,14 @@ A tool manifest describes its model-facing interface and execution policy:
     "properties": {"path": {"type": "string", "minLength": 1}}
   },
   "sandbox": true,
+  "sandbox_access": {"read": ["."], "write": ["."]},
   "allow_sandbox_bypass": true,
   "environment": ["TOOL_SETTING"],
   "user_text": "**Read** ${input.path}\n${output.stdout}"
 }
 ```
 
-`description`, an object `input_schema`, and the boolean `sandbox` are required. `allow_sandbox_bypass` defaults to `false` and is valid only for sandboxed tools. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
+`description`, an object `input_schema`, and the boolean `sandbox` are required. `sandbox_access` optionally declares the baseline [access rules](PROFILE.md#sandbox) for a sandboxed tool. Relative paths resolve from the session directory. `allow_sandbox_bypass` defaults to `false` and is valid only for sandboxed tools. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
 
 Shellfish calls `run` without arguments, passing one input object on stdin with sandbox request fields removed. The tool validates input before using it. A nonzero exit is a normal tool result, not a failed turn. Tools cannot take lifecycle actions.
 

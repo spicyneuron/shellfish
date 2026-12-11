@@ -27,7 +27,7 @@ if [[ $body == "$tool" ]]; then
     [.tools | to_entries[] | select(($tool == "" or .key == $tool) and .value != {}) |
       .key + ":", (.value | tojson | "  " + .)] as $lines |
     "Sandbox: " + (if .enabled then "enabled" else "disabled" end),
-    "Tool policies (merged unless replace is true):",
+    "Profile access and session grants:",
     (if $lines == [] then "  (none)" else $lines[] end)
   ' "$view" >&2
   exit
@@ -67,9 +67,7 @@ grants=$(jq -ce --arg tool "$tool" '.grants[$tool] // {read:[],write:[],domains:
 typeset candidates
 if [[ $action == add ]]; then
   candidates=$(jq -c --arg tool "$tool" --arg access "$access" '
-    .tools[$tool] |
-    (if $access == "read" then .filesystem.allowRead
-     elif $access == "write" then .filesystem.allowWrite else .network.allowedDomains end) // []
+    .tools[$tool][$access] // []
   ' "$view") || exit 1
 else
   candidates=$(jq -c --arg access "$access" '.[$access]' <<<"$grants") || exit 1

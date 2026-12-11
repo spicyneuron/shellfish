@@ -129,7 +129,7 @@ sf_run_access_prepare() {
     access=$(jq -c --arg kind $kind '.[$kind] = $ARGS.positional' \
       --args "${paths[@]}" <<<"$access") || { sf_fail 'cannot resolve sandbox access'; return; }
   done
-  SF_TOOL_PLAN[access]=$(jq -c --argjson policy "$SF_TOOL_PLAN[policy]" \
+  SF_TOOL_PLAN[access]=$(jq -c --argjson configured "$SF_TOOL_PLAN[configured_access]" \
       --arg cwd "$SF_RUN[cwd]" '
     def covered($paths):
       . as $target | any($paths[];
@@ -138,8 +138,8 @@ sf_run_access_prepare() {
             if $part == "" or $part == "." then . elif $part == ".." then .[:-1]
             else . + [$part] end) | "/" + join("/")) as $grant |
         $grant == $target or ($target | startswith(($grant | rtrimstr("/")) + "/")));
-    {read:($policy.filesystem.allowRead // []), write:($policy.filesystem.allowWrite // []),
-      domains:($policy.network.allowedDomains // [])} as $grants |
+    # Only explicit profile access and session grants suppress prompts.
+    ({read:[], write:[], domains:[]} + $configured) as $grants |
     .read |= map(select(covered($grants.read + $grants.write) | not)) |
     .write |= map(select(covered($grants.write) | not)) |
     .domains |= map(. as $target | select(any($grants.domains[]; . as $grant |
@@ -157,14 +157,14 @@ sf_run_access_grant() {
   sf_run_reduce '
     ($grants | with_entries(.value = ((.value + $access[.key]) | unique))) as $next |
     if ($next | canonical_sandbox_grants) then
-      entry("policy"; sandbox_policy_with_grants($policy; $access) | tojson),
+      entry("sandbox_rules"; $rules | add_sandbox_grants($access) | tojson),
       entry("record"; {type:"state_update",name:("sandbox/" + $name),value:$next} | tojson)
     else error("invalid sandbox grant") end
   ' --argjson grants "$SF_TOOL_PLAN[grants]" --argjson access "$SF_TOOL_PLAN[access]" \
-    --argjson policy "$SF_TOOL_PLAN[policy]" --arg name "$SF_TOOL_PLAN[name]" ||
+    --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" --arg name "$SF_TOOL_PLAN[name]" ||
     { sf_fail 'cannot resolve sandbox access'; return; }
   grant=( "${reply[@]}" )
-  SF_TOOL_PLAN[policy]=$grant[policy]
+  SF_TOOL_PLAN[sandbox_rules]=$grant[sandbox_rules]
   [[ $authorization != session ]] || sf_run_append "$session" "$grant[record]"
 }
 

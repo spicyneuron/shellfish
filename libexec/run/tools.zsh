@@ -32,8 +32,7 @@ sf_run_tool_execute() {
   local selected=$SF_TOOL_PLAN[environment]
   local config_dir
   local execution_input=$SF_TOOL_PLAN[execution_input] sandbox=$SF_TOOL_PLAN[sandbox]
-  local override=$SF_TOOL_PLAN[policy] policy=${command:h}/fence.jsonc
-  local cwd=$SF_RUN[cwd] capture stdin
+  local cwd=$SF_RUN[cwd] capture stdin policy
   local expose darwin_temp='' temp_dir=${TMPDIR:-/tmp}
   local -a arguments content process_command sandbox_arguments temp_paths
   integer max_capture=$SF_TOOL_PLAN[max_capture] max_content=$SF_RUN[max_content]
@@ -78,15 +77,10 @@ sf_run_tool_execute() {
   [[ -z ${XDG_CONFIG_HOME-} ]] || arguments+=( "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" )
   arguments+=( "TMPDIR=$temp_dir" "TMPPREFIX=$temp_dir/zsh" )
   if [[ $sandbox == true ]]; then
-    # Policy mounts keep library access subject to Fence's deny masks.
-    jq --arg base "$policy" --arg library "$SF_SHARE/lib" '
-      .replace as $replace | del(.replace) |
-      .filesystem.allowRead = ((.filesystem.allowRead // []) + [$library]) |
-      if $replace then . else .extends=$base end
-    ' <<<"$override" >"$capture.fence.json" || {
+    policy=$capture.fence.json
+    jq -f "$SF_ROOT/libexec/run/fence.jq" <<<"$SF_TOOL_PLAN[sandbox_rules]" >"$policy" || {
         sf_fail 'cannot prepare sandbox policy'; return
       }
-    policy=$capture.fence.json
     sandbox_arguments=( --monitor --fence-log-file "$capture/sandbox.log"
       --settings "$policy" --expose-host-path "$command" )
     temp_paths=( /tmp "$temp_dir" )

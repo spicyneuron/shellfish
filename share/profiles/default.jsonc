@@ -69,27 +69,20 @@
     "enabled": true,
     // Seconds to wait for user approval of a sandbox access request.
     "user_approval_timeout": 120,
-    // Fence policies keyed by selected tool name. Lists extend the tool policy.
+    // Access rules keyed by selected tool name. Lists extend the tool baseline.
     // Grants apply only to the named tool. Existing deny rules still win.
     // Paths starting with ./ or ../ are relative to this profile's directory.
     // Use ~ for home paths, or . for the session directory.
-    // Set "replace": true inside a tool entry to discard its bundled policy,
-    // including its protections for secrets and .shellfish directories.
+    // Set "replace": true to omit a tool's baseline, not shared protections.
     "tools": {
       // Let uv install packages using its cache and PyPI.
       // "shell": {
-      //   "filesystem": {"allowRead": ["~/.cache/uv"], "allowWrite": ["~/.cache/uv"]},
-      //   "network": {"allowedDomains": ["pypi.org", "files.pythonhosted.org"]}
+      //   "read": ["~/.cache/uv"], "write": ["~/.cache/uv"],
+      //   "domains": ["pypi.org", "files.pythonhosted.org"]
       // },
       // Edit a shared library outside the session directory.
       // "edit_file": {
-      //   "filesystem": {"allowRead": ["~/projects/shared"], "allowWrite": ["~/projects/shared"]}
-      // },
-      // Use your own Fence policy file instead of read_file's bundled policy.
-      // This file must exist, relative to this profile's directory.
-      // "read_file": {
-      //   "replace": true,
-      //   "extends": "../sandboxes/read-only.jsonc"
+      //   "read": ["~/projects/shared"], "write": ["~/projects/shared"]
       // },
     }
   }

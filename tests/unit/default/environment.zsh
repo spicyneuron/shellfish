@@ -92,9 +92,8 @@ jq -e -s 'all(.[]; .type != "state_update" and
 print -r -- 'branch:main' >"$git_state"
 
 startup default --sandbox '{"tools":{
-  "shell":{"filesystem":{"allowRead":["~/reference"],"allowWrite":["build"],"denyWrite":["private"]},
-    "network":{"allowedDomains":["Example.COM"]}},
-  "read_file":{"filesystem":{"allowRead":["@system"]}}
+  "shell":{"read":["~/reference"],"write":["build"],"deny_write":["private"],"domains":["Example.COM"]},
+  "read_file":{"read":["@system"]}
 }}'
 jq -e -s 'any(.[]; .type == "hook_result" and
   (.user_text // "" | startswith("**Initial sandbox grants**")) and
@@ -105,7 +104,7 @@ jq -e -s 'any(.[]; .type == "hook_result" and
     contains("- shell domains: [\"example.com\"]") and
     (contains("private") | not)))' "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup did not report initial sandbox grants by tool'
-startup default --sandbox '{"enabled":false,"tools":{"shell":{"filesystem":{"allowWrite":["build"]}}}}'
+startup default --sandbox '{"enabled":false,"tools":{"shell":{"write":["build"]}}}'
 jq -e -s 'any(.[]; .type == "hook_result" and
   (.model_content[0].text // "" | contains("<context script=\"sandbox/grants\">\nSandboxing is disabled for this session.") and
     (contains("build") | not)))' "$tmp/startup.jsonl" >/dev/null ||
@@ -198,7 +197,7 @@ jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   .profile.tools=["@tools/shell","@tools/read_file"] |
   .profile.commands=["@commands/sandbox"] |
   .profile.sandbox={enabled:true,tools:{
-    shell:{filesystem:{allowRead:["@system"],allowWrite:["."]},network:{allowedDomains:["*.example.com"]}}}}' \
+    shell:{read:["@system"],write:["."],domains:["*.example.com"]}}}' \
   "$SF_TEST_SESSIONS/header_only.jsonl" >"$sandbox_session"
 (
   export HOME="$tmp/home"
