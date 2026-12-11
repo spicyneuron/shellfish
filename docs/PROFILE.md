@@ -59,17 +59,17 @@ Tool sandboxing is off by default. Without a selected [sandbox component](COMPON
 
 To opt in, install [`fence`](https://github.com/fencesandbox/fence) on `PATH` and set `"sandbox": "fence"` in your profile, or run `shellfish --sandbox fence` for one session. This applies to tools that declare sandboxing in their manifests. No tool changes are needed.
 
-A tool declares its baseline in its manifest. Override it under `config.NAME.sandbox_access`:
+A tool declares its baseline in its manifest. Override it under `config.NAME.sandbox.access`:
 
 ```jsonc
 "sandbox": "fence",
 "config": {
-  "shell": {"sandbox_access": {
+  "shell": {"sandbox": {"access": {
     "read": [".", "~/.cargo", "~/go/pkg"],
     "write": [".", "~/.cache/uv"],
     "domains": ["github.com", "*.npmjs.org"]
-  }},
-  "read_file": {"sandbox_access": {"read": [".", "~/reference"]}}
+  }}},
+  "read_file": {"sandbox": {"access": {"read": [".", "~/reference"]}}}
 }
 ```
 
@@ -96,7 +96,7 @@ Without a baseline or an adjustment, Shellfish grants no project file or network
 
 Every sandboxed tool lets the model request specific access with `request_sandbox_access`, naming `read` or `write` directories or `domains` and a `reason`. Relative paths resolve against the session directory. Approved access keeps the call sandboxed. Calls that omit the request run sandboxed without approval.
 
-A tool with `allow_sandbox_bypass: true` also permits `unrestricted: true` in that same object, with a reason and no listed access. Approval runs only that call outside the sandbox. Unrestricted access cannot be approved for the session. Approving listed access for the session appends a grant to the current session without switching files.
+A tool whose manifest sets `sandbox.bypass` to `true` also permits `unrestricted: true` in that same object, with a reason and no listed access. Approval runs only that call outside the sandbox. Unrestricted access cannot be approved for the session. Approving listed access for the session appends a grant to the current session without switching files.
 
 The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full 120-second wait restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after 120 seconds. Without an interactive client, reviewer decisions apply immediately; without a decision, access is denied.
 

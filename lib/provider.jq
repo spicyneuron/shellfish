@@ -12,7 +12,7 @@ def model_tools($profile; $tools):
     {name,description:($manifest.description +
       if $sandboxed
       then "\n\nThis tool runs under its sandbox policy."
-      elif $manifest.sandbox == "required"
+      elif $manifest.sandbox.required
       then "\n\nThis tool cannot run without a configured sandbox."
       else "" end),
      input_schema:($manifest.input_schema |
@@ -22,7 +22,7 @@ def model_tools($profile; $tools):
              read:{type:"array",items:{type:"string"},description:"Directories to read."},
              write:{type:"array",items:{type:"string"},description:"Directories to read and write."},
              domains:{type:"array",items:{type:"string"},description:"Hostnames or *.hostname patterns to reach."}} +
-             if $manifest.allow_sandbox_bypass // false then
+             if $manifest.sandbox.bypass // false then
                {unrestricted:{type:"boolean",description:"Run outside the sandbox for this call only. Use only when listing access cannot help, with every list empty."}}
              else {} end +
              {reason:{type:"string",description:"Why this call needs the access."}}),

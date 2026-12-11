@@ -93,8 +93,8 @@ print -r -- 'branch:main' >"$git_state"
 
 typeset grants_profile
 grants_profile=$(jq -c '.config = {
-  shell:{sandbox_access:{read:["~/reference"],write:["build"],deny_write:["private"],domains:["Example.COM"]}},
-  read_file:{sandbox_access:{read:["@system"]}}}
+  shell:{sandbox:{access:{read:["~/reference"],write:["build"],deny_write:["private"],domains:["Example.COM"]}}},
+  read_file:{sandbox:{access:{read:["@system"]}}}}
 ' "$SF_TEST_CONFIG/profiles/default.jsonc")
 startup "$grants_profile" --sandbox fence
 jq -e -s 'any(.[]; .type == "hook_result" and
@@ -198,7 +198,7 @@ jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   .profile.tools=["@tools/shell","@tools/read_file"] |
   .profile.commands=["@commands/sandbox"] |
   .profile.sandbox="@sandboxes/fence" |
-  .profile.config.shell.sandbox_access={read:["@system"],write:["."],domains:["*.example.com"]}' \
+  .profile.config.shell.sandbox.access={read:["@system"],write:["."],domains:["*.example.com"]}' \
   "$SF_TEST_SESSIONS/header_only.jsonl" >"$sandbox_session"
 (
   export HOME="$tmp/home"

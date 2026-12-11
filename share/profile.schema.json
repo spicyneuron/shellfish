@@ -9,7 +9,7 @@
     },
     "config": {
       "type": "object",
-      "description": "Overrides by component name, plus shared settings. Sandboxable tools accept sandbox_access."
+      "description": "Overrides by component name, plus shared settings. Sandboxable tools accept overrides under sandbox.access."
     },
     "sandbox": {
       "$ref": "#/$defs/reference"

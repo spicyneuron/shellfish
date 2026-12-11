@@ -199,7 +199,7 @@ done
 for tool in "$tools"/*(/); do
   [[ -f $tool/run && -x $tool/run ]] || fail "${tool:t} has no executable run"
   jq -e --arg name "${tool:t}" '
-    .sandbox_access ==
+    .sandbox.access ==
       (if $name == "fetch_url" then {domains:["r.jina.ai"]}
        elif $name == "search_web" then {domains:["mcp.exa.ai"]}
        elif $name == "read_file" then {read:["."]}

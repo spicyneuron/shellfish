@@ -189,18 +189,18 @@ sf_profile_components() {
         ($directory | config_name($kind)) as $key |
         ($profile.config // {} | if has($key) then .[$key] else {} end) as $override |
         if ($override | type) != "object" then error("config." + $key + " must be an object")
-        elif ($override | has("sandbox_access")) and
+        elif ($override | has("sandbox")) and
             ($kind != "tools" or ($manifest.sandbox | not)) then
           error("sandbox access overrides require a sandboxable tool: " + $key)
         else
           {name:($manifest.name // $key), command:($directory + "/run"),
            manifest:($manifest |
-             .config = ((.config // {}) * ($override | del(.sandbox_access))) |
-             if has("sandbox_access") or ($override | has("sandbox_access")) then
-               .sandbox_access = (((.sandbox_access // {}) * ($override.sandbox_access // {})) |
+             .config = ((.config // {}) * ($override | del(.sandbox))) |
+             if (.sandbox | has("access")) or ($override | has("sandbox")) then
+               .sandbox.access = (((.sandbox.access // {}) * ($override.sandbox.access // {})) |
                  sandbox_paths(expand_path($share; $home)))
              else . end)} +
-          (if $override | has("sandbox_access") then {explicit_access:$override.sandbox_access} else {} end)
+          (if $override | has("sandbox") then {explicit_access:$override.sandbox.access} else {} end)
         end]) |
     ([.commands[] | .name, .manifest.aliases[]?] |
       group_by(.) | map(select(length > 1))[0][0]) as $name |
@@ -231,7 +231,7 @@ sf_profile_sandbox() {
     select(sandbox_manifest) |
     ($config | if has($name) then .[$name] else {} end | objects) as $override |
     entry("sandbox_capabilities"; .capabilities | tojson),
-    entry("sandbox_config"; (.config // {}) * ($override | del(.sandbox_access)) | tojson),
+    entry("sandbox_config"; (.config // {}) * $override | tojson),
     ("ok" | field)
   ' <<<"$REPLY" || sf_fail "invalid sandbox manifest or config: $directory"
 }

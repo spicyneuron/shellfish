@@ -95,8 +95,8 @@ ZSH
   chmod +x "$tmp/tools/$name/run"
   jq -cn --arg name "$name" '
     {description:("Describe " + $name),
-     input_schema:{type:"object",properties:{path:{type:"string"}}},
-     sandbox:($name == "alpha"),allow_sandbox_bypass:($name == "alpha")}
+     input_schema:{type:"object",properties:{path:{type:"string"}}}} +
+    if $name == "alpha" then {sandbox:{bypass:true}} else {} end
   ' >"$tmp/tools/$name/manifest.json"
 done
 head -n 1 "$session" | jq -c --arg root "$tmp/tools/" '

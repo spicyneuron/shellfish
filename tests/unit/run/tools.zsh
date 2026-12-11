@@ -79,7 +79,7 @@ sf_test_shell_tool '.environment=["TMPPREFIX"]'
 
 # A tool that opts out runs normally even when session sandboxing is enabled.
 SF_TEST_PROFILE=$(jq -c '.sandbox="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
-sf_test_shell_tool '.sandbox=false | .allow_sandbox_bypass=false | del(.sandbox_access)'
+sf_test_shell_tool 'del(.sandbox)'
 typeset opted_out_session="$tmp/opted-out.jsonl" opted_out_stream="$tmp/opted-out.stream"
 sf_test_session "$opted_out_session"
 SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run opted-out "$opted_out_session" >"$opted_out_stream" ||
@@ -234,7 +234,7 @@ for gate in no-sandbox unsupported no-reason reason-only blank-unrequested; do
   reason='Required by the test fixture' flag=true
   case $gate in
     no-sandbox) SF_TEST_PROFILE=$(jq -c 'del(.sandbox)' <<<"$SF_TEST_PROFILE") ;;
-    unsupported) sf_test_shell_tool '.allow_sandbox_bypass=false' ;;
+    unsupported) sf_test_shell_tool '.sandbox.bypass=false' ;;
     no-reason) reason='' ;;
     reason-only) flag=false ;;
     blank-unrequested) flag=false reason=' ' ;;
@@ -354,7 +354,7 @@ fi
 [[ ! -e $tool_marker ]] || fail 'unrestricted session approval executed the tool'
 grep -q 'invalid permission response' "$tmp/invalid-approval.err" ||
   fail 'unrestricted session approval did not fail closed'
-head -1 "$session" | jq -e '.profile.config.shell.sandbox_access == null' >/dev/null ||
+head -1 "$session" | jq -e '.profile.config.shell.sandbox.access == null' >/dev/null ||
   fail 'unrestricted session approval changed the session grants'
 
 # Without an answer, the client request is denied and the turn continues.

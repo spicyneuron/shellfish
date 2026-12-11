@@ -125,7 +125,7 @@ jq '.description += " changed"' "$manifest" >"$manifest.next" &&
 ZSH
 sf_test_profile catalog '{"tools":["catalog"],"hooks":["edit_catalog"]}'
 for catalog_mode in fresh derived background; do
-  print -r -- '{"description":"original","input_schema":{"type":"object"},"sandbox":false}' \
+  print -r -- '{"description":"original","input_schema":{"type":"object"}}' \
     >"$catalog_tool/manifest.json"
   catalog_session="$tmp/catalog-$catalog_mode.jsonl"
   catalog_request="$tmp/catalog-$catalog_mode.request"

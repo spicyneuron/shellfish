@@ -65,7 +65,7 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
   ($profile.sandbox and ($manifest.sandbox // false)) as $sandboxable |
   (if $tool == null or ($sandboxable | not) then {status:"none"}
    else $input.request_sandbox_access |
-     requested_access($manifest.allow_sandbox_bypass // false) |
+     requested_access($manifest.sandbox.bypass // false) |
      if . == null then {status:"none"}
      elif .problem then {status:"invalid",reason:.problem}
      else {status:"pending",reason,access} end
@@ -86,7 +86,7 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,
    sandbox:$sandboxable,
-   sandbox_required:($manifest.sandbox == "required")};
+   sandbox_required:($manifest.sandbox.required // false)};
 
 def tool_refusal($reason; $exit_code):
   {output:{stdout:$reason,stderr:$reason,exit_code:$exit_code},ran:false};
@@ -157,7 +157,7 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
       ($grants[$plan.name] // {read:[],write:[],domains:[]}) as $kept |
       $plan | .grants = $kept |
       .configured_access = ($tool.explicit_access // {} | add_sandbox_grants($kept)) |
-      .sandbox_rules = (sandbox_defaults + ($tool.manifest.sandbox_access // {}) |
+      .sandbox_rules = (sandbox_defaults + ($tool.manifest.sandbox.access // {}) |
         add_sandbox_grants($kept) | add_sandbox_grants({read:[$share + "/lib"]})) |
       to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then

@@ -64,9 +64,9 @@
   //     "max_active": 4
   //   },
   //   "sandbox/approver": {"model": "default"},
-  //   "shell": {"sandbox_access": {
+  //   "shell": {"sandbox": {"access": {
   //     "read": [".", "~/.cache/uv"], "write": [".", "~/.cache/uv"],
   //     "domains": ["pypi.org", "files.pythonhosted.org"]
-  //   }}
+  //   }}}
   // }
 }

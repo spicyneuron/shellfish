@@ -7,7 +7,7 @@ typeset header grants
 IFS= read -r header <"$SHELLFISH_SESSION" || exit 1
 grants=$(jq -r '
   .profile | select(.sandbox) |
-  [ (.config // {}) | to_entries[] | .key as $tool | .value | objects | .sandbox_access |
+  [ (.config // {}) | to_entries[] | .key as $tool | .value | objects | .sandbox.access |
     ("read", "write", "domains") as $kind |
     .[$kind] |
     select(length > 0) | "- \($tool) \($kind): \(tojson)"

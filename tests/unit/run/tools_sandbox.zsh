@@ -48,7 +48,7 @@ jq -es '
 
 # Bundled helpers are readable outside the project, without exposing other resources.
 sf_test_shell_tool '.environment=[]'
-SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.config.shell.sandbox_access)' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.config.shell.sandbox)' <<<"$SF_TEST_PROFILE")
 mkdir "$tmp/project"
 session="$tmp/sandbox-library.jsonl"
 ( builtin cd -- "$tmp/project"; sf_test_session "$session" )
@@ -65,7 +65,7 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='
 jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
   .exit_code == 0 and .model_content[0].text == "ready\nexit 0"
 ' <"$stream" >/dev/null || fail 'bundled library access was missing or too broad'
-SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox_access={deny_read:["@lib"]}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={deny_read:["@lib"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-library-denied.jsonl"
 ( builtin cd -- "$tmp/project"; sf_test_session "$session" )
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='
@@ -76,8 +76,8 @@ assert_equal $'blocked\nexit 0' "$(jq -r 'select(.type == "tool_result") | .mode
   'baseline library access overrode a policy deny'
 
 # The clean environment preserves Fence's proxy and blocks unlisted domains.
-sf_test_shell_tool '.environment=["TMPPREFIX"] | .sandbox_access.domains=["baseline.example.com"]'
-SF_TEST_PROFILE=$(jq -c 'del(.config.shell.sandbox_access)' <<<"$SF_TEST_PROFILE")
+sf_test_shell_tool '.environment=["TMPPREFIX"] | .sandbox.access.domains=["baseline.example.com"]'
+SF_TEST_PROFILE=$(jq -c 'del(.config.shell.sandbox)' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-network.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND="curl --silent --show-error --max-time 3 --output /dev/null --write-out '%{http_code}' http://blocked.invalid" \
@@ -137,9 +137,9 @@ export SANDBOX_OUTPUT=$sandbox_output
 sf_test_bind_hooks post_tool_use "$sandbox_post"
 SF_TEST_PROFILE=$(jq -c --arg reader "$ROOT/share/tools/read_file" '
   .tools += [$reader] |
-  .config.shell={label:"tool-only", sandbox_access:{read:["/shell/read"],write:["/shell/write"],
-    domains:["github.com","*.npmjs.org"]}} |
-  .config.read_file.sandbox_access={read:["/reader/read"],write:["/reader/write"],domains:["reader.example.com"]}
+  .config.shell={label:"tool-only", sandbox:{access:{read:["/shell/read"],write:["/shell/write"],
+    domains:["github.com","*.npmjs.org"]}}} |
+  .config.read_file.sandbox.access={read:["/reader/read"],write:["/reader/write"],domains:["reader.example.com"]}
 ' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-denied.jsonl"
 sf_test_session "$session"
@@ -176,7 +176,7 @@ policy_path=$(jq -rRn '[inputs] | .[index("--settings") + 1]' <"$fence_arguments
 [[ ! -e $policy_path ]] || fail 'temporary sandbox policy survived tool cleanup'
 
 # Path grants need policy permissions even without any domain grants.
-SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox_access.domains=[]' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access.domains=[]' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-path-grants.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run paths "$session" >"$stream" ||
@@ -222,7 +222,7 @@ jq -e --arg library "$SF_SHARE/lib" '
 typeset native_profile=$SF_TEST_PROFILE policy_fixture="$tmp/policy-fixture"
 mkdir "$policy_fixture"
 SF_TEST_PROFILE=$(jq -c --arg dir "$policy_fixture" '
-  .config.shell.sandbox_access={read:[$dir], deny_read:[$dir + "/*.key"],
+  .config.shell.sandbox.access={read:[$dir], deny_read:[$dir + "/*.key"],
     pty:false, local_bind:true, local_ports:[8080]}
 ' <<<"$native_profile")
 session="$tmp/policy.jsonl"
@@ -282,12 +282,12 @@ jq -e --arg dir "$granted" --arg library "$SF_SHARE/lib" '
   .network.allowedDomains == ["baseline.example.com","grant.example.com"] and
   .filesystem.allowRead == [".",$library] and .filesystem.allowWrite == [".",$dir]' "$tmp/fence-policy.json" >/dev/null ||
   fail 'grant did not reach the sandbox policy'
-head -1 "$session" | jq -e '.profile.config.shell.sandbox_access == null' >/dev/null ||
+head -1 "$session" | jq -e '.profile.config.shell.sandbox.access == null' >/dev/null ||
   fail 'a one-call grant changed the session profile'
 assert_canonical_session "$session"
 
 # A session approval keeps the grant, so later calls have it without asking.
-SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox_access={deny_write:["**/protected"]}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={deny_write:["**/protected"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/grant-session.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
@@ -303,7 +303,7 @@ jq -eRn '
     .exit_code == 0 and .sandbox_access == "session" and
     (.model_content[0].text | startswith("kept\nexit 0\n<sandbox_notice>This access is granted")))
 ' <"$stream" >/dev/null || fail 'session grant produced the wrong records'
-jq -e '.profile.config.shell.sandbox_access == {deny_write:["**/protected"]}' \
+jq -e '.profile.config.shell.sandbox.access == {deny_write:["**/protected"]}' \
   <(head -n 1 "$session") >/dev/null || fail 'session grant mutated the source'
 jq -es --arg dir "$granted" '
   any(.[]; . == {type:"state_update",name:"sandbox/shell",
@@ -374,7 +374,7 @@ jq -eRn --arg dir "$granted" '[inputs | fromjson] as $events |
 
 # Read grants cover children, and domain wildcards cover subdomains, not the apex.
 typeset grant_profile=$SF_TEST_PROFILE
-SF_TEST_PROFILE=$(jq -c --arg dir "$granted" '.config.shell.sandbox_access =
+SF_TEST_PROFILE=$(jq -c --arg dir "$granted" '.config.shell.sandbox.access =
   {read:[$dir],write:[],domains:["*.grant.example.com"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/grant-covered.jsonl"
 sf_test_session "$session"
@@ -403,7 +403,7 @@ jq -eRn --arg dir "$granted" '[inputs | fromjson] as $events |
 SF_TEST_PROFILE=$grant_profile
 
 # Native relative paths and an unrestricted domain allowlist cover requests.
-SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox_access={read:["."],write:["."],domains:["*"]}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={read:["."],write:["."],domains:["*"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/native-covered.jsonl"
 sf_test_session "$session"
 grant_input=$(jq -cn --arg cwd "$PWD" '{request_sandbox_access:{

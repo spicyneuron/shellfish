@@ -61,18 +61,18 @@ jq -es '[.[] | select(.type == "tool_result") | [.exit_code,.model_content[0].te
 # Freeze forwarded sandbox grants.
 typeset granted="$tmp/granted.jsonl"
 zsh -f "$entry" run --session-create --session-out "$granted" \
-  -t shell --sandbox fence -p "{\"config\":{\"shell\":{\"sandbox_access\":{\"read\":[\"${system:A}\"],\"write\":[\"~/work\"]}}}}" >/dev/null || \
+  -t shell --sandbox fence -p "{\"config\":{\"shell\":{\"sandbox\":{\"access\":{\"read\":[\"${system:A}\"],\"write\":[\"~/work\"]}}}}}" >/dev/null || \
   fail 'create rejected forwarded sandbox grants'
 jq -e --arg read "${system:A}" '
   select(.type == "session") |
-  (.profile.config.shell.sandbox_access.read | index($read)) != null and
-  (.profile.config.shell.sandbox_access.write | index("~/work")) != null
+  (.profile.config.shell.sandbox.access.read | index($read)) != null and
+  (.profile.config.shell.sandbox.access.write | index("~/work")) != null
 ' "$granted" >/dev/null || fail 'create did not store forwarded sandbox grants'
 
 # Grants for a tool that never runs sandboxed fail creation.
 typeset unsandboxed="$tmp/unsandboxed.jsonl" unsandboxed_error="$tmp/unsandboxed.err"
 if zsh -f "$entry" run --session-create --session-out "$unsandboxed" \
-    -t subagent -p '{"config":{"subagent":{"sandbox_access":{"read":["/x"]}}}}' 2>"$unsandboxed_error"; then
+    -t subagent -p '{"config":{"subagent":{"sandbox":{"access":{"read":["/x"]}}}}}' 2>"$unsandboxed_error"; then
   fail 'create accepted grants for an unsandboxed tool'
 fi
 grep -q 'sandbox access overrides require a sandboxable tool: subagent' "$unsandboxed_error" ||

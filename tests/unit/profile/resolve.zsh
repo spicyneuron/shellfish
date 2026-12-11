@@ -20,15 +20,15 @@ for profile in \
 done
 print -r -- '{"sandbox":"fence","system":["x.md"],"tools":[],"hooks":["h"]}' |
   profile_eval 'config_profile(["p"])' >/dev/null
-print -r -- '{"config":{"shell":{"sandbox_access":{"read":["./x"]}}},"system":[{"text":"t"}]}' |
+print -r -- '{"config":{"shell":{"sandbox":{"access":{"read":["./x"]}}}},"system":[{"text":"t"}]}' |
   profile_eval 'config_profile(["p"])' >/dev/null
 profile_eval '
-  {config:{shell:{sandbox_access:{
+  {config:{shell:{sandbox:{access:{
     read:[".","cache","./relative","~/cache","**/notes"],
     execute:["~/bin"],deny_write:[],domains:["*"],pty:false,
-    local_bind:true,local_outbound:false,local_ports:[8080]}}}} |
+    local_bind:true,local_outbound:false,local_ports:[8080]}}}}} |
   config_profile(["p"]) | config_relative("profile"; "/profiles") |
-  .config.shell.sandbox_access == {
+  .config.shell.sandbox.access == {
     read:[".","cache","/profiles/relative","~/cache","**/notes"],
     execute:["~/bin"],deny_write:[],domains:["*"],pty:false,
     local_bind:true,local_outbound:false,local_ports:[8080]}
@@ -68,7 +68,7 @@ typeset config="${SF_TEST_CONFIG:A}"
 mkdir -p "$HOME/prompts" "$config/system" "$config/tools/probe"
 print -r -- '#!/bin/sh' >"$config/tools/probe/run"
 chmod +x "$config/tools/probe/run"
-print -r -- '{"description":"probe","input_schema":{"type":"object"},"sandbox":false}' \
+print -r -- '{"description":"probe","input_schema":{"type":"object"}}' \
   >"$config/tools/probe/manifest.json"
 print -r -- 'configured' >"$config/system/shared.md"
 print -r -- 'configured general' >"$config/system/general.md"

@@ -79,15 +79,16 @@ A tool manifest describes its model-facing interface and execution policy:
     "required": ["path"],
     "properties": {"path": {"type": "string", "minLength": 1}}
   },
-  "sandbox": true,
-  "sandbox_access": {"read": ["."], "write": ["."]},
-  "allow_sandbox_bypass": true,
+  "sandbox": {
+    "access": {"read": ["."], "write": ["."]},
+    "bypass": true
+  },
   "environment": ["TOOL_SETTING"],
   "user_text": "**Read** ${input.path}\n${output.stdout}"
 }
 ```
 
-`description`, an object `input_schema`, and `sandbox` are required. Set `sandbox` to `false` to run with user permissions, `true` to use a sandbox when configured, or `"required"` to refuse calls when no sandbox is configured. `sandbox_access` optionally declares the baseline [access rules](PROFILE.md#sandbox) for a sandboxed tool. Relative paths resolve from the session directory. `allow_sandbox_bypass` defaults to `false` and may be enabled only with `sandbox: true`. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
+`description` and an object `input_schema` are required. A tool with no `sandbox` object runs with user permissions. With a `sandbox` object, it uses the selected sandbox if one is configured. Set `required: true` to refuse calls without a configured sandbox. The optional `access` object declares baseline [access rules](PROFILE.md#sandbox). Relative paths resolve from the session directory. Set `bypass: true` to let the tool request unrestricted execution for one call. Both flags default to `false` and cannot both be `true`. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
 
 Shellfish calls `run` without arguments, passing one input object on stdin with sandbox request fields removed. The tool validates input before using it. A nonzero exit is a normal tool result, not a failed turn. Tools cannot take lifecycle actions.
 

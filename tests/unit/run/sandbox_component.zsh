@@ -127,7 +127,7 @@ jq -es '
 # Unsupported profile rules and requests are refused before starting the
 # sandbox, prompting for approval, or changing the session grants.
 : >"$backend/trace"
-SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox_access={domains:["example.com"]}' <<<"$baseline")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={domains:["example.com"]}' <<<"$baseline")
 new_session
 run_turn
 assert_refused 'sandbox component cannot enforce: domains'

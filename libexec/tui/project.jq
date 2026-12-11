@@ -47,7 +47,7 @@ def details_actions:
     (.profile |
       if .sandbox then [(.sandbox | split("/") | last)] +
         [("read", "write", "domains") as $kind |
-          [.config[]? | objects | .sandbox_access[$kind][]?] | length | tostring]
+          [.config[]? | objects | .sandbox.access[$kind][]?] | length | tostring]
       else ["", "", "", ""] end)];
 
 # A result or draft carries its own preview hint.

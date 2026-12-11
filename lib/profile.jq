@@ -97,8 +97,8 @@ def sandbox_rules:
     end);
 
 def tool_manifest:
-  component_manifest(["allow_sandbox_bypass", "description", "environment", "input_schema",
-    "sandbox", "sandbox_access"]; .input_schema.properties // {} | keys | map("input." + .)) and
+  component_manifest(["description", "environment", "input_schema", "sandbox"];
+    .input_schema.properties // {} | keys | map("input." + .)) and
   (.description | nul_free_string and length > 0) and
   (.input_schema | type == "object" and .type == "object" and
     ((.properties // {}) | type == "object") and
@@ -108,10 +108,11 @@ def tool_manifest:
     ((.required // []) | index("request_sandbox_access") == null)) and
   ((.environment // []) | type == "array" and length == (unique | length) and
     all(.[]; type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$"))) and
-  (.sandbox | IN(false, true, "required")) and
-  ((has("sandbox_access") | not) or (.sandbox and (.sandbox_access | sandbox_rules))) and
-  ((.allow_sandbox_bypass // false) | type == "boolean") and
-  (if (.allow_sandbox_bypass // false) then .sandbox == true else true end);
+  ((has("sandbox") | not) or (.sandbox |
+    type == "object" and (keys - ["access", "bypass", "required"]) == [] and
+    ((has("access") | not) or (.access | sandbox_rules)) and
+    all(to_entries[] | select(.key != "access"); .value | type == "boolean") and
+    ((.bypass and .required) | not)));
 
 # $path starts with a label, such as "profile work", followed by the field path.
 def config_error($path; $message):
@@ -143,13 +144,13 @@ def sandbox_paths(f):
   sandbox_path_fields as $paths |
   with_entries(if .key | IN($paths[]) then .value |= map(f) else . end);
 
-# Only sandbox_access has core-defined fields inside profile config.
+# Sandbox access is the only tool policy a profile can override.
 def access_overrides:
   (.config // {}) | to_entries[] |
-  select(.value | type == "object" and has("sandbox_access"));
+  select(.value | type == "object" and has("sandbox"));
 
 def profile_access(f):
-  reduce access_overrides.key as $name (.; .config[$name].sandbox_access |= f);
+  reduce access_overrides.key as $name (.; .config[$name].sandbox.access |= f);
 
 # A profile selects components, holds sandbox settings and opaque configuration.
 # Absent lists are empty. Options add a model list.
@@ -162,8 +163,10 @@ def config_profile($path; $fields):
   config_assert((has("sandbox") | not) or (.sandbox | nonempty_control_free_string);
     $path + ["sandbox"]; "invalid sandbox reference") |
   reduce access_overrides.key as $name (.;
-    .config[$name].sandbox_access |= (
-      config_assert(sandbox_rules; $path + ["config", $name, "sandbox_access"]; "invalid sandbox access rules") |
+    ($path + ["config", $name, "sandbox"]) as $sandbox |
+    .config[$name].sandbox |= config_object($sandbox; ["access"]) |
+    .config[$name].sandbox.access |= (
+      config_assert(sandbox_rules; $sandbox + ["access"]; "invalid sandbox access rules") |
       if has("domains") then .domains |= map(ascii_downcase) else . end)) |
   (if has("model") and (.model | type != "array") then .model |= [.] else . end) |
   reduce $fields[] as $field (.;
@@ -251,9 +254,10 @@ def canonical_profile:
   (.tools | type == "array") and (.commands | type == "array") and (.hooks | type == "array") and
   all(.tools[], .commands[], .hooks[]; stored_reference) and
   ([.tools[] | split("/") | last] as $tools |
-  all(access_overrides; (.key | IN($tools[])) and (.value.sandbox_access |
-    sandbox_rules and (sandbox_path_fields as $paths |
-      all(.[$paths[]][]?; (startswith("./") or startswith("../")) | not))))) and
+  all(access_overrides; (.key | IN($tools[])) and
+    (.value.sandbox | type == "object" and keys == ["access"] and
+      (.access | sandbox_rules and (sandbox_path_fields as $paths |
+        all(.[$paths[]][]?; (startswith("./") or startswith("../")) | not)))))) and
   (.tools | map(split("/") | last) | all(.[]; tool_name) and length == (unique | length)) and
   (.commands | map(split("/") | last) | all(.[]; tool_name));
 
