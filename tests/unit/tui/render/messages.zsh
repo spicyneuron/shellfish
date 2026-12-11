@@ -52,8 +52,8 @@ sf_tui_reset
 sf_tui_terminal_reset
 message user hello
 
-# Consecutive pieces of the same record omit the rule.
-message user again
+# Consecutive blocks of the same role share a rule across records.
+message user again 2
 view 79 20
 assert_equal $'─ user ──────────────────────────────────────────────────────────────────── 1 ─\n\nhello\n\nagain' "$REPLY"
 

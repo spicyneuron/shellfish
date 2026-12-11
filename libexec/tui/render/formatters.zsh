@@ -7,7 +7,7 @@ setopt no_aliases no_bg_nice no_multios pipe_fail
 # render fresh on every draw and commit only when they settle.
 
 typeset -g SF_TUI_LIVE_KIND='' SF_TUI_LIVE_TEXT=''
-typeset -g SF_TUI_LIVE_ROLE='' SF_TUI_LIVE_PRIOR='' SF_TUI_LIVE_RECORD='' SF_TUI_LIVE_PRIOR_SECTION=''
+typeset -g SF_TUI_LIVE_ROLE='' SF_TUI_LIVE_PRIOR='' SF_TUI_LIVE_RECORD=''
 typeset -g SF_TUI_LIVE_ID='' SF_TUI_LIVE_CLASS=''
 typeset -g SF_TUI_LIVE_PREVIEW='' SF_TUI_LIVE_BADGE='' SF_TUI_LIVE_FAILED=''
 # SHOWN: the block has committed rows. HIDDEN: its preview budget ran out.
@@ -21,14 +21,13 @@ typeset -g SF_TUI_LIVE_STATE=''
 typeset -g SF_TUI_LIVE_BLOCK=''
 
 # Role runs span formatters, so they outlive any one of them.
-typeset -g SF_TUI_LAST_ROLE='' SF_TUI_LAST_RECORD=''
+typeset -g SF_TUI_LAST_ROLE=''
 
 sf_tui_live_clear() {
   SF_TUI_LIVE_KIND=''
   SF_TUI_LIVE_TEXT=''
   SF_TUI_LIVE_ROLE=''
   SF_TUI_LIVE_PRIOR=''
-  SF_TUI_LIVE_PRIOR_SECTION=''
   SF_TUI_LIVE_RECORD=''
   SF_TUI_LIVE_ID=''
   SF_TUI_LIVE_CLASS=''
@@ -49,7 +48,6 @@ sf_tui_formatters_reset() {
   SF_TUI_LIVE_WORK=0
   SF_TUI_LIVE_BLOCK=''
   SF_TUI_LAST_ROLE=''
-  SF_TUI_LAST_RECORD=''
 }
 
 # Committed rows are built at the width the transcript last drew, so they
@@ -62,24 +60,27 @@ sf_tui_row_width() {
   REPLY=$(( columns > 1 ? columns - 1 : 1 ))
 }
 
-# A record gets one numbered heading, even if it spans several blocks.
+# The first block of a role run owns its heading.
 sf_tui_claim_role() {
   local role=$1 record=${2-}
   [[ -n $role ]] || return 0
-  [[ $SF_TUI_LAST_ROLE != $role || $SF_TUI_LAST_RECORD != $record ]] || return 0
+  if [[ $SF_TUI_LAST_ROLE == $role ]]; then
+    # An open tool draft learns its record number from the result.
+    if [[ $SF_TUI_LIVE_ROLE == $role && -z $SF_TUI_LIVE_RECORD ]]; then
+      SF_TUI_LIVE_RECORD=$record
+    fi
+    return 0
+  fi
   SF_TUI_LIVE_ROLE=$role
   SF_TUI_LIVE_PRIOR=$SF_TUI_LAST_ROLE
-  SF_TUI_LIVE_PRIOR_SECTION=$SF_TUI_LAST_RECORD
   SF_TUI_LIVE_RECORD=$record
   SF_TUI_LAST_ROLE=$role
-  SF_TUI_LAST_RECORD=$record
 }
 
 # A formatter that never showed anything releases the role it claimed.
 sf_tui_retract() {
   if [[ -n $SF_TUI_LIVE_ROLE ]] && (( ! SF_TUI_LIVE_SHOWN )); then
     SF_TUI_LAST_ROLE=$SF_TUI_LIVE_PRIOR
-    SF_TUI_LAST_RECORD=$SF_TUI_LIVE_PRIOR_SECTION
   fi
   sf_tui_live_clear
 }
@@ -132,7 +133,7 @@ sf_tui_message_open() {
 
 # Indexed blocks arrive in order; a new index or kind closes the block before it.
 sf_tui_message_stream() {
-  local index=$1 content=$2 text=${3-} tokens=${4-} kind=message record=$SF_TUI_LAST_RECORD
+  local index=$1 content=$2 text=${3-} tokens=${4-} kind=message record=$SF_TUI_LIVE_RECORD
   [[ $content != reasoning ]] || kind=reasoning
   [[ -z $SF_TUI_LIVE_BLOCK || $SF_TUI_LIVE_BLOCK == $index ]] || sf_tui_live_close || return 1
   SF_TUI_LIVE_BLOCK=$index
@@ -221,7 +222,6 @@ sf_tui_error_append() {
   sf_tui_format_notice $columns "✕ $heading" ${#heading} "$detail" || return 1
   sf_tui_rows_settle
   SF_TUI_LAST_ROLE=error
-  SF_TUI_LAST_RECORD=''
 }
 
 # The session's frozen profile, labeled one setting per line.
