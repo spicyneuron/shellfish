@@ -76,11 +76,17 @@ def command_manifest:
     all(.[]; tool_name));
 
 def sandbox_path_fields: ["read", "write", "execute", "deny_read", "deny_write"];
+def sandbox_rule_fields:
+  sandbox_path_fields + ["domains", "pty", "local_bind", "local_outbound", "local_ports"];
+
+def sandbox_manifest:
+  type == "object" and keys == ["capabilities"] and
+  (.capabilities | type == "array" and (length == (unique | length)) and
+    ((. - sandbox_rule_fields) == []));
 
 def sandbox_rules:
   type == "object" and
-  (keys - sandbox_path_fields - ["domains", "pty", "local_bind", "local_outbound",
-    "local_ports"] | length == 0) and
+  (keys - sandbox_rule_fields | length == 0) and
   all(to_entries[]; .key as $field | .value |
     if $field | IN("pty", "local_bind", "local_outbound") then type == "boolean"
     elif $field == "local_ports" then
@@ -142,7 +148,9 @@ def sandbox_paths(f):
 
 # Sandbox settings and per-tool access adjustments.
 def config_sandbox($path):
-  config_object($path; ["enabled", "tools", "user_approval_timeout"]) |
+  config_object($path; ["component", "enabled", "tools", "user_approval_timeout"]) |
+  config_assert((has("component") | not) or (.component | nonempty_control_free_string);
+    $path + ["component"]; "invalid sandbox reference") |
   config_assert((has("enabled") | not) or (.enabled | type == "boolean");
     $path + ["enabled"]; "must be a boolean") |
   config_assert((has("user_approval_timeout") | not) or (.user_approval_timeout | positive_integer);
@@ -193,7 +201,8 @@ def relative_to($dir):
 def config_relative($kind; $dir):
   def each($field; f): if has($field) then .[$field] |= f else . end;
   if $kind == "model" then each("provider"; relative_to($dir))
-  elif $kind == "sandbox" then each("tools"; with_entries(.value |= sandbox_paths(relative_to($dir))))
+  elif $kind == "sandbox" then each("component"; relative_to($dir)) |
+    each("tools"; with_entries(.value |= sandbox_paths(relative_to($dir))))
   else each("sandbox"; config_relative("sandbox"; $dir)) |
     reduce ("model", "system", "tools", "commands", "hooks") as $field (.;
     each($field; map(if type == "object" and $field != "system"
@@ -221,6 +230,7 @@ def sandbox_merge($items):
 # Every path in a frozen profile through f.
 def header_paths(f):
   .model.provider |= f | .profile |= (.tools |= map(f) | .commands |= map(f) | .hooks |= map(f) |
+    .sandbox.component |= f |
     .sandbox.tools |= with_entries(.value |= sandbox_paths(f)));
 
 # Stored paths name bundled files "@...", files under HOME "~/...", and
@@ -258,7 +268,8 @@ def canonical_profile:
   (keys - ["config"]) == ["commands", "hooks", "sandbox", "system", "tools"] and
   ((has("config") | not) or (.config | type == "object")) and
   (.sandbox | type == "object" and
-    (keys - ["user_approval_timeout"]) == ["enabled", "tools"] and
+    (keys - ["user_approval_timeout"]) == ["component", "enabled", "tools"] and
+    (.component | stored_reference) and
     (.enabled | type == "boolean") and
     (.tools | type == "object" and all(.[]; sandbox_override and
       (sandbox_path_fields as $paths |

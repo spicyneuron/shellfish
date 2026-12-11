@@ -30,11 +30,11 @@ sf_test_profile work '{}'
 
 # -m selects the model, and repeated -m items merge left to right.
 sf_profile_resolve_args -p work -m work -m high
-jq -e --arg provider "$ROOT/share/providers/openai_chat" '
+jq -e --arg provider "$ROOT/share/providers/openai_chat" --arg sandbox "$ROOT/share/sandboxes/fence" '
   .model == {provider:$provider, endpoint:"https://api.openai.com/v1/chat/completions",
     context_window:128000,
     request:{model:"configured",temperature:0.2,reasoning:{effort:"high"}}} and
-  .profile == {system:[],tools:[],commands:[],hooks:[],sandbox:{enabled:true,tools:{}}} and
+  .profile == {system:[],tools:[],commands:[],hooks:[],sandbox:{component:$sandbox,enabled:true,tools:{}}} and
   keys == ["model", "profile"]
 ' <<<"$REPLY" >/dev/null || fail 'model files did not merge in order'
 sf_profile_resolve_args -p work -m work -m high -m '{"request":{"temperature":0.7}}' \
@@ -341,7 +341,7 @@ sf_test_profile boxed '{"tools":["shell","read_file"],
   --sandbox '{"tools":{"shell":{"write":["./flag"],"domains":["*.NPMjs.org"]}}}' &&
   print -r -- "$REPLY") | read -r REPLY
 jq -e --arg home "${tmp:A}/home" --arg flag "${tmp:A}/flag" --arg share "$ROOT/share" '
-  .profile.sandbox == {enabled:false, user_approval_timeout:30, tools:{
+  .profile.sandbox == {component:($share + "/sandboxes/fence"),enabled:false, user_approval_timeout:30, tools:{
     shell:{read:[$home + "/my reference", "/opt/ref", $share + "/system"],write:[$home + "/output", $flag],domains:["github.com","*.npmjs.org"]},
     read_file:{read:[$home + "/reference"]}}}
 ' <<<"$REPLY" >/dev/null || fail 'sandbox options did not extend profile grants'
@@ -349,6 +349,17 @@ sf_profile_resolve_args -p boxed -m work \
   --sandbox '{"enabled":false,"user_approval_timeout":15}' --sandbox '{"enabled":true}'
 jq -e '.profile.sandbox.enabled and .profile.sandbox.user_approval_timeout == 15' \
   <<<"$REPLY" >/dev/null || fail 'later sandbox options did not replace settings'
+
+# Like other references, a component path is relative to the profile or flag.
+# A missing sandbox freezes its path and refuses sandboxed tools at runtime.
+sf_test_profile custom '{"sandbox":{"component":"./custom"}}'
+sf_profile_resolve_args -p custom -m work
+jq -e --arg path "$SF_TEST_CONFIG/profiles/custom" '.profile.sandbox.component == $path' \
+  <<<"$REPLY" >/dev/null || fail 'profile sandbox component did not resolve relative to its profile'
+(cd "$tmp" && sf_profile_resolve_args -p custom -m work --sandbox '{"component":"./other"}' &&
+  print -r -- "$REPLY") | read -r REPLY
+jq -e --arg path "$tmp/other" '.profile.sandbox.component == $path' \
+  <<<"$REPLY" >/dev/null || fail 'sandbox option did not override the selected component'
 
 # Invalid sandbox settings name the profile and entry.
 sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"replace":"yes"}}}}'
@@ -440,7 +451,8 @@ sf_test_profile boxed '{"tools":["shell"], "sandbox":{"tools":{"shell":{"read":[
     (.profile.system[0].text | startswith("You are a CLI agent.") and contains("# Tools")) and
     (.profile.commands | any(endswith("/help"))) and
     (.profile.hooks | any(endswith("/project/instructions"))) and
-    .profile.sandbox == {enabled:true,user_approval_timeout:120,tools:{}}' \
+    (.profile.sandbox.component | endswith("/sandboxes/fence")) and
+    (.profile.sandbox | del(.component)) == {enabled:true,user_approval_timeout:120,tools:{}}' \
     <<<"$REPLY" >/dev/null || fail 'uninitialized configuration did not use the bundled default'
   sf_profile_resolve_args -p '{}' \
     -m '{"provider":"openrouter","request":{"model":"test-model"}}' -t shell

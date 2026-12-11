@@ -1,4 +1,4 @@
-# Translate Shellfish's resolved rules at the enforcement boundary.
+# Translate Shellfish access rules into Fence settings.
 {
   filesystem: {
     defaultDenyRead: true,

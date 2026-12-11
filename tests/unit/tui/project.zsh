@@ -82,7 +82,7 @@ typeset briefed=$(jq -c '.profile.system = [{text:"be brief"}]' <<<"$header")
 project load "$briefed" '{"type":"user","content":[{"type":"text","text":"Hello"}]}'
 assert_equal 'cwd | /fixture
 commands
-details |  |  |  |  |  |
+details |  |  |  |  |  |  |
 identity | test/fake-model
 message_start | system
 message_delta | 0 | text | be brief |
@@ -94,7 +94,7 @@ prompt | Hello | load' "$REPLY"
 project live "$briefed" '{"type":"user","content":[{"type":"text","text":"Hello"}]}'
 assert_equal 'cwd | /fixture
 commands
-details |  |  |  |  |  |
+details |  |  |  |  |  |  |
 identity | test/fake-model
 message_start | user
 message_delta | 0 | text | Hello |
@@ -206,7 +206,7 @@ assert_equal 'error | Cancelled. | stopped by the user' "$REPLY"
 project load "$header"
 assert_equal 'cwd | /fixture
 commands
-details |  |  |  |  |  |
+details |  |  |  |  |  |  |
 identity | test/fake-model' "$REPLY"
 project load "$(jq -c '.model.context_window=200' <<<"$header")"
 project live '{"type":"_assistant_start"}' \
@@ -217,14 +217,14 @@ usage | 75 ↑ 20% ⦿ 5 ↓ 38% of 200 ◔ |' "$REPLY"
 
 # The header also describes its components and sandbox by name.
 typeset equipped=$(jq -c '.profile += {tools:["@tools/read_file","/x/tools/shell"],
-  hooks:["@hooks/project/environment"],sandbox:{enabled:true,tools:{
+  hooks:["@hooks/project/environment"],sandbox:{component:"@sandboxes/example",enabled:true,tools:{
     read_file:{read:["~/a"],write:[],domains:[]},
     shell:{read:["~/b"],write:["~/c"],domains:["github.com"]}}}}' \
   <<<"$header")
 project live "$equipped"
 assert_equal 'cwd | /fixture
 commands
-details | read_file, shell |  | project/environment | 2 | 1 | 1
+details | read_file, shell |  | project/environment | example | 2 | 1 | 1
 identity | test/fake-model' "$REPLY"
 
 # The loaded path event names the session the client now owns.

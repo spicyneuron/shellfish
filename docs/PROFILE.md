@@ -51,12 +51,13 @@ Keep credentials out of `config`. Settings live under a component's name, such a
 
 ## Sandbox
 
-A tool is sandboxed only when both its manifest and the session enable sandboxing. Otherwise it runs with user permissions. Shellfish currently enforces sandbox access with [`fence`](https://github.com/fencesandbox/fence) on `PATH`.
+A tool is sandboxed only when both its manifest and the session enable sandboxing. Otherwise it runs with user permissions. Shellfish decides what each tool may access. The selected [sandbox component](COMPONENTS.md#sandboxes) enforces those rules. The bundled Fence component requires [`fence`](https://github.com/fencesandbox/fence) on `PATH`.
 
 A tool declares its baseline in its manifest. The profile can adjust it for the session:
 
 ```jsonc
 "sandbox": {
+  "component": "fence",
   "tools": {
     "shell": {
       "read": ["~/.cargo", "~/go/pkg"],
@@ -70,6 +71,7 @@ A tool declares its baseline in its manifest. The profile can adjust it for the 
 
 | Field | Meaning |
 | --- | --- |
+| `component` | A sandbox reference. Defaults to `default`, which names Fence in the bundled configuration |
 | `enabled` | Defaults to `true`. Set `false` to run every tool with user permissions |
 | `user_approval_timeout` | Seconds to wait for user approval of a sandbox request, default `120` |
 | `tools.NAME` | Access rules for a selected sandboxed tool. No wildcard tool names |
@@ -87,6 +89,8 @@ Access rules use the same fields in a tool manifest and in `tools.NAME`:
 | `local_outbound`, `local_ports` | Allow outbound connections to all local ports, or only the listed TCP ports |
 
 Lists extend the baseline and booleans override it. An empty list does not clear a baseline list. Denies take precedence over access grants. Paths need not exist. In a profile, paths starting with `./` or `../` resolve against the profile's directory. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory.
+
+If the selected sandbox is unavailable or cannot enforce a tool's rules, Shellfish refuses the call instead of running it unsandboxed. Requests for unsupported access are refused without prompting for approval.
 
 Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. When you replace a tool's access, grant only the paths it needs and supply any deny rules you still want.
 

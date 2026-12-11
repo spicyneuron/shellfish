@@ -76,7 +76,7 @@ The core guarantees ordering, validation, persistence, recovery, and cleanup. Ev
 - **Commands** handle user actions outside the turn. They can display text, stage model context, or derive a session.
 - **Hooks** add context and workflow policy at lifecycle boundaries.
 
-Commands, hooks, and providers are trusted and run with your permissions. Tools can be sandboxed. See [Component trust](COMPONENTS.md#environment-and-trust) for credential access and trust rules.
+Commands, hooks, providers, and sandboxes are trusted and run with your permissions. Shellfish decides which access a sandboxed tool receives, and the selected sandbox enforces it. See [Component trust](COMPONENTS.md#environment-and-trust) for credential access and trust rules.
 
 | Owner | Responsibility |
 | --- | --- |

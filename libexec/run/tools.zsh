@@ -32,24 +32,25 @@ sf_run_tool_execute() {
   local selected=$SF_TOOL_PLAN[environment]
   local config_dir
   local execution_input=$SF_TOOL_PLAN[execution_input] sandbox=$SF_TOOL_PLAN[sandbox]
-  local cwd=$SF_RUN[cwd] capture stdin policy
-  local expose darwin_temp='' temp_dir=${TMPDIR:-/tmp}
-  local -a arguments content process_command sandbox_arguments temp_paths
+  local cwd=$SF_RUN[cwd] capture stdin spec
+  local temp_dir=${TMPDIR:-/tmp}
+  local -a arguments content process_command
   integer max_capture=$SF_TOOL_PLAN[max_capture] max_content=$SF_RUN[max_content]
-  integer content_bytes=0
+  integer content_bytes=0 sandbox_status=0
+
+  if [[ $sandbox == true ]]; then
+    sf_run_sandbox_open || sandbox_status=$?
+    if (( sandbox_status )); then
+      (( sandbox_status == 1 )) || return $sandbox_status
+      sf_run_tool_refused "$SF_ERROR" 126
+      return
+    fi
+  fi
 
   sf_environment_load "$selected" || return
   config_dir=$REPLY
   [[ -d $temp_dir ]] || { sf_fail 'temporary directory is unavailable'; return; }
   temp_dir=${temp_dir:A}
-  if [[ $OSTYPE == darwin* && -x /usr/bin/getconf ]]; then
-    darwin_temp=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || darwin_temp=''
-    if [[ -d $darwin_temp ]]; then
-      darwin_temp=${darwin_temp:A}
-    else
-      darwin_temp=''
-    fi
-  fi
   sf_scratch tool-input || { sf_fail 'cannot prepare tool input'; return; }
   stdin=$REPLY
   print -r -- "$execution_input" >"$stdin" || {
@@ -77,19 +78,13 @@ sf_run_tool_execute() {
   [[ -z ${XDG_CONFIG_HOME-} ]] || arguments+=( "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" )
   arguments+=( "TMPDIR=$temp_dir" "TMPPREFIX=$temp_dir/zsh" )
   if [[ $sandbox == true ]]; then
-    policy=$capture.fence.json
-    jq -f "$SF_ROOT/libexec/run/fence.jq" <<<"$SF_TOOL_PLAN[sandbox_rules]" >"$policy" || {
-        sf_fail 'cannot prepare sandbox policy'; return
-      }
-    sandbox_arguments=( --monitor --fence-log-file "$capture/sandbox.log"
-      --settings "$policy" --expose-host-path "$command" )
-    temp_paths=( /tmp "$temp_dir" )
-    [[ -z $darwin_temp ]] || temp_paths+=( "$darwin_temp" )
-    for expose in ${(u)temp_paths}; do
-      [[ -d $expose ]] && sandbox_arguments+=( --expose-host-path-rw "$expose" )
-    done
-    # Fence adds proxy variables after host environment filtering.
-    process_command=( /usr/bin/env -i "${arguments[@]}" "$commands[fence]" "${sandbox_arguments[@]}" -- "$command" )
+    # The component receives host paths separately from the tool's stdin and fd 3.
+    spec=$(jq -c --arg cwd "$cwd" --arg executable "$command" \
+      '{cwd:$cwd,executable:$executable,rules:.}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
+      { sf_fail 'cannot prepare sandbox request'; return; }
+    process_command=( /usr/bin/env -i "${arguments[@]}"
+      "$SF_RUN[sandbox_directory]/run" "$sandbox_state" "$spec" )
+    cwd=$sandbox_state
   else
     process_command=( /usr/bin/env "${arguments[@]}" "$command" )
   fi
@@ -107,17 +102,18 @@ sf_run_tool_execute() {
     (invalid) sf_run_tool_refused 'tool returned invalid control data' 1 true; return ;;
     (overflow) sf_run_tool_refused 'tool result exceeds content limit' 1 true; return ;;
   esac
+  if [[ $sandbox == true ]] && (( reply[2] )); then
+    # Launch failures can arrive on stderr before the tool has produced output.
+    REPLY=$(jq -c 'if .output.stdout == "" then .output.stdout = .output.stderr else . end' <<<"$REPLY") ||
+      { sf_fail 'cannot decode sandboxed tool result'; return; }
+  fi
   if (( $#content )); then
     REPLY=$(print -rl -- "$REPLY" "${content[@]}" | jq -cs '.[0] + {content:.[1:]}') ||
       { sf_fail 'cannot decode tool content'; return; }
   fi
-  if (( reply[2] )) && grep -qs $'✗' "$capture/sandbox.log"; then
-    REPLY=$(jq -c '.output.stdout += "\n<sandbox_notice>A denial was detected during this tool call. This does not necessarily mean the tool failed. If the call needs more access, retry it with request_sandbox_access.</sandbox_notice>"' <<<"$REPLY") ||
-      { sf_fail 'cannot decode tool result'; return; }
-  fi
   } always {
     zf_rm -rf -- "$capture"
-    zf_rm -f -- "$stdin" "$capture.fence.json"
+    zf_rm -f -- "$stdin"
   }
 }
 

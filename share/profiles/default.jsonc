@@ -67,6 +67,8 @@
   "sandbox": {
     // Setting false runs every tool with user permissions.
     "enabled": true,
+    // Pick the sandbox component under sandboxes/.
+    "component": "fence",
     // Seconds to wait for user approval of a sandbox access request.
     "user_approval_timeout": 120,
     // Access rules keyed by selected tool name. Lists extend the tool baseline.

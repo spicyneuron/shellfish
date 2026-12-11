@@ -35,7 +35,7 @@ Shellfish selects it in this order:
 
 For example, commands run from `/work/app` or its subdirectories use `/work/app/.shellfish` when it exists, unless `SHELLFISH_DIR` or a nearer `.shellfish` takes precedence. This directory replaces `~/.shellfish` for both configuration and session storage. Missing files do not fall back to `~/.shellfish`.
 
-Only use configuration directories you trust. A project's `.shellfish` can select hooks, commands, and providers that run outside the tool sandbox, with your permissions and access to credentials.
+Only use configuration directories you trust. A project's `.shellfish` can select hooks, commands, providers, and sandbox components that run outside the tool sandbox with your permissions.
 
 `--continue` and `--resume` search the selected directory's sessions. Subagents, hooks, and tools receive the same `SHELLFISH_DIR`.
 

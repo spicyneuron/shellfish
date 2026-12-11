@@ -196,7 +196,7 @@ mkdir -p "$tmp/project/dir" "$tmp/home/share"
 jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   .profile.tools=["@tools/shell","@tools/read_file"] |
   .profile.commands=["@commands/sandbox"] |
-  .profile.sandbox={enabled:true,tools:{
+  .profile.sandbox={component:"@sandboxes/fence",enabled:true,tools:{
     shell:{read:["@system"],write:["."],domains:["*.example.com"]}}}' \
   "$SF_TEST_SESSIONS/header_only.jsonl" >"$sandbox_session"
 (

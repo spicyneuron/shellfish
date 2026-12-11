@@ -77,7 +77,7 @@ valid_header=$(jq -cn '
       commands: ["@commands/help"],
       hooks: ["/bin/hook", "@hooks/stop"],
       config: {example:["./literal", null, false]},
-      sandbox: {enabled: true, tools: {shell:{read:["~/cache"],write:[],domains:["*.example.com"]}}}
+      sandbox: {component:"@sandboxes/fence", enabled: true, tools: {shell:{read:["~/cache"],write:[],domains:["*.example.com"]}}}
     }
   }
 ')
@@ -99,6 +99,7 @@ for patch in '.extra=true' '.profile.extra=true' '.profile.env={}' \
     '.model.context_window=0' 'del(.model)' '.profile.model=.model' '.profile.hooks={}' \
     '.profile.hooks=[{command:"/bin/hook"}]' '.profile.system=["@system/general.md"]' \
     '.profile.system=[{text:1}]' '.profile.sandbox=true' '.profile.sandbox.extra=1' \
+    '.profile.sandbox.component="fence"' 'del(.profile.sandbox.component)' \
     '.profile.tools=["shell"]' '.profile.tools=["/a/shell","/b/shell"]' \
     '.model.provider="./openai_chat"' '.profile.system=[{text:""}]' '.profile.system+=[{text:"two"}]' \
     '.profile.sandbox.tools.shell.read=[3]' \
@@ -122,6 +123,7 @@ jq -L "$ROOT" -e --arg share /opt/sf/share --arg home /home/me '
   {profile, model} as $stored |
   ($stored | header_expand($share; $home)) as $expanded |
   $expanded.profile.tools == ["/opt/sf/share/tools/shell", "/home/me/tools/jira"] and
+  $expanded.profile.sandbox.component == "/opt/sf/share/sandboxes/fence" and
   $expanded.profile.sandbox.tools.shell.read == ["/home/me/cache"] and
   $expanded.profile.sandbox.tools.shell.domains == ["*.example.com"] and
   $expanded.model.provider == "/opt/sf/share/providers/openai_chat" and

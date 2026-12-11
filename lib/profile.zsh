@@ -51,8 +51,9 @@ sf_profile_read_manifest() {
 # anything else is a name under DIR in the Shellfish directory, then the bundled
 # one. Relative paths in config files and list options are made absolute before
 # lookup, so one here is from -p and resolves against PWD. SUFFIX completes a
-# name, not a path. REPLY is the canonical path of what exists.
+# name, not a path. REPLY is the canonical candidate, even if missing.
 sf_profile_lookup() {
+  REPLY=''
   local config_dir=$1 dir=$2 reference=$3 suffix=${4-} candidate
   if [[ $reference == (/|'~/'|./|../|@)* ]]; then
     sf_cli_path "$reference" || return
@@ -61,8 +62,8 @@ sf_profile_lookup() {
     candidate=$config_dir/$dir/$reference$suffix
     [[ -e $candidate || -L $candidate ]] || candidate=$SF_SHARE/$dir/$reference$suffix
   fi
-  [[ -e $candidate || -L $candidate ]] || return 1
   REPLY=${candidate:A}
+  [[ -e $candidate || -L $candidate ]]
 }
 
 # A model list with each reference replaced by its file, read,
@@ -188,6 +189,23 @@ sf_profile_components() {
   REPLY=$projection
 }
 
+# Load the sandbox separately so an unavailable enforcer refuses tool calls
+# without preventing the rest of the turn from running.
+sf_profile_sandbox() {
+  local directory=$1 manifest entry
+  [[ -f $directory/run && -x $directory/run ]] ||
+    { sf_fail "sandbox component has no executable run: $directory"; return; }
+  for entry in start end; do
+    [[ ! -e $directory/$entry && ! -L $directory/$entry ||
+      -f $directory/$entry && -x $directory/$entry ]] ||
+      { sf_fail "sandbox component has no executable $entry: $directory"; return; }
+  done
+  sf_profile_read_manifest "$directory" || return
+  manifest=$(sf_jq -ce 'include "lib/profile"; select(sandbox_manifest) | .capabilities' <<<"$REPLY") ||
+    { sf_fail "invalid sandbox manifest: $directory"; return; }
+  REPLY=$manifest
+}
+
 # Resolve profile REFERENCE with the lists of options EXTRA appended to its own,
 # EXTRA's relative paths resolving against PWD. EXTRA's model list selects the
 # model, or models/default without one. REPLY is {profile, model}, frozen with
@@ -246,6 +264,7 @@ sf_profile_resolve() {
       include "lib/profile";
       {profile:($profile | del(.model)), model:$model} |
       entry("config"; tojson),
+      entry("sandbox"; .profile.sandbox.component // "default"),
       entry("references"; [.profile | (.tools[] | ["tools", .]),
         (.commands[] | ["commands", .]), (.hooks[] | ["hooks", .]),
         (.system[] | strings | ["system", .])] |
@@ -257,6 +276,10 @@ sf_profile_resolve() {
   }
   decoded=( "${reply[@]}" )
   config=$decoded[config]
+  # Freeze the selected path even when its component is not installed.
+  sf_profile_lookup "$config_dir" sandboxes "$decoded[sandbox]" || [[ -n $REPLY ]] ||
+    { sf_fail "invalid sandbox reference: $decoded[sandbox]"; return; }
+  local sandbox=$REPLY
   references=( ${(f)decoded[references]} )
 
   {
@@ -287,7 +310,7 @@ sf_profile_resolve() {
     done
 
     # System sources are frozen as one text.
-    final=$(sf_jq -nce --argjson config "$config" \
+    final=$(sf_jq -nce --argjson config "$config" --arg sandbox "$sandbox" \
       --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" "${system_files[@]}" '
         include "lib/profile";
         ($ARGS.positional | [range(0; length; 2) as $at | {key:.[$at], value:.[$at + 1]}] |
@@ -302,6 +325,7 @@ sf_profile_resolve() {
         .profile.tools |= map($paths["tools " + .]) |
         .profile.commands |= map($paths["commands " + .]) |
         .profile.hooks |= map($paths["hooks " + .]) |
+        .profile.sandbox.component = $sandbox |
         ((.profile.sandbox.tools | keys) - [.profile.tools[] | split("/") | last]) as $unknown |
         if $unknown != [] then error("sandbox grants name an unselected tool: " + $unknown[0])
         else . end |

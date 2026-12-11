@@ -110,7 +110,7 @@ else
       --argjson context "$context" --argjson settings "$settings" '
     ($header | del(.model.request.response_schema) | .model *= $settings |
       .profile |= (.system=[{text:$system}] | .tools=[] | .hooks=[] |
-        .sandbox={enabled:false,tools:{}})),
+        .sandbox |= {component,enabled:false,tools:{}})),
     {type:"user",content:[{type:"text",text:($context | tojson)}]}
   ' >"$SHELLFISH_TURN_STATE/self-review.jsonl" || failed_review 'Could not construct review session.'
   response=$("$SHELLFISH_EXECUTABLE" request "${overrides[@]}" \

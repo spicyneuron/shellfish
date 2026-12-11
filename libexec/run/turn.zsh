@@ -10,6 +10,7 @@ source "$SF_ROOT/libexec/run/derive.zsh"
 source "$SF_ROOT/libexec/run/hooks.zsh"
 source "$SF_ROOT/libexec/run/tools.zsh"
 source "$SF_ROOT/libexec/run/sandbox.zsh"
+source "$SF_ROOT/libexec/run/enforcer.zsh"
 source "$SF_ROOT/libexec/run/input.zsh"
 
 typeset -gA SF_RUN=(
@@ -106,6 +107,7 @@ sf_run_components() {
     ("ok" | field)
   ' || { sf_fail 'cannot prepare components'; return; }
   SF_RUN+=( "${reply[@]}" )
+  sf_run_sandbox_load "$profile"
 }
 
 sf_run_inspect() {
@@ -150,6 +152,7 @@ sf_run_status() {
 sf_run_turn() {
   local user_record=$1 prompt=$2
   local id name authorization outcome message failure='' turn_state
+  local sandbox_state='' sandbox_failure=''
   local -A hook_result completed
   local -a steering=()
   integer input_closed=$(( ! SF_RUN[jsonl] )) requests=0
@@ -231,15 +234,14 @@ sf_run_turn() {
             elif [[ -z $SF_TOOL_PLAN[executable] ]]; then
               sf_run_tool_refused "tool is not allowed: $name" 127
               outcome=$REPLY
+            elif [[ $SF_TOOL_PLAN[sandbox] == true ]] && ! sf_run_sandbox_check; then
+              sf_run_tool_refused "$SF_ERROR" 126
+              outcome=$REPLY
             else
               sf_run_authorize "$session" "$turn_state" || { failure=$SF_ERROR; break; }
               authorization=$reply[1]
               if [[ $authorization == denied ]]; then
                 outcome=$reply[2]
-              fi
-              if [[ -z $outcome && $SF_TOOL_PLAN[sandbox] == true && -z ${commands[fence]-} ]]; then
-                sf_run_tool_refused 'sandboxing requires fence' 126
-                outcome=$REPLY
               fi
               if [[ -z $outcome ]]; then
                 sf_run_tool_execute "$session" ||
@@ -283,6 +285,7 @@ sf_run_turn() {
     fi
   } always {
     trap - TERM
+    sf_run_sandbox_close
     zf_rm -rf -- "$turn_state" 2>/dev/null
     if (( begun && SF_RUN[signal_status] )); then
       message='Turn interrupted.'

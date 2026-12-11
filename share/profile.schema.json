@@ -54,6 +54,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "component": {"$ref": "#/$defs/reference"},
         "enabled": {"type": "boolean"},
         "user_approval_timeout": {
           "type": "integer",
