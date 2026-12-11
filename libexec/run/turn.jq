@@ -47,8 +47,8 @@ def add_sandbox_grants($grants):
   reduce ($grants // {} | to_entries[]) as {$key, $value} (.;
     if $value == [] then . else .[$key] |= (. // []) + ($value - (. // [])) end);
 
-def sandbox_view($profile; $tools; $grants):
-  if $profile.sandbox then {grants:$grants, tools:(
+def sandbox_view($profile; $tools; $grants; $capabilities):
+  if $profile.sandbox then {grants:$grants, capabilities:$capabilities, tools:(
     reduce ($tools[] | select(.manifest.sandbox)) as $tool ({};
       .[$tool.name] = ($tool.explicit_access // {} | add_sandbox_grants($grants[$tool.name]))))}
   else null end;
@@ -70,7 +70,7 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
      elif .problem then {status:"invalid",reason:.problem}
      else {status:"pending",reason,access} end
    end) as $permission |
-  {id:$id, name:$name, input:$input,
+  {id:$id, name:$name,
    request:{turn_id:$turn,tool_name:$name,tool_use_id:$id,tool_input:$operation},
    component:{template:$manifest.user_text, input:$input,
      draft:({type:"_execution_start",id:$id,name:$name,
@@ -81,7 +81,7 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
    permission_reason:($permission.reason // ""),
    access:($permission.access // null),
    executable:($tool.command // ""),
-   config:($manifest.config // {}),
+   config:$manifest.config,
    environment:(($tool.manifest.environment // []) | join(" ")),
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,

@@ -312,7 +312,7 @@ own_result=$(print -r -- '{"operation":"start","task":"child task"}' |
 jq -e '.answer == "child answer"' <<<"$own_result" >/dev/null || fail 'parent-profile child did not answer'
 own_id=$(jq -r '.agent_id' <<<"$own_result")
 jq -e -n --slurpfile parent "$session" --slurpfile child "$tmp/.subagent-$own_id.jsonl" '
-  ($child[0].profile | del(.tools)) == ($parent[0].profile | del(.tools)) and
+  ($child[0].profile | del(.tools)) == ($parent[0].profile | del(.tools,.config.subagent)) and
   $child[0].profile.tools == [] and
   ($child[0].model | del(.provider)) == ($parent[0].model | del(.provider)) and
   ($child[0].model.provider | endswith("/" + ($parent[0].model.provider | split("/") | last))) and
@@ -345,6 +345,7 @@ done
 # A fork inherits only the settled parent prefix, including its effective state.
 typeset fork_parent="$tmp/fork-parent.jsonl" fork_request="$tmp/fork-request.json"
 export SF_AGENT_REQUEST="$fork_request"
+SF_TEST_PROFILE=$(jq -c '.config.skills=["code-review"]' <<<"$SF_TEST_PROFILE")
 sf_test_session "$fork_parent"
 print -r -- '{"type":"user","content":[{"type":"text","text":"earlier user"}]}' >>"$fork_parent"
 print -r -- '{"type":"assistant","content":[{"type":"text","text":"earlier answer"}],"stop":"end"}' >>"$fork_parent"
@@ -357,7 +358,7 @@ fork_id=$(jq -r -s '[.[] | select(.type == "state_update" and (.name | startswit
 fork_child="$tmp/.subagent-$fork_id.jsonl"
 assert_canonical_session "$fork_child"
 jq -e -s --slurpfile parent "$fork_parent" '
-  (.[0] | del(.created)) == ($parent[0] | .profile.tools = [] | del(.created)) and
+  (.[0] | del(.created)) == ($parent[0] | .profile.tools = [] | del(.created,.profile.config.subagent)) and
   (.[1:4] == $parent[1:4]) and
   .[4] == {type:"state_update",name:"subagent",value:true} and
   (.[5:] | map(.type)) == ["user","assistant"] and

@@ -47,7 +47,8 @@ read_outcome() {
 }
 
 # Subagents cannot delegate.
-typeset detach='.tools |= map(select(rtrimstr("/") | split("/") | last != $self))'
+typeset detach='.tools |= map(select(rtrimstr("/") | split("/") | last != $self)) |
+  del(.config[$self])'
 typeset marker='{"type":"state_update","name":"subagent","value":true}'
 
 input=$(cat) || fail 'cannot read input'

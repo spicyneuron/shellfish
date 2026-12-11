@@ -47,7 +47,8 @@ sf_run_command() {
     # lock, so a submission hook can run a derivation.
     cat -- "$session" >"$source" && sf_run_inspect "$source" || { sf_die "cannot read session: $session"; return 1; }
     cwd=$SF_RUN[cwd]
-    sf_run_reduce 'sandbox_view($profile; $tools; ($log | session_records | session_grants)) | tojson | field' \
+    sf_run_reduce 'sandbox_view($profile; $tools; ($log | session_records | session_grants); $capabilities) | tojson | field' \
+      --argjson capabilities "${SF_RUN[sandbox_capabilities]:-[]}" \
       --argjson profile "$SF_RUN[profile]" --rawfile log "$source" || { sf_die "$SF_ERROR"; return 1; }
     print -r -- "$reply[1]" >"$state/sandbox.json" || return 1
     sf_jq_fields -rn --arg name "$name" --argjson has_input "$has_input" --argjson list "$SF_RUN[commands]" \
@@ -56,7 +57,7 @@ sf_run_command() {
       ($list | first(.[] | select(.name == $name or any(.manifest.aliases[]?; . == $name)))) as $cmd |
       $cmd.manifest as $m |
       entry("command"; $cmd.command),
-      entry("config"; $m.config // {} | tojson),
+      entry("config"; $m.config | tojson),
       entry("template"; $m.user_text // ""),
       entry("capture"; (($m.max_capture_kb // ($max_capture / 1024)) * 1024) | tostring),
       entry("catalog"; [$list[] | {name} + (.manifest | {aliases,arguments,description})] | tojson),

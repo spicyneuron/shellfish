@@ -108,7 +108,7 @@ jq -es --slurpfile source "$forwarded_session" '
 ' "$copied_session" >/dev/null || fail 'run did not reuse the stored profile'
 
 # Startup hooks cannot change the current process's component snapshot.
-typeset catalog_tool="$SF_TEST_CONFIG/tools/catalog" catalog_hook="$SF_TEST_CONFIG/hooks/catalog"
+typeset catalog_tool="$SF_TEST_CONFIG/tools/catalog" catalog_hook="$SF_TEST_CONFIG/hooks/edit_catalog"
 typeset catalog_source="$tmp/catalog-source.jsonl" catalog_session catalog_request catalog_mode expected
 typeset -a catalog_args
 mkdir -p "$catalog_tool"
@@ -123,7 +123,7 @@ manifest="$SHELLFISH_DIR/tools/catalog/manifest.json"
 jq '.description += " changed"' "$manifest" >"$manifest.next" &&
   mv "$manifest.next" "$manifest"
 ZSH
-sf_test_profile catalog '{"tools":["catalog"],"hooks":["catalog"]}'
+sf_test_profile catalog '{"tools":["catalog"],"hooks":["edit_catalog"]}'
 for catalog_mode in fresh derived background; do
   print -r -- '{"description":"original","input_schema":{"type":"object"},"sandbox":false}' \
     >"$catalog_tool/manifest.json"

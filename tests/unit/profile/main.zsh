@@ -512,7 +512,7 @@ sf_profile_components "$REPLY"
 jq -e --arg base "${tools:A}" '
   .tools | map(.name) == ["beta", "alpha", "gamma", "delta", "epsilon"] and
   .[0] == {name:"beta",command:($base + "/beta/run"),
-    manifest:{description:"beta tool",input_schema:{type:"object"},sandbox:false}}
+    manifest:{description:"beta tool",input_schema:{type:"object"},sandbox:false,config:{}}}
 ' <<<"$REPLY" >/dev/null
 cp "$tools/beta/manifest.jsonc" "$tools/beta/manifest.json"
 sf_profile_resolve_args -p tooled -m fixture
@@ -559,7 +559,9 @@ jq -e --arg root "$catalog" '
   (.hooks | map(.name)) == ["stop","start"] and
   .tools[0].command == $root + "/tools/beta/run" and
   .tools[0].manifest == {description:"literal \"text\"\nnext",
-    input_schema:{type:"object"},sandbox:false,allow_sandbox_bypass:false}
+    input_schema:{type:"object"},sandbox:false,allow_sandbox_bypass:false,config:{}} and
+  .commands[1].manifest.config == {value:true} and .commands[0].manifest.config == {} and
+  .hooks[1].manifest.config == {value:true} and .hooks[0].manifest.config == {}
 ' <<<"$REPLY" >/dev/null || fail 'mixed catalog changed a manifest or its order'
 for kind name in tools alpha commands go hooks start; do
   manifest="$catalog/$kind/$name/manifest.json"
@@ -579,6 +581,23 @@ print -r -- '{"name":"g","description":"Back"}' >"$catalog/commands/back/manifes
 sf_profile_components "$profile" && fail 'command name collided with an alias'
 [[ $SF_ERROR == *'duplicate command name: /g'* ]]
 print -r -- '{"description":"Back"}' >"$catalog/commands/back/manifest.json"
+collision=$(jq -c --arg shell "$ROOT/share/tools/shell" '
+  .tools=[$shell] | .config.shell.sandbox_access.read=["."]' <<<"$profile")
+mkdir "$catalog/commands/shell"
+cp "$catalog/commands/back/"{run,manifest.json} "$catalog/commands/shell/"
+collision=$(jq -c --arg command "$catalog/commands/shell" '.commands=[$command]' <<<"$collision")
+sf_profile_components "$collision" && fail 'component config key collision was accepted'
+[[ $SF_ERROR == *'duplicate component config key: shell'* ]]
+
+print -r -- '{"description":"probe","input_schema":{"type":"object"},"sandbox":true,
+  "sandbox_access":{"read":["@system","~/cache",".","**/notes"]}}' >"$catalog/tools/alpha/manifest.jsonc"
+sf_profile_components "$profile"
+jq -e --arg share "$SF_SHARE" --arg home "${HOME:A}" '
+  .tools[] | select(.name == "alpha") |
+  .manifest.sandbox_access.read == [$share + "/system",$home + "/cache",".","**/notes"] and
+  (has("explicit_access") | not)
+' <<<"$REPLY" >/dev/null || fail 'manifest access paths were not expanded as baseline access'
+
 chmod -x "$catalog/commands/go/run"
 sf_profile_components "$profile" && fail 'catalog accepted a nonexecutable command'
 [[ $SF_ERROR == "invalid commands reference: $catalog/commands/go" ]]

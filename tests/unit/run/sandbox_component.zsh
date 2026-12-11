@@ -90,6 +90,18 @@ jq -es '
 ' "$stream" >/dev/null || fail 'sandbox component did not own execution'
 assert_canonical_session "$session"
 
+# Reject an unsupported addition, but let users clear one already saved.
+SF_TEST_PROFILE=$(jq -c '.commands=["@commands/sandbox"]' <<<"$baseline")
+new_session
+"$ROOT/bin/shellfish" command "$session" sandbox shell +domain example.invalid |
+  jq -es 'map([.type,.user_text]) == [["_notice","sandbox component cannot enforce: domains\n"]]' >/dev/null
+assert_equal 1 "$(wc -l <"$session" | tr -d ' ')"
+run_turn
+jq -es 'any(.[]; .type == "tool_result" and .exit_code == 0)' "$stream" >/dev/null
+sf_session_append "$session" '{"type":"state_update","name":"sandbox/shell","value":{"read":[],"write":[],"domains":["example.invalid"]}}'
+"$ROOT/bin/shellfish" command "$session" sandbox shell -domain example.invalid |
+  jq -es 'any(.[]; .type == "state_update" and .name == "sandbox/shell" and .value == null)' >/dev/null
+
 # A configured component that disappears does not prevent transcript loading,
 # but the core refuses sandboxed calls rather than running the tool directly.
 SF_TEST_PROFILE=$(jq -c --arg component "$tmp/missing" '.sandbox=$component' <<<"$baseline")

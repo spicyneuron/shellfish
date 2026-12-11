@@ -87,6 +87,24 @@ jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
 ' <"$stream" >/dev/null || fail 'sandbox proxy was unavailable or allowed an unlisted domain'
 assert_canonical_session "$session"
 
+# A readonly project must be outside Fence's writable temp directories.
+typeset readonly_project=$(mktemp -d "$ROOT/.readonly-project.XXXXXX")
+(
+  trap 'rm -rf -- "$readonly_project"' EXIT
+  cd -- "$readonly_project"
+  print -r -- readable >source
+  SF_TEST_PROFILE=$(jq -c --arg tool "$ROOT/share/tools/shell_readonly" '.tools=[$tool]' <<<"$SF_TEST_PROFILE")
+  session="$tmp/readonly.jsonl"
+  sf_test_session "$session"
+  SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_NAME=shell_readonly \
+    SF_TEST_PROVIDER_TOOL_COMMAND='cat source && touch marker' \
+    sf_test_run 'create marker' "$session" >"$stream"
+  jq -es 'any(.[]; .type == "tool_result" and .exit_code != 0 and
+    (.model_content[0].text | contains("readable")))' "$stream" >/dev/null ||
+    fail 'readonly shell did not read the project and report the denied write'
+  [[ ! -e marker ]] || fail 'readonly shell wrote to the project'
+)
+
 # A sandbox violation enters the same captured output seen by templates and hooks.
 mkdir "$tmp/bin"
 typeset fence="$tmp/bin/fence"
@@ -95,7 +113,6 @@ cat >"$fence" <<'ZSH'
 #!/usr/bin/env zsh
 log='' settings=''
 base=${0:A:h:h}
-[[ ${1-} != config ]] || exit 1
 print -rl -- "$@" >"$base/fence-arguments"
 while (( $# )); do
   case $1 in
@@ -143,7 +160,6 @@ jq -e --slurpfile output "$sandbox_output" '
   fail 'post_tool_use did not receive the rendered sandbox output'
 SF_TEST_PROFILE=$(jq -c '.hooks=[]' <<<"$SF_TEST_PROFILE")
 jq -e --arg library "$SF_SHARE/lib" '
-  (has("extends") | not) and
   .filesystem.allowRead == ["/shell/read",$library] and
   .filesystem.allowWrite == ["/shell/write"] and
   .filesystem.allowExecute == ["."] and .allowPty == true and
@@ -457,12 +473,3 @@ for manifest in '.environment=[]' 'del(.environment)'; do
     ("unset unset unset " + $share + "\nexit 0")' <"$stream" >/dev/null ||
     fail 'a sandboxed tool without declarations received .env credentials'
 done
-
-# The bundled readonly shell does not grant writes and keeps its project deny.
-SF_TEST_PROFILE=$(jq -c --arg tool "$ROOT/share/tools/shell_readonly" '.tools=[$tool]' <<<"$native_profile")
-session="$tmp/readonly.jsonl"
-sf_test_session "$session"
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_NAME=shell_readonly \
-  sf_test_run policy "$session" >"$stream" || fail 'readonly policy turn failed'
-jq -e '.filesystem | .allowWrite == [] and .denyWrite == [".","**"]' \
-  "$tmp/fence-policy.json" >/dev/null || fail 'readonly shell granted project writes'

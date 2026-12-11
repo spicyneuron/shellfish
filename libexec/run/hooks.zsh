@@ -27,7 +27,7 @@ sf_run_hook_project() {
              else $max_capture end)} |
           [$directory, (.max_capture | tostring),
            (.draft | if .user_text == "" then "" else tojson end), tojson,
-           ($manifest.config // {} | tojson)]
+           ($manifest.config | tojson)]
         else [$directory, "", "", "", ""] end | .[] | field;
       . as $input |
       ($model.request.model | field),

@@ -66,6 +66,10 @@ grants=$(jq -ce --arg tool "$tool" '.grants[$tool] // {read:[],write:[],domains:
 # Additions can't duplicate an effective grant. Removals only affect additions.
 typeset candidates
 if [[ $action == add ]]; then
+  if ! jq -e --arg access "$access" '.capabilities | index($access) != null' "$view" >/dev/null; then
+    print -u2 -r -- "sandbox component cannot enforce: $access"
+    exit 0
+  fi
   candidates=$(jq -c --arg tool "$tool" --arg access "$access" '
     .tools[$tool][$access] // []
   ' "$view") || exit 1

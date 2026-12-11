@@ -87,11 +87,12 @@ The Shellfish directory (typically `~/.shellfish/`) holds your editable configur
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
   "system": ["general.md", "review.md"],  // ~/.shellfish/system/review.md
   "tools": ["read_file", "shell_readonly"],
+  "sandbox": "fence",
   "hooks": ["project/instructions"]
 }
 ```
 
-Add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
+Install [Fence](docs/PROFILE.md#sandbox) on your PATH and add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
 
 ## Documentation
 

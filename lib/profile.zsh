@@ -164,11 +164,17 @@ sf_profile_components() {
   done
   REPLY='{}'
   (( ! ${#files} )) || sf_profile_read_files 'invalid component manifest' "${(u)files[@]}" || return
-  projection=$(sf_jq -cn --argjson manifests "$REPLY" --argjson profile "$profile" '
+  projection=$(sf_jq -cn --argjson manifests "$REPLY" --argjson profile "$profile" \
+    --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" '
     include "lib/profile";
     def config_name($kind):
       if $kind == "hooks" and contains("/hooks/") then sub(".*/hooks/"; "")
       else split("/") | last end;
+    [$profile | ("tools", "commands", "hooks", "sandbox") as $kind |
+      .[$kind] | if $kind == "sandbox" then strings else .[] end |
+      config_name($kind)] as $keys |
+    ($keys | group_by(.) | map(select(length > 1))[0][0]) as $duplicate |
+    if $duplicate == null then . else error("duplicate component config key: " + $duplicate) end |
     ($manifests | with_entries(.key |= sub("/[^/]*$"; ""))) as $manifests |
     reduce ("tools", "commands", "hooks") as $kind ({};
       .[$kind] = [$profile[$kind][] as $directory |
@@ -189,21 +195,17 @@ sf_profile_components() {
         else
           {name:($manifest.name // $key), command:($directory + "/run"),
            manifest:($manifest |
-             if ($override | has("sandbox_access")) then
-               .sandbox_access = ((.sandbox_access // {}) * $override.sandbox_access)
-             else . end |
-             if ($override | del(.sandbox_access)) != {} then
-               .config = ((.config // {}) * ($override | del(.sandbox_access)))
+             .config = ((.config // {}) * ($override | del(.sandbox_access))) |
+             if has("sandbox_access") or ($override | has("sandbox_access")) then
+               .sandbox_access = (((.sandbox_access // {}) * ($override.sandbox_access // {})) |
+                 sandbox_paths(expand_path($share; $home)))
              else . end)} +
           (if $override | has("sandbox_access") then {explicit_access:$override.sandbox_access} else {} end)
         end]) |
     ([.commands[] | .name, .manifest.aliases[]?] |
       group_by(.) | map(select(length > 1))[0][0]) as $name |
     if $name == null then . else error("duplicate command name: /" + $name) end |
-    [$profile | ("tools", "commands", "hooks", "sandbox") as $kind |
-      .[$kind] | if $kind == "sandbox" then strings else .[] end |
-      [config_name($kind)]] as $owned |
-    .shared_config = ($profile.config // {} | delpaths($owned))
+    .shared_config = ($profile.config // {} | delpaths($keys | map([.])))
   ' 2>&1) || {
     sf_profile_validation_error "$projection" 'cannot read components'
     return

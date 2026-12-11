@@ -8,11 +8,14 @@ See [`CONFIG.md`](CONFIG.md) for setup, directory selection, and reference looku
 
 `-p REF` or `--profile REF` selects a profile file, and `-p JSON` supplies one inline. Without the option, Shellfish uses your `profiles/default.jsonc`, falling back to the bundled default. Use `-p '{}'` to start with an empty profile and select the agent's parts through command-line options alone.
 
+Install [Fence](#sandbox) on your PATH to run the following review profile with `shell_readonly`.
+
 ```jsonc
 // profiles/review.jsonc
 {
   "system": ["general.md", "review.md"],
   "tools": ["read_file", "shell_readonly"],
+  "sandbox": "fence",
   "commands": ["help", "compact"],
   "hooks": ["project/instructions"]
 }
@@ -37,8 +40,7 @@ Profiles do not inherit from each other, since a profile is short enough to copy
 List options repeat and append to the selected profile for one session. Repeated `system`, `tools`, `commands`, and `hooks` references collapse to the first.
 
 ```sh
-shellfish --sandbox fence
-shellfish --system ./review.md -t shell_readonly                   # Add a prompt and a tool
+shellfish --sandbox fence --system ./review.md -t shell_readonly
 ```
 
 ### Settings and session lifetime
@@ -49,7 +51,7 @@ The session header stores the combined text. Resuming or forking a session does 
 
 Keep credentials out of `config`. Each component declares defaults in its manifest. To override them, put settings under the component's directory name, such as `config.read_file` or `config.fence`. For hooks under `hooks/`, use the full name below that directory, such as `config["sandbox/approver"]`. Objects merge recursively. Lists and scalar values replace defaults. Strings that look like paths remain unchanged, except in sandbox access rules.
 
-Shared settings such as `config.skills` stay under their own name. Config overrides freeze with the session, while manifest defaults are read when Shellfish loads components.
+Selected components must have distinct config keys. Shared settings such as `config.skills` stay under their own name. Config overrides freeze with the session, while manifest defaults are read when Shellfish loads components.
 
 ## Sandbox
 
