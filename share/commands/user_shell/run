@@ -1,19 +1,38 @@
 #!/usr/bin/env zsh
 
 emulate -R zsh
-setopt no_aliases no_multios pipe_fail
+setopt no_aliases no_multios pipe_fail no_multibyte extended_glob
+zmodload zsh/mapfile
 
-typeset command output
-integer command_status
+typeset command output exit_line='' header=$'The user ran this shell command:\n$ '
+typeset marker=$'[output truncated]\n' clipped=' [command truncated]'
+typeset capture=$SHELLFISH_COMMAND_STATE/shell-output
+integer limit=$(( SHELLFISH_MAX_CAPTURE_KB * 1024 ))
 command=$(cat) || exit 1
 
-output=$(
+(
   unset SHELLFISH_SESSION SHELLFISH_COMMAND_STATE SHELLFISH_COMMANDS
   unset SHELLFISH_MAX_CAPTURE_KB SHELLFISH_MODE SHELLFISH_MODEL SHELLFISH_VERBOSE
   unset SHELLFISH_DIR
-  command zsh -f -c "$command" </dev/null 2>&1 3>&-
-  command_status=$?
-  (( ! command_status )) || print -r -- $'\n(exit '"$command_status"')'
-)
+  command zsh -f -c "$command" </dev/null 3>&-
+) 2>&1 | tail -c "$limit" >"$capture"
+typeset -a result=( "${pipestatus[@]}" )
+(( result[2] == 0 )) || exit 1
+(( result[1] == 0 )) || exit_line=$'\n(exit '"$result[1]"')'
+output=$mapfile[$capture]
+
+# Reserve space for attribution and the exit line before clipping the output.
+integer budget=$(( limit - ${#header} - ${#exit_line} - 1 ))
+if (( ${#command} + ${#output} > budget && ${#command} >= budget - ${#marker} )); then
+  integer reserve=$(( ${#output} < limit / 2 ? ${#output} : limit / 2 ))
+  integer command_limit=$(( budget - reserve ))
+  command=${command[1,command_limit-${#clipped}]}$clipped
+fi
+(( budget -= ${#command} ))
+if (( ${#output} > budget )); then
+  output=$marker${output[-(budget-${#marker}),-1]}
+fi
+[[ -n $exit_line ]] || output=${output%%$'\n'#}
+output+=$exit_line
 print -ru2 -- "$output"
-print -rn -- "The user ran this shell command:"$'\n'"\$ $command"$'\n'"$output"
+print -rn -- "$header$command"$'\n'"$output"

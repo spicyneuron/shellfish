@@ -59,8 +59,28 @@ printf 'Next\nline\n' | cmp -s "$tmp/clipboard" - || fail 'copy did not use reco
 "$entry" command "$session" shell $'printf first\nprintf second' | jq -e '
   .type == "command_context" and (.model_content[0].text | endswith("firstsecond"))
 ' >/dev/null
+typeset oversized="printf 'discard-me%8192s' X; printf OUT-TAIL; printf ERR-TAIL >&2; exit 23"
+SHELLFISH_MAX_CAPTURE_KB=1 "$entry" command "$session" shell "$oversized" |
+  jq -e --arg command "$oversized" '
+    .type == "command_context" and (.model_content[0].text |
+      split("\n") | .[0] == "The user ran this shell command:" and .[1] == ("$ " + $command) and
+      .[2] == "[output truncated]" and (.[3] | endswith("XOUT-TAILERR-TAIL")) and
+      (.[3] | contains("discard-me") | not) and .[4] == "(exit 23)") and
+      (.model_content[0].text | utf8bytelength <= 1024)
+  ' >/dev/null || fail 'oversized shell output lost its command, tail, or exit status'
 SF_TEST_PROVIDER_REQUEST="$tmp/request" sf_test_run 'Follow up' "$session" >/dev/null
-jq -e '.messages[-1].content[0].text | contains("firstsecond") and endswith("Follow up")' "$tmp/request" >/dev/null
+jq -e --arg command "$oversized" '.messages[-1].content[0].text |
+  contains("firstsecond") and contains("The user ran this shell command:\n$ " + $command) and
+  contains("[output truncated]\n") and contains("XOUT-TAILERR-TAIL\n(exit 23)") and endswith("Follow up")
+' "$tmp/request" >/dev/null
+
+typeset long_command="$oversized #$(printf '%1200s' X)"
+SHELLFISH_MAX_CAPTURE_KB=1 "$entry" command "$session" shell "$long_command" |
+  jq -e --arg command "$long_command" '
+    (.user_text | startswith("**Shell** " + $command + "\n")) and
+    (.model_content[0].text | contains("[command truncated]\n[output truncated]\n") and
+      endswith("XOUT-TAILERR-TAIL\n(exit 23)") and utf8bytelength <= 1024)
+  ' >/dev/null || fail 'an oversized shell command lost its display text or context tail'
 
 # Each argument fits in argv, but joining them exceeds Linux's per-argument limit.
 typeset echo_command="$tmp/echo-command" chunk
