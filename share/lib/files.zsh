@@ -1,7 +1,7 @@
 sf_file_write() {
   setopt local_options no_err_exit
-  local tool=$1 file_path=$2 content=$3 scratch diff
-  local -i existed=0 diff_status=0
+  local tool=$1 file_path=$2 content=$3 scratch diff line
+  local -i existed=0 diff_status=0 added=0 removed=0
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/shellfish-file-diff.XXXXXX") || {
     printf '%s: cannot prepare diff for %s\n' "$tool" "$file_path"
     return 2
@@ -31,7 +31,14 @@ sf_file_write() {
       return 2
     }
     if (( diff_status == 1 )); then
-      printf '@@ %s\n' "${diff#*$'\n@@ '}"
+      diff="@@ ${diff#*$'\n@@ '}"
+      for line in "${(@f)diff}"; do
+        case $line in
+          (+*) (( ++added )) ;;
+          (-*) (( ++removed )) ;;
+        esac
+      done
+      printf '%s +%d −%d\n%s\n' "${diff%%$'\n'*}" "$added" "$removed" "${diff#*$'\n'}"
     fi
   } always {
     rm -rf -- "$scratch"

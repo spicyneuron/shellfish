@@ -75,13 +75,19 @@ assert_equal '' "$(<$tmp/fd3)" 'read_file wrote content for a refused read'
 # Edit matching file content.
 output=$(run_tool edit_file \
   '{"file_path":"file-tool.txt","old_string":"alpha","new_string":"beta"}')
-assert_equal $'@@ -1 +1 @@\n-alpha\n+beta' "$output"
+assert_equal $'@@ -1 +1 @@ +1 −1\n-alpha\n+beta' "$output"
 assert_equal '' "$(<$tmp/fd3)" 'edit_file wrote presentation control data'
 
 # Skip unchanged edits.
 assert_equal 'edit_file: file-tool.txt is already up to date' \
   "$(run_tool edit_file \
     '{"file_path":"file-tool.txt","old_string":"beta","new_string":"beta"}')"
+
+# Count all hunks against the file as it stood before the call.
+printf 'old\nkeep 1\nkeep 2\nkeep 3\nkeep 4\nold\n' >"$tmp/hunks.txt"
+output=$(run_tool edit_file \
+  '{"file_path":"hunks.txt","old_string":"old","new_string":"+a\n-b","replace_all":true}')
+assert_equal '@@ -1,2 +1,3 @@ +4 −2' "${output%%$'\n'*}"
 
 # Pattern characters in old_string match literally.
 print -r -- 'a [x] * b' >"$tmp/literal.txt"
@@ -109,12 +115,12 @@ assert_equal 'edit_file: old_string appears 2 times in twice.txt; include more s
 
 # Write new files and report the change.
 output=$(run_tool write_file '{"file_path":"created.txt","content":"created\n"}')
-assert_equal $'@@ -0,0 +1 @@\n+created' "$output"
+assert_equal $'@@ -0,0 +1 @@ +1 −0\n+created' "$output"
 assert_equal created "$(<$tmp/created.txt)"
 
 # Overwrite existing files and report the change against their old contents.
 output=$(run_tool write_file '{"file_path":"created.txt","content":"replaced\n"}')
-assert_equal $'@@ -1 +1 @@\n-created\n+replaced' "$output"
+assert_equal $'@@ -1 +1 @@ +1 −1\n-created\n+replaced' "$output"
 assert_equal replaced "$(<$tmp/created.txt)"
 
 # An unchanged write must not advance the file's modification time.
@@ -130,7 +136,7 @@ assert_equal "$mtime" "$(zstat +mtime -- "$tmp/created.txt")"
 ln -s created.txt "$tmp/linked.txt"
 chmod +x "$tmp/created.txt"
 output=$(run_tool write_file '{"file_path":"linked.txt","content":"linked"}')
-assert_equal $'@@ -1 +1 @@\n-replaced\n+linked\n\\ No newline at end of file' "$output"
+assert_equal $'@@ -1 +1 @@ +1 −1\n-replaced\n+linked\n\\ No newline at end of file' "$output"
 [[ -L "$tmp/linked.txt" && -x "$tmp/created.txt" ]]
 assert_equal linked "$(<$tmp/created.txt)"
 mkdir -p "$tmp/folder"
@@ -185,7 +191,7 @@ for tool in edit_file write_file; do
   [[ -z $(find "$tmp/scratch" -mindepth 1 -print -quit) ]] || fail "$tool leaked temporary files"
 done
 
-# File changes show their complete diff.
+# File changes show their per-call counts and complete diff.
 sf_test_frozen_profile
 mkdir "$tmp/copied"
 for tool in edit_file write_file; do
@@ -198,7 +204,10 @@ for tool in edit_file write_file; do
   SF_TEST_PROVIDER_TOOL_BYPASS=false \
     sf_test_run "${tool%_file}" "$tmp/$tool.jsonl" >"$tmp/$tool.stream"
   jq -eRn '[inputs | fromjson | select(.type == "tool_result")] |
-    length == 1 and .[0].exit_code == 0 and (.[0].model_content[0].text | startswith("@@"))' \
+    length == 1 and .[0].exit_code == 0 and (.[0] |
+      .model_content[0].text as $diff |
+      ($diff | split("\n")[0] | test("^@@ .* @@ \\+[0-9]+ −[0-9]+$")) and
+      (.user_text | endswith($diff)))' \
     <"$tmp/$tool.stream" >/dev/null || fail "copied sandboxed $tool failed"
 done
 
