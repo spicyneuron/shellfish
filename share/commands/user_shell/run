@@ -5,7 +5,7 @@ setopt no_aliases no_multios pipe_fail no_multibyte extended_glob
 zmodload zsh/mapfile
 
 typeset command output exit_line='' header=$'The user ran this shell command:\n$ '
-typeset marker=$'[output truncated]\n' clipped=' [command truncated]'
+typeset marker=$'[output truncated]\n'
 typeset capture=$SHELLFISH_COMMAND_STATE/shell-output
 integer limit=$(( SHELLFISH_MAX_CAPTURE_KB * 1024 ))
 command=$(cat) || exit 1
@@ -22,15 +22,14 @@ typeset -a result=( "${pipestatus[@]}" )
 output=$mapfile[$capture]
 
 # Reserve space for attribution and the exit line before clipping the output.
-integer budget=$(( limit - ${#header} - ${#exit_line} - 1 ))
-if (( ${#command} + ${#output} > budget && ${#command} >= budget - ${#marker} )); then
-  integer reserve=$(( ${#output} < limit / 2 ? ${#output} : limit / 2 ))
-  integer command_limit=$(( budget - reserve ))
-  command=${command[1,command_limit-${#clipped}]}$clipped
-fi
-(( budget -= ${#command} ))
+integer budget=$(( limit - ${#header} - ${#command} - ${#exit_line} - 1 ))
+(( budget >= 0 )) || budget=0
 if (( ${#output} > budget )); then
-  output=$marker${output[-(budget-${#marker}),-1]}
+  if (( budget > ${#marker} )); then
+    output=$marker${output[-(budget-${#marker}),-1]}
+  else
+    output=''
+  fi
 fi
 [[ -n $exit_line ]] || output=${output%%$'\n'#}
 output+=$exit_line
