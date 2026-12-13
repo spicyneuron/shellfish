@@ -28,6 +28,8 @@ def requested_access($bypass_allowed):
     if ($listed or .unrestricted) | not then null
     elif (.reason | type == "string" and test("\\S")) | not then
       {problem:"request_sandbox_access requires a reason"}
+    elif (.reason | length) > 1000 then
+      {problem:"request_sandbox_access reason must be at most 1000 characters"}
     elif .unrestricted then
       if $listed then {problem:"request_sandbox_access unrestricted takes no read, write, or domains"}
       elif $bypass_allowed | not then {problem:"sandbox bypass is not allowed"}

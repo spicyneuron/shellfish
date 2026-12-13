@@ -247,7 +247,7 @@ jq -eRn '
 # The core handles ineligible requests without consulting permission hooks.
 typeset permission_profile=$SF_TEST_PROFILE gate reason flag
 integer gate_status
-for gate in no-sandbox unsupported no-reason reason-only blank-unrequested; do
+for gate in no-sandbox unsupported no-reason long-reason reason-only blank-unrequested; do
   SF_TEST_PROFILE=$permission_profile
   sf_test_shell_tool '.environment=["TMPPREFIX"]'
   reason='Required by the test fixture' flag=true
@@ -255,6 +255,7 @@ for gate in no-sandbox unsupported no-reason reason-only blank-unrequested; do
     no-sandbox) SF_TEST_PROFILE=$(jq -c 'del(.sandbox)' <<<"$SF_TEST_PROFILE") ;;
     unsupported) sf_test_shell_tool '.sandbox.bypass=false' ;;
     no-reason) reason='' ;;
+    long-reason) reason=${(l:1001::a:)} ;;
     reason-only) flag=false ;;
     blank-unrequested) flag=false reason=' ' ;;
   esac
@@ -287,6 +288,11 @@ for gate in no-sandbox unsupported no-reason reason-only blank-unrequested; do
       jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
         [[126,"request_sandbox_access requires a reason"]]' "$session" >/dev/null ||
         fail 'missing bypass reason was not refused' ;;
+    long-reason)
+      (( gate_status == 0 )) || fail 'bypass with a long reason failed the turn'
+      jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
+        [[126,"request_sandbox_access reason must be at most 1000 characters"]]' "$session" >/dev/null ||
+        fail 'long bypass reason was not refused' ;;
     reason-only)
       (( gate_status == 0 )) || fail 'bypass reason without a request failed the turn'
       jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
