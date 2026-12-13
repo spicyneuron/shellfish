@@ -43,6 +43,14 @@ jq -eRn --arg expected "${TMPDIR:A}|${TMPDIR:A}/zsh" '
     ($expected + "\nexit 0")
 ' <"$temp_stream" >/dev/null || fail 'tool did not receive the host temp environment'
 
+# Tool input larger than one process argument still completes.
+typeset large_session="$tmp/tool-large.jsonl"
+sf_test_session "$large_session"
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND=": ${(l:100000::a:)}; print -rn ok" \
+  sf_test_run large "$large_session" | jq -es '
+    any(.[]; .type == "tool_result" and .model_content[0].text == "ok\nexit 0")
+  ' >/dev/null || fail 'large tool input did not complete'
+
 # Hooks receive all .env values; tools receive only declared names.
 typeset env_config="$SHELLFISH_DIR" env_hook="$tmp/env-hook" env_seen="$tmp/env-seen"
 typeset env_session="$tmp/env.jsonl" env_stream="$tmp/env.stream" base_profile=$SF_TEST_PROFILE

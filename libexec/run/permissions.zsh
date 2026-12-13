@@ -64,12 +64,13 @@ sf_run_permission() {
     --arg reason "$SF_TOOL_PLAN[permission_reason]" \
     '.sandbox_access = $access + {reason:$reason}' <<<"$SF_TOOL_PLAN[request]") ||
     { sf_fail 'cannot prepare permission request'; return; }
-  sf_run_emit "$(jq -cn --arg id "$permission_id" --arg name "$SF_TOOL_PLAN[name]" \
-    --argjson input "$SF_TOOL_PLAN[execution_input]" --arg reason "$SF_TOOL_PLAN[permission_reason]" \
+  sf_run_emit "$(jq -c --arg id "$permission_id" --arg name "$SF_TOOL_PLAN[name]" \
+    --arg reason "$SF_TOOL_PLAN[permission_reason]" \
     --argjson access "$SF_TOOL_PLAN[access]" --argjson reviewing $reviewing \
     --argjson timeout "$SF_PERMISSION_SECONDS" '
-      {type:"_tool_permission_request",id:$id,tool:{name:$name,input:$input},
-       access:$access,reason:$reason,timeout:$timeout,reviewing:($reviewing == 1)}')" || return 1
+      {type:"_tool_permission_request",id:$id,tool:{name:$name,input:.},
+       access:$access,reason:$reason,timeout:$timeout,reviewing:($reviewing == 1)}
+    ' <<<"$SF_TOOL_PLAN[execution_input]")" || return 1
   {
     if (( reviewing )) && sf_run_permission_poll; then
       if sf_run_hooks --poll sf_run_permission_poll "$session" permission_request \

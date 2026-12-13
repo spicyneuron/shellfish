@@ -5,7 +5,7 @@ setopt extended_glob no_aliases no_multios pipe_fail
 
 source "$SHELLFISH_SHARE_DIR/lib/compact.zsh" || exit 1
 
-typeset steering instruction request summary transcript split
+typeset steering request summary transcript split
 steering=$(cat; printf x)
 steering=${steering%x}
 
@@ -15,13 +15,13 @@ split=$(sf_compact_split) || {
 jq -e '.cut > .start' <<<"$split" >/dev/null ||
   sf_compact_fail 'Nothing older than the protected recent context to compact.'
 
-[[ -r ${0:A:h}/prompt.md ]] && instruction=$(<"${0:A:h}/prompt.md") || {
+[[ -r ${0:A:h}/prompt.md ]] || {
   sf_compact_fail 'Could not read compaction prompt. Original session kept.'
 }
-request=$(jq -cs --arg text "$instruction" --arg steering "$steering" --argjson split "$split" \
-  '
+request=$(jq -cs --rawfile text "${0:A:h}/prompt.md" --rawfile steering =(print -rn -- "$steering") \
+  --argjson split "$split" '
   [.[$split.cut:][] | select(.type == "user")] as $recent |
-  {type:"user",content:[{type:"text",text:($text +
+  {type:"user",content:[{type:"text",text:(($text | rtrimstr("\n")) +
     "\n\nRetained prompts: \($recent | length)" +
     "\nFirst retained prompt, JSON-quoted excerpt: " +
     ($recent[0].content[0].text[:512] | tojson) +
@@ -39,7 +39,7 @@ summary=$({ cat -- "$SHELLFISH_COMMAND_STATE/source"; print -r -- "$request"; } 
 
 transcript="$SHELLFISH_COMMAND_STATE/derived"
 # Keep prefix state updates once, then retain the suffix in its original order.
-if ! jq -ce -s --argjson split "$split" --arg summary "$summary" '
+if ! jq -ce -s --argjson split "$split" --rawfile summary =(print -rn -- "$summary") '
     . as $records |
     $records[$split.start] as $first_user |
     ([$records[] | select(.type == "state_update" and .name == "compact/first_user")] |

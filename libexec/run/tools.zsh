@@ -119,13 +119,11 @@ sf_run_tool_execute() {
   }
 }
 
-# The outcome arrives on stdin, since its content can exceed an argument.
 sf_run_tool_complete() {
-  sf_run_reduce '
-    input as $outcome |
+  print -rl -- "$SF_TOOL_PLAN[component]" "$SF_TOOL_PLAN[request]" "$1" | sf_run_reduce '
+    input as $component | input as $request | input as $outcome |
     entry("result"; tool_result($component; $outcome) | tojson),
     entry("post_request"; $request + {tool_response:$outcome.output} | tojson)
-  ' --argjson component "$SF_TOOL_PLAN[component]" \
-    --argjson request "$SF_TOOL_PLAN[request]" <<<"$1" ||
+  ' ||
     { sf_fail "cannot finish tool result: $SF_TOOL_PLAN[name]"; return; }
 }

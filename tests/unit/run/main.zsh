@@ -37,6 +37,12 @@ print -r -- "$output" | jq -e --arg session "${json_session:a}" '
 jq -es '[.[] | select(.type == "assistant")] | length == 2' "$json_session" >/dev/null ||
   fail 'JSON test did not exercise an intermediate assistant message'
 
+# An answer larger than one process argument still reaches JSON output.
+typeset chunk=${(l:75000::a:)}
+output=$(print -rn -- "$chunk $chunk" | zsh -f "$entry" run --json) || fail 'large JSON run failed'
+print -r -- "$output" | jq -e --arg chunk "$chunk" '.message == $chunk + " " + $chunk' >/dev/null ||
+  fail 'JSON run changed a large answer'
+
 # A detached turn acknowledges only after it owns the session lock. Competing
 # runs must not append a second prompt, and the lock releases on completion.
 zmodload zsh/system || fail 'cannot load session locking'

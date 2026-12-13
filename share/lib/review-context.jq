@@ -31,7 +31,7 @@
     system_message:$header.profile.system[0].text,
     startup_context:$timeline[:$first_user + 1],
     latest_user_message:(if $last_user > $first_user then $timeline[$last_user] else null end)
-  } | with_entries(select(.value != null)) + {recent_timeline:[]} + $target) as $pinned |
+  } | with_entries(select(.value != null)) + {recent_timeline:[]} + $target[0]) as $pinned |
   (($system | utf8bytelength) + ($pinned | bytes)) as $size |
   if $size > $budget then "" | halt_error(3) else . end |
   # Each admitted record adds its bytes and, after the first, a comma.

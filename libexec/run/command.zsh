@@ -47,9 +47,9 @@ sf_run_command() {
     # lock, so a submission hook can run a derivation.
     cat -- "$session" >"$source" && sf_run_inspect "$source" || { sf_die "cannot read session: $session"; return 1; }
     cwd=$SF_RUN[cwd]
-    sf_run_reduce 'sandbox_view($profile; $tools; ($log | session_records | session_grants); $capabilities) | tojson | field' \
+    sf_run_reduce 'input as $profile | sandbox_view($profile; $tools; ($log | session_records | session_grants); $capabilities) | tojson | field' \
       --argjson capabilities "${SF_RUN[sandbox_capabilities]:-[]}" \
-      --argjson profile "$SF_RUN[profile]" --rawfile log "$source" || { sf_die "$SF_ERROR"; return 1; }
+      --rawfile log "$source" <<<"$SF_RUN[profile]" || { sf_die "$SF_ERROR"; return 1; }
     print -r -- "$reply[1]" >"$state/sandbox.json" || return 1
     sf_jq_fields -rn --arg name "$name" --argjson has_input "$has_input" --argjson list "$SF_RUN[commands]" \
       --argjson max_capture "$SF_RUN[max_capture]" '
@@ -136,9 +136,9 @@ sf_run_command() {
       fi
     fi
     if [[ -n $child ]]; then
-      sf_run_emit "$(jq -cn --arg path "$child" --argjson draft "$control[draft]" '
-        {type:"_session_switch",path:$path} + (if $draft == null then {} else {draft:$draft} end)
-      ')" || return 1
+      sf_run_emit "$(jq -c --arg path "$child" '
+        {type:"_session_switch",path:$path} + (if . == null then {} else {draft:.} end)
+      ' <<<"$control[draft]")" || return 1
     fi
     [[ -z $record ]] || sf_run_emit "$record"
   } always { zf_rm -rf -- "$state" }

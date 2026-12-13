@@ -27,10 +27,10 @@ permission_defer() {
   reason=${reason//$'\r'/ }
   reason=${reason[1,1000]}
   if [[ -n $state_name ]]; then
-    control=$(jq -cn --arg name "$state_name" --arg reason "$reason" \
-        --arg content "$2" --argjson content_set $(( $# > 1 )) '
+    control=$(print -rn -- "$2" | jq -Rsc --arg name "$state_name" --arg reason "$reason" \
+        --argjson content_set $(( $# > 1 )) '
       {state_update:[{name:$name,value:{
-        content:(if $content_set == 1 then $content else null end),reason:$reason}}]}
+        content:(if $content_set == 1 then . else null end),reason:$reason}}]}
     ') || exit 1
     print -r -u3 -- "$control" || exit 1
   fi
@@ -53,9 +53,9 @@ permission_resolve() {
 # Classifies with a chat model through a temporary session and sets REPLY to
 # the outcome.
 review_chat() {
-  local transcript="$SHELLFISH_TURN_STATE/permission-review.jsonl" response content result
-  if ! jq -cn --argjson header "$header" --arg system "$system" --argjson context "$context" \
-      --argjson settings "$settings" '
+  local transcript="$SHELLFISH_TURN_STATE/permission-review.jsonl" response content
+  if ! print -rl -- "$header" "$context" | jq -cn --arg system "$system" --argjson settings "$settings" '
+    input as $header | input as $context |
     ($header | del(.model.request.response_schema) | .model *= $settings |
       .profile |= (.system=[{text:$system}] | .tools=[] | .hooks=[] |
         del(.sandbox, .config))),
@@ -74,33 +74,31 @@ review_chat() {
     [.content[] | select(.type == "text")][0].text
   ' <<<"$response" 2>/dev/null) ||
     permission_defer 'Permission review returned an invalid classification.'
-  result=$(jq -ncer --arg content "$content" '
-    $content | gsub("^\\s+|\\s+$"; "") | fromjson |
+  REPLY=$(print -rn -- "$content" | jq -Rsce '
+    . as $content | gsub("^\\s+|\\s+$"; "") | fromjson |
     select(type == "object" and keys == ["authorization","reason","risk"] and
       (.risk | IN("low","medium","high")) and
       (.authorization | IN("low","medium","high","unknown")) and
       (.reason | type == "string" and length > 0 and length <= 1000 and
-        (test("[[:cntrl:]]") | not)))
-  ' 2>/dev/null) ||
-    permission_defer 'Permission review returned an invalid classification.' "$content"
-
-  REPLY=$(jq -c --arg content "$content" '
+        (test("[[:cntrl:]]") | not))) |
     {low:1,medium:2,high:3} as $rank |
     {action:(if .authorization != "unknown" and $rank[.authorization] >= $rank[.risk]
       then "approve" else "deny" end), reason, content:$content}
-  ' <<<"$result") || exit 1
+  ' 2>/dev/null) ||
+    permission_defer 'Permission review returned an invalid classification.' "$content"
 }
 
 # Classifies with a decision model and sets REPLY to the outcome. Allowing
 # requires authorization at or above risk; unknown authorization covers nothing.
 review_decide() {
   local result
-  result=$(jq -c --argjson context "$context" '
+  result=$(jq -c --slurpfile policy "$policy" '
+    . as $context | $policy[0] |
     {system:.preamble, input:[{type:"json",data:$context}], questions:{
       risk:(.risk | {type:"score",instructions,levels}),
       authorization:(.authorization | {type:"score",instructions,levels}),
       injected:({type:"predicate"} + .injected)}}
-  ' "$policy" | "$SHELLFISH_EXECUTABLE" decide -m "$decision_model" 2>/dev/null) ||
+  ' <<<"$context" | "$SHELLFISH_EXECUTABLE" decide -m "$decision_model" 2>/dev/null) ||
     permission_defer 'Permission review decision request failed.'
   jq -e 'all(.answers[]; .type != "refusal")' <<<"$result" >/dev/null 2>&1 ||
     permission_defer 'Permission review decision model refused to answer.' "$result"
@@ -181,10 +179,10 @@ done <<<"$selection"
 # pinned and must fit the budget. Records after the latest user message are
 # admitted backward without gaps, then emitted chronologically. Tool results are
 # clipped harder with age. An oversized pinned context exits 3.
-context=$(jq -ces --argjson target "$(jq -c '
+context=$(jq -ces --slurpfile target =(jq -c '
     {target_tool_call:{type:"tool_call",id:.tool.id,name:.tool.name,
       input:.tool.input,sandbox_access:.tool.access}}
-  ' <<<"$request")" --arg system "$system" \
+  ' <<<"$request") --arg system "$system" \
     --argjson budget $(( max_input_kb * 1024 )) \
     "$(<"$SHELLFISH_SHARE_DIR/lib/review-context.jq")" "$SHELLFISH_SESSION" 2>/dev/null)
 case $? in

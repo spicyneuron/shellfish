@@ -132,9 +132,9 @@ sf_skills_body() {
 
 # Wrap BODY, which ends in a newline unless empty, as the model sees a loaded skill.
 sf_skills_wrap() {
-  jq -nr --arg name "$1" --arg directory "$2" --arg body "$3" '
+  print -rn -- "$3" | jq -Rsr --arg name "$1" --arg directory "$2" '
     "<skill name=\"" + ($name | @html) + "\" directory=\"" +
-    ($directory | @html) + "\">\n" + $body + "</skill>"'
+    ($directory | @html) + "\">\n" + . + "</skill>"'
 }
 
 # Print wrapped instructions for NAME. Return 2 if unavailable, 1 on failure.

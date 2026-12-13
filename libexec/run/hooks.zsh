@@ -52,12 +52,12 @@ sf_run_hook_line() {
 sf_run_hook_complete() {
   local lifecycle=$1 outcome=$2 command=$3
   local -A settled
-  print -rl -- "$SF_COMPONENT[values]" "$outcome" "${content[@]}" | sf_jq_fields -cs \
-    --argjson control "$control" --arg lifecycle "$lifecycle" --arg id "$SF_RUN[hook_id]" '
+  print -rl -- "$SF_COMPONENT[values]" "$control" "$outcome" "${content[@]}" | sf_jq_fields -cs \
+    --arg lifecycle "$lifecycle" --arg id "$SF_RUN[hook_id]" '
     include "lib/fields";
     include "lib/session";
     include "lib/profile";
-    .[0] as $component | .[1] as $outcome | .[2:] as $content |
+    .[0] as $component | .[1] as $control | .[2] as $outcome | .[3:] as $content |
     ({user_prompt_submit:["deny","switch"],
       permission_request:["approve","deny"],pre_tool_use:["deny"],
       stop:["deny"]}[$lifecycle] // []) as $actions |

@@ -316,7 +316,7 @@ stream_deltas _assistant_message_delta
 text_tokens=$(( (${#text} + 3) / 4 ))
 reasoning_tokens=$(( think ? text_tokens : 0 ))
 output_tokens=$(( text_tokens + reasoning_tokens ))
-jq -cn --arg text "$text" --argjson think "$think" --argjson input "$input_tokens" \
+jq -cn --rawfile text =(print -rn -- "$text") --argjson think "$think" --argjson input "$input_tokens" \
   --argjson cached "$cached_tokens" --argjson output "$output_tokens" \
   --argjson reasoning "$reasoning_tokens" '
   {type:"assistant",stop:"end",

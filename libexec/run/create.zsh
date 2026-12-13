@@ -67,13 +67,14 @@ sf_run_create() {
     sf_die 'cannot prepare session header'
     return 1
   }
-  header=$(sf_jq -cne --arg cwd "$cwd" --arg created "$created" --arg share "$SF_SHARE" \
-    --arg home "${HOME:+${HOME:A}}" --argjson config "$config" '
+  header=$(sf_jq -ce --arg cwd "$cwd" --arg created "$created" --arg share "$SF_SHARE" \
+    --arg home "${HOME:+${HOME:A}}" '
     include "lib/profile";
+    . as $config |
     {type:"session",format_version:1,cwd:($cwd | store_path(""; $home)),created:$created} +
       ($config | header_store($share; $home)) |
       select(canonical_session_header)
-  ') || { sf_die 'cannot prepare session header'; return 1; }
+  ' <<<"$config") || { sf_die 'cannot prepare session header'; return 1; }
   sf_run_lock "$session" || return 1
   (
     umask 077

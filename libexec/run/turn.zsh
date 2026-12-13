@@ -61,7 +61,6 @@ typeset -gr SF_RUN_REDUCTIONS=$(<"$SF_ROOT/libexec/run/turn.jq")
 sf_run_reduce() {
   local body=$1
   shift
-  # The program leads, since a trailing --jsonargs takes every later argument.
   sf_jq_fields -n "$SF_RUN_REDUCTIONS"$'\n'"$body"$'\n, ("ok" | field)' \
     --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" \
     --argjson tools "$SF_RUN[tools]" --argjson max_capture "$SF_RUN[max_capture]" "$@"
@@ -81,12 +80,11 @@ sf_run_step() {
 # settles as interrupted.
 sf_run_settle() {
   local session=$1 message=$2 reason=$3 record
-  sf_run_reduce '
-    settle($log; $share; $home; $tools; $max_capture; $active; $ARGS.positional;
+  print -rl -- "${SF_PROVIDER_PARTIAL_EVENTS[@]}" | sf_run_reduce '
+    settle($log; $share; $home; $tools; $max_capture; $active; [inputs];
       $reason; $message)
   ' --rawfile log "$session" --argjson active "${${SF_COMPONENT[values]:+true}:-false}" \
-    --arg reason "$reason" --arg message "$message" \
-    --jsonargs "${SF_PROVIDER_PARTIAL_EVENTS[@]}" ||
+    --arg reason "$reason" --arg message "$message" ||
     { sf_fail 'cannot settle the turn'; return; }
   for record in "${reply[@]}"; do
     sf_run_append "$session" "$record" || return
@@ -97,15 +95,16 @@ sf_run_settle() {
 sf_run_components() {
   local profile=$1
   sf_profile_components "$profile" || return
-  sf_jq_fields -cn --argjson components "$REPLY" --argjson profile "$profile" '
+  sf_jq_fields -c --argjson components "$REPLY" '
     include "lib/fields";
+    . as $profile |
     ($components | to_entries[] | entry(.key; .value | tojson)),
     entry("sandbox_directory"; $profile.sandbox // ""),
     entry("lifecycles"; $components |
       [.hooks[].manifest.on] |
       unique | join(" ")),
     ("ok" | field)
-  ' || { sf_fail 'cannot prepare components'; return; }
+  ' <<<"$profile" || { sf_fail 'cannot prepare components'; return; }
   SF_RUN+=( "${reply[@]}" )
   if [[ -n $SF_RUN[sandbox_directory] ]]; then
     sf_run_sandbox_load "$profile"

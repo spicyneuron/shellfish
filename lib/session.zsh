@@ -54,11 +54,10 @@ sf_session_read_config() {
     sf_fail "cannot read session header: $session_path"
     return
   }
-  REPLY=$(sf_jq -cnce --argjson header "$header" --arg share "$SF_SHARE" \
-      --arg home "${HOME:+${HOME:A}}" '
+  REPLY=$(sf_jq -ce --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" '
     include "lib/profile";
-    $header | select(canonical_session_header) | header_expand($share; $home) | {profile, model}
-  ' 2>/dev/null) || {
+    select(canonical_session_header) | header_expand($share; $home) | {profile, model}
+  ' <<<"$header" 2>/dev/null) || {
     sf_fail "cannot read session header: $session_path"
     return
   }

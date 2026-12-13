@@ -164,12 +164,13 @@ sf_profile_components() {
   done
   REPLY='{}'
   (( ! ${#files} )) || sf_profile_read_files 'invalid component manifest' "${(u)files[@]}" || return
-  projection=$(sf_jq -cn --argjson manifests "$REPLY" --argjson profile "$profile" \
+  projection=$(sf_jq -c --argjson manifests "$REPLY" \
     --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" '
     include "lib/profile";
     def config_name($kind):
       if $kind == "hooks" and contains("/hooks/") then sub(".*/hooks/"; "")
       else split("/") | last end;
+    . as $profile |
     [$profile | ("tools", "commands", "hooks", "sandbox") as $kind |
       .[$kind] | if $kind == "sandbox" then strings else .[] end |
       config_name($kind)] as $keys |
@@ -205,7 +206,7 @@ sf_profile_components() {
       group_by(.) | map(select(length > 1))[0][0]) as $name |
     if $name == null then . else error("duplicate command name: /" + $name) end |
     .shared_config = ($profile.config // {} | delpaths($keys | map([.])))
-  ' 2>&1) || {
+  ' <<<"$profile" 2>&1) || {
     sf_profile_validation_error "$projection" 'cannot read components'
     return
   }

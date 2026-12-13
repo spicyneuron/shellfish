@@ -65,7 +65,7 @@ system=$(jq -r '
   "\n\nAnswer every question with a boolean. Return only JSON with exactly two fields: answers (an object keyed like the questions) and reason (a nonempty explanation, at most 1000 characters, without control characters). A question blocks if its answer matches block_on (false if omitted). Explain any blocking question so the agent can correct its work."
 ' <<<"$policy") || failed_review 'Could not prepare review instructions.'
 target=$(jq -Rsc '{target_assistant_text:.}') || failed_review 'Could not read final assistant text.'
-context=$(jq -ces --argjson target "$target" --arg system "$system" \
+context=$(jq -ces --slurpfile target =(print -r -- "$target") --arg system "$system" \
   --argjson budget $(( max_input_kb * 1024 )) \
   "$(<"$SHELLFISH_SHARE_DIR/lib/review-context.jq")" "$SHELLFISH_SESSION" 2>/dev/null)
 case $? in
@@ -75,10 +75,10 @@ case $? in
 esac
 
 if [[ -n $decision_model ]]; then
-  result=$(jq -c --argjson context "$context" '
-    {system:.preamble,input:[{type:"json",data:$context}],
-      questions:(.questions | map_values(del(.block_on,.reminder) + {type:"predicate"}))}
-  ' <<<"$policy" | "$SHELLFISH_EXECUTABLE" decide -m "$decision_model" 2>/dev/null) ||
+  result=$(jq -c --argjson policy "$policy" '
+    {system:$policy.preamble,input:[{type:"json",data:.}],
+      questions:($policy.questions | map_values(del(.block_on,.reminder) + {type:"predicate"}))}
+  ' <<<"$context" | "$SHELLFISH_EXECUTABLE" decide -m "$decision_model" 2>/dev/null) ||
     failed_review 'Decision request failed.'
   result=$(jq -ce --argjson policy "$policy" --argjson threshold "$allow_threshold" '
     select((.answers | keys) == ($policy.questions | keys) and
@@ -104,8 +104,8 @@ else
   header=$(head -n 1 -- "$SHELLFISH_SESSION") || failed_review 'Could not read session header.'
   [[ -z $model ]] || overrides=( --model "$model"
     --model '{"request":{"response_schema":null}}' --model "$settings" )
-  jq -cn --argjson header "$header" --arg system "$system" \
-      --argjson context "$context" --argjson settings "$settings" '
+  print -rl -- "$header" "$context" | jq -cn --arg system "$system" --argjson settings "$settings" '
+    input as $header | input as $context |
     ($header | del(.model.request.response_schema) | .model *= $settings |
       .profile |= (.system=[{text:$system}] | .tools=[] | .hooks=[] |
         del(.sandbox, .config))),
@@ -118,8 +118,8 @@ else
       ([.content[] | select(.type == "text")] | length) == 1) |
     [.content[] | select(.type == "text")][0].text
   ' <<<"$response" 2>/dev/null) || failed_review 'Invalid review response.'
-  result=$(jq -ncer --arg content "$content" --argjson policy "$policy" '
-    $content | fromjson | select(type == "object" and keys == ["answers","reason"] and
+  result=$(print -rn -- "$content" | jq -Rsce --argjson policy "$policy" '
+    fromjson | select(type == "object" and keys == ["answers","reason"] and
       (.answers | type == "object" and keys == ($policy.questions | keys) and all(.[]; type == "boolean")) and
       (.reason | type == "string" and length > 0 and length <= 1000 and (test("[[:cntrl:]]") | not))) |
     {blocked:[.answers | to_entries[] |
