@@ -113,7 +113,7 @@ Hooks run in profile order. Without an action, the next hook runs. A successful 
 
 Hook attachments follow the same lifecycle placement as text context and persist in the transcript. Invalid or oversized content fails the hook without storing its output.
 
-Hook actions are JSON lines on fd 3, such as `{"action":"deny","reason":"Run the tests first"}`. The last action from a hook applies after exit 0. At submission, `deny` stops the prompt from being written. At `pre_tool_use` it refuses the call, and at `stop` it continues inference after settled model text.
+Hook actions are JSON lines on fd 3, such as `{"action":"deny","reason":"Run the tests first"}`. A `reason` holds at most 1000 characters. The last action from a hook applies after exit 0. At submission, `deny` stops the prompt from being written. At `pre_tool_use` it refuses the call, and at `stop` it continues inference after settled model text.
 
 Permission review hooks may attach a `reason` to either `approve` or `deny`. Their decisions apply automatically after a grace period unless the user takes control or answers first. An `approve` grants specific access or unrestricted execution for one call, never for the session. `pre_tool_use` denials remain binding.
 

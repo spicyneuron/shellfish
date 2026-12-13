@@ -26,6 +26,7 @@ case $input in
   fail) print -r -u3 -- '{"state_update":[{"name":"prompt/failed","value":true}],"action":"deny"}'; print -rn -u2 -- 'hook broke'; exit 3 ;;
   deny) print -r -u3 -- '{"action":"deny"}' ;;
   reason) print -r -u3 -- '{"action":"deny","reason":"prompt refused"}' ;;
+  long-reason) jq -cn '{action:"deny",reason:("x" * 1001)}' >&3 ;;
   invalid) print -r -u3 -- '{"action":"approve"}' ;;
   state) print -r -u3 -- '{"state_update":[{"name":"prompt/state","value":2}]}' ;;
   interrupt) print -r -u3 -- '{"state_update":[{"name":"prompt/started","value":true}]}'
@@ -82,6 +83,9 @@ jq -e -s 'map(.type) == ["session","state_update","error"]' "$session" >/dev/nul
 new_session invalid; sf_test_run invalid "$session" >"$stream" 2>"$tmp/invalid.err" && fail 'invalid action succeeded'
 [[ $(<"$tmp/invalid.err") == *'invalid control'* ]] || fail 'invalid action lost its diagnostic'
 jq -e -s 'map(.type) == ["session","error"]' "$session" >/dev/null || fail 'invalid action settled'
+new_session long-reason; sf_test_run long-reason "$session" >"$stream" 2>"$tmp/long.err" &&
+  fail 'denial with a long reason succeeded'
+[[ $(<"$tmp/long.err") == *'invalid control'* ]] || fail 'long denial reason lost its diagnostic'
 new_session state; sf_test_run state "$session" >"$stream" || fail 'state-only hook failed'
 jq -e -s '.[1] == {type:"state_update",name:"prompt/state",value:2} and
   (map(.type) | index("hook_result") == null)' "$session" >/dev/null || fail 'state-only update was not durable'

@@ -65,7 +65,7 @@ sf_run_hook_complete() {
       if .action == "switch" then keys == ["action","path"] and
         (.path | nul_free_string and startswith("/"))
       elif (.action | IN("approve", "deny")) then keys == ["action"] or
-        (keys == ["action","reason"] and (.reason | type == "string"))
+        (keys == ["action","reason"] and (.reason | type == "string" and length <= 1000))
       else keys == ["action"] end) then . else error("invalid control") end |
     ($component.draft + {type:"hook_result", id:$id,
       user_text:render_template($component.template; $component + $outcome),
