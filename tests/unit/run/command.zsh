@@ -68,7 +68,8 @@ TMPDIR="$capture_dir" "$entry" command "$session" shell $'printf first\nprintf s
 typeset oversized="printf 'output-start\\n%2048s' X; printf ERR-TAIL >&2; exit 23" capture
 capture=$(TMPDIR="$capture_dir" SHELLFISH_MAX_CAPTURE_KB=1 "$entry" command "$session" shell "$oversized" |
   jq -er --arg command "$oversized" '
-    select(.type == "command_context" and (.user_text | endswith("XERR-TAIL\n(exit 23)\n"))) |
+    select(.type == "command_context" and
+      (.user_text | test("XERR-TAIL\n\\[output saved: [^\n]+\n\n\\(exit 23\\)\n$"))) |
     .model_content[0].text | split("\n") |
     select(.[0] == "The user ran this shell command:" and .[1] == ("$ " + $command) and
       .[3] == "(exit 23)" and length == 4) |

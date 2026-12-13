@@ -5,16 +5,20 @@ sf_output_file() {
   REPLY=$(mktemp "${${TMPDIR:-/tmp}:A}/shellfish-output.XXXXXX")
 }
 
-# Prints FILE and removes it when it fits in BUDGET bytes. Otherwise keeps FILE
-# and prints its size and path.
+# Shows FILE to the user on stderr. Prints it for the model on stdout and removes
+# it when it fits in BUDGET bytes. Otherwise keeps FILE and reports its size and
+# path on both, after the user's copy, whose capture keeps the tail.
 sf_output_print() {
-  local file=$1 bytes lines
+  local file=$1 bytes lines saved
   integer budget=$2
   bytes=$(wc -c <"$file") || return
+  cat -- "$file" >&2 || return
   if (( bytes <= budget )); then
     cat -- "$file" && rm -f -- "$file"
     return
   fi
   lines=$(wc -l <"$file") || return
-  print -r -- "[output saved: ${bytes// /} bytes, ${lines// /} lines] $file"
+  saved="[output saved: ${bytes// /} bytes, ${lines// /} lines] $file"
+  [[ -z $(tail -c 1 -- "$file") ]] || print -u2
+  print -r -- "$saved" && print -ru2 -- "$saved"
 }

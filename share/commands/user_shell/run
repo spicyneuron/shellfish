@@ -18,7 +18,7 @@ trap 'rm -f -- "$capture"; exit 1' HUP INT TERM
   command zsh -f -c "$command" </dev/null 3>&-
 ) >"$capture" 2>&1 || command_status=$?
 (( ! command_status )) || exit_line=$'\n(exit '"$command_status"')'
-print -ru2 -- "$(<$capture)$exit_line"
 header="The user ran this shell command:"$'\n'"\$ $command"$'\n'
 output=$(sf_output_print "$capture" $(( SHELLFISH_MAX_CAPTURE_KB * 1024 - ${#header} - ${#exit_line} ))) || exit 1
+print -ru2 -- "$exit_line"
 print -rn -- "$header$output$exit_line"

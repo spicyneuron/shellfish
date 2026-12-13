@@ -118,7 +118,7 @@ Neither starter profile selects a sandbox. The default profile includes commente
 | `read_file` | Read text with line numbers or view an image, which needs ImageMagick or `sips` |
 | `edit_file` | Replace exact text and return a diff |
 | `write_file` | Create or overwrite a text file and return a diff |
-| `shell` | Run one zsh command with a timeout. Oversized output is saved to a temporary file and returned as its size and path |
+| `shell` | Run one zsh command with a timeout. Oversized output is saved to a temporary file. You see its tail, and the model gets its size and path |
 | `search_web` | Search through Exa |
 | `fetch_url` | Fetch a page as Markdown through Jina Reader |
 | `skill` | Load an advertised Agent Skill |

@@ -15,7 +15,7 @@
       }
     }
   },
-  "user_text": "**Read-only shell** ${input.command}\n${output.stdout}",
+  "user_text": "**Read-only shell** ${input.command}\n${output.stderr}",
   "sandbox": {
     "access": {"read": ["."], "execute": ["."], "deny_write": [".", "**"], "pty": true},
     "required": true

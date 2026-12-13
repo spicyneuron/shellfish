@@ -19,10 +19,11 @@ if print -rn -- '{"command":"true","extra":true}' | "$shell_tool" >/dev/null 2>&
   fail 'shell tool accepted an unknown input field'
 fi
 
-# Oversized output is saved to a file, and only its size and path are returned.
+# Oversized output is saved to a file. The user sees the output, and the model gets its size and path.
 typeset saved
 saved=$(print -rn -- '{"command":"printf %2048s X; exit 3"}' |
-  SHELLFISH_MAX_CAPTURE_KB=1 "$shell_tool") && fail 'shell tool lost the exit status of oversized output'
+  SHELLFISH_MAX_CAPTURE_KB=1 "$shell_tool" 2>"$tmp/shown") && fail 'shell tool lost the exit status of oversized output'
+assert_equal "$(printf '%2048s' X)"$'\n'"$saved" "$(<$tmp/shown)" 'shell tool did not show the user the output'
 [[ $saved == "[output saved: 2048 bytes, 0 lines] $TMPDIR/shellfish-output."*$'\n\nexit 3' ]] ||
   fail "shell tool returned unexpected oversized output: $saved"
 saved=${${saved#*\] }%%$'\n'*}
@@ -315,7 +316,7 @@ jq -eRn --arg command "print -r -- ran >${(q)tool_marker}" '
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 126 and .sandbox_access == "denied" and
     .model_content[0].text == "<sandbox_notice>\nSandbox access denied. The tool was not run.\nReason: review denied\n</sandbox_notice>" and
-    .user_text == "**Shell** " + $command + "\n" + .model_content[0].text)
+    .user_text == "**Shell** " + $command + "\nreview denied")
 ' <"$stream" >/dev/null || fail 'permission denial did not settle the call'
 
 # The client may answer before the review hooks finish.

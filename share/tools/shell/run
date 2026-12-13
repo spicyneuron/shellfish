@@ -8,6 +8,8 @@ source "$SHELLFISH_SHARE_DIR/lib/output.zsh"
 
 typeset projection command capture parent=$sysparams[pid]
 typeset -a fields
+# Reports a line to both the model and the user.
+say() { print "$@" && print -u2 "$@"; }
 integer timeout command_pid=0 watchdog_pid=0 timed_out=0 result=0
 
 projection=$(jq -jre '
@@ -17,12 +19,12 @@ projection=$(jq -jre '
     (keys - ["command", "timeout"] | length == 0)) |
   .command, "\u0000", (.timeout // 120 | tostring), "\u0000", "ok", "\u0000"
 ') || {
-  print -r -- 'shell: invalid input'
+  say -r -- 'shell: invalid input'
   exit 2
 }
 fields=( "${(@0)${projection%$'\0'}}" )
 (( ${#fields} == 3 )) && [[ $fields[3] == ok ]] || {
-  print -r -- 'shell: invalid input'
+  say -r -- 'shell: invalid input'
   exit 2
 }
 command=$fields[1]
@@ -74,8 +76,8 @@ trap - ALRM
 # Leave room for the timeout and exit lines.
 sf_output_print "$capture" $(( ${SHELLFISH_MAX_CAPTURE_KB:-32} * 1024 - 64 ))
 if (( timed_out )); then
-  print -r -- "shell: timed out after $timeout seconds"
+  say -r -- "shell: timed out after $timeout seconds"
   result=124
 fi
-print -rn -- $'\n'"exit $result"
+say -rn -- $'\n'"exit $result"
 exit "$result"
