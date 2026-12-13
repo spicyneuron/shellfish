@@ -4,8 +4,9 @@ emulate -R zsh
 setopt err_exit no_aliases no_bg_nice no_multios pipe_fail
 zmodload zsh/system
 zmodload zsh/zselect
+source "$SHELLFISH_SHARE_DIR/lib/output.zsh"
 
-typeset projection command parent=$sysparams[pid]
+typeset projection command capture parent=$sysparams[pid]
 typeset -a fields
 integer timeout command_pid=0 watchdog_pid=0 timed_out=0 result=0
 
@@ -46,11 +47,13 @@ cleanup() {
   command_pid=0
 }
 
+sf_output_file
+capture=$REPLY
 trap cleanup EXIT
-trap 'cleanup; exit 143' TERM
+trap 'cleanup; rm -f -- "$capture"; exit 143' TERM
 trap 'timed_out=1; stop_process "$command_pid"' ALRM
 # fd 3 closes before the model-authored command runs so it cannot forge state.
-zsh -f -c "$command" 3>&- 2>&1 &
+zsh -f -c "$command" 3>&- >"$capture" 2>&1 &
 command_pid=$!
 {
   zselect -t $(( timeout * 100 )) 2>/dev/null || true
@@ -68,6 +71,8 @@ kill -TERM "$watchdog_pid" 2>/dev/null || true
 wait "$watchdog_pid" 2>/dev/null || true
 watchdog_pid=0
 trap - ALRM
+# Leave room for the timeout and exit lines.
+sf_output_print "$capture" $(( ${SHELLFISH_MAX_CAPTURE_KB:-32} * 1024 - 64 ))
 if (( timed_out )); then
   print -r -- "shell: timed out after $timeout seconds"
   result=124

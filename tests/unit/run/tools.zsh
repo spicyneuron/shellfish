@@ -19,6 +19,16 @@ if print -rn -- '{"command":"true","extra":true}' | "$shell_tool" >/dev/null 2>&
   fail 'shell tool accepted an unknown input field'
 fi
 
+# Oversized output is saved to a file, and only its size and path are returned.
+typeset saved
+saved=$(print -rn -- '{"command":"printf %2048s X; exit 3"}' |
+  SHELLFISH_MAX_CAPTURE_KB=1 "$shell_tool") && fail 'shell tool lost the exit status of oversized output'
+[[ $saved == "[output saved: 2048 bytes, 0 lines] $TMPDIR/shellfish-output."*$'\n\nexit 3' ]] ||
+  fail "shell tool returned unexpected oversized output: $saved"
+saved=${${saved#*\] }%%$'\n'*}
+printf '%2048s' X | cmp -s - "$saved" || fail 'shell tool did not save the full output'
+rm -f -- "$saved"
+
 sf_test_shell_tool '.environment=["TMPPREFIX"]'
 
 # Tools use the host temp directory rather than a Shellfish-owned turn directory.

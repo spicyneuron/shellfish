@@ -65,7 +65,7 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='
 jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
   .exit_code == 0 and .model_content[0].text == "ready\nexit 0"
 ' <"$stream" >/dev/null || fail 'bundled library access was missing or too broad'
-SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={deny_read:["@lib"]}' <<<"$SF_TEST_PROFILE")
+SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={deny_read:["@lib/capped.zsh"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-library-denied.jsonl"
 ( builtin cd -- "$tmp/project"; sf_test_session "$session" )
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$SF_SHARE/lib" \

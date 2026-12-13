@@ -6,7 +6,8 @@ sf_test_frozen_profile
 
 typeset entry="$ROOT/bin/shellfish" session="$tmp/source.jsonl" child
 SF_TEST_PROFILE=$(jq -c '.commands=["@commands/fork","@commands/rewind","@commands/user_shell",
-  "@commands/copy","@commands/sandbox","@commands/new"] | .tools=["@tools/shell"]' <<<"$SF_TEST_PROFILE")
+  "@commands/copy","@commands/sandbox","@commands/new"] |
+  .tools=["@tools/shell"] | .sandbox="@sandboxes/fence"' <<<"$SF_TEST_PROFILE")
 sf_test_session "$session"
 sf_test_run 'First' "$session" >/dev/null
 sf_test_run $'Next\nline\n' "$session" >/dev/null
@@ -56,11 +57,37 @@ PATH="$tmp/bin:$PATH" CLIPBOARD="$tmp/clipboard" "$entry" command "$session" cop
 printf 'Next\nline\n' | cmp -s "$tmp/clipboard" - || fail 'copy did not use record numbers'
 
 "$entry" command "$session" shell | jq -e '.user_text == "usage: /shell COMMAND"' >/dev/null
-"$entry" command "$session" shell $'printf first\nprintf second' | jq -e '
+typeset capture_dir="$tmp/shell captures"
+mkdir "$capture_dir"
+typeset -a captures
+TMPDIR="$capture_dir" "$entry" command "$session" shell $'printf first\nprintf second' | jq -e '
   .type == "command_context" and (.model_content[0].text | endswith("firstsecond"))
 ' >/dev/null
-SF_TEST_PROVIDER_REQUEST="$tmp/request" sf_test_run 'Follow up' "$session" >/dev/null
-jq -e '.messages[-1].content[0].text | contains("firstsecond") and endswith("Follow up")' "$tmp/request" >/dev/null
+
+# Oversized output goes to a file the model can read in a later turn.
+typeset oversized="printf 'output-start\\n%2048s' X; printf ERR-TAIL >&2; exit 23" capture
+capture=$(TMPDIR="$capture_dir" SHELLFISH_MAX_CAPTURE_KB=1 "$entry" command "$session" shell "$oversized" |
+  jq -er --arg command "$oversized" '
+    select(.type == "command_context" and (.user_text | endswith("XERR-TAIL\n(exit 23)\n"))) |
+    .model_content[0].text | split("\n") |
+    select(.[0] == "The user ran this shell command:" and .[1] == ("$ " + $command) and
+      .[3] == "(exit 23)" and length == 4) |
+    .[2] | capture("^\\[output saved: 2069 bytes, 1 lines\\] (?<path>.+)$").path
+  ') || fail 'oversized shell output lost its command, saved path, or exit status'
+[[ $capture == "$capture_dir/"* ]] || fail 'capture path is outside TMPDIR'
+printf 'output-start\n%2047sXERR-TAIL' '' | cmp -s - "$capture" ||
+  fail 'capture file did not contain the full combined output'
+
+TMPDIR="$capture_dir" SF_TEST_PROVIDER_REQUEST="$tmp/request" SF_TEST_PROVIDER_TOOL_CALL=1 \
+  SF_TEST_PROVIDER_TOOL_COMMAND="head -n 1 -- ${(q)capture}" sf_test_run 'Follow up' "$session" >"$tmp/follow-up"
+jq -e '[.messages[] | select(.type == "user")] | last | .content[0].text |
+  contains("firstsecond") and contains("[output saved: ") and endswith("Follow up")' "$tmp/request" >/dev/null
+jq -es 'any(.[]; .type == "tool_result" and .exit_code == 0 and
+  (.model_content[0].text | startswith("output-start\n")))' "$tmp/follow-up" >/dev/null ||
+  fail 'a later sandboxed tool could not read the saved output'
+rm -f -- "$capture"
+captures=("$capture_dir"/shellfish-output.*(N))
+(( ! ${#captures} )) || fail 'shell output left an unreported file'
 
 # Each argument fits in argv, but joining them exceeds Linux's per-argument limit.
 typeset echo_command="$tmp/echo-command" chunk

@@ -1,19 +1,24 @@
 #!/usr/bin/env zsh
 
 emulate -R zsh
-setopt no_aliases no_multios pipe_fail
+setopt no_aliases no_multios
+source "$SHELLFISH_SHARE_DIR/lib/output.zsh" || exit 1
 
-typeset command output
-integer command_status
+typeset command capture output exit_line='' header
+integer command_status=0
 command=$(cat) || exit 1
+sf_output_file || exit 1
+capture=$REPLY
+trap 'rm -f -- "$capture"; exit 1' HUP INT TERM
 
-output=$(
+(
   unset SHELLFISH_SESSION SHELLFISH_COMMAND_STATE SHELLFISH_COMMANDS
   unset SHELLFISH_MAX_CAPTURE_KB SHELLFISH_MODE SHELLFISH_MODEL SHELLFISH_VERBOSE
   unset SHELLFISH_DIR
-  command zsh -f -c "$command" </dev/null 2>&1 3>&-
-  command_status=$?
-  (( ! command_status )) || print -r -- $'\n(exit '"$command_status"')'
-)
-print -ru2 -- "$output"
-print -rn -- "The user ran this shell command:"$'\n'"\$ $command"$'\n'"$output"
+  command zsh -f -c "$command" </dev/null 3>&-
+) >"$capture" 2>&1 || command_status=$?
+(( ! command_status )) || exit_line=$'\n(exit '"$command_status"')'
+print -ru2 -- "$(<$capture)$exit_line"
+header="The user ran this shell command:"$'\n'"\$ $command"$'\n'
+output=$(sf_output_print "$capture" $(( SHELLFISH_MAX_CAPTURE_KB * 1024 - ${#header} - ${#exit_line} ))) || exit 1
+print -rn -- "$header$output$exit_line"

@@ -118,7 +118,7 @@ Neither starter profile selects a sandbox. The default profile includes commente
 | `read_file` | Read text with line numbers or view an image, which needs ImageMagick or `sips` |
 | `edit_file` | Replace exact text and return a diff |
 | `write_file` | Create or overwrite a text file and return a diff |
-| `shell` | Run one zsh command with a timeout |
+| `shell` | Run one zsh command with a timeout. Oversized output is saved to a temporary file and returned as its size and path |
 | `search_web` | Search through Exa |
 | `fetch_url` | Fetch a page as Markdown through Jina Reader |
 | `skill` | Load an advertised Agent Skill |
@@ -146,7 +146,7 @@ The bundled commands are selected by the profile:
 | `/compact [INSTRUCTIONS]` | Summarize older conversation into a child session, optionally steering the summary |
 | `/compact_tools` | Clear older tool results into a child session without summarizing |
 | `/copy [N]` | Copy the latest or selected record |
-| `/shell COMMAND` | Run a user-authored command and stage its output as context |
+| `/shell COMMAND` | Run a user-authored command and stage its output as context, saving oversized output as the `shell` tool does |
 | `/skill NAME` | Load a skill as context for the next prompt |
 | `/sandbox [TOOL [OP VALUE]]` | Inspect or update a tool's effective policy or change its session grants |
 
