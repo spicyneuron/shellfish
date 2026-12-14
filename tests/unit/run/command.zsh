@@ -87,6 +87,16 @@ jq -es 'any(.[]; .type == "tool_result" and .exit_code == 0 and
   (.model_content[0].text | startswith("output-start\n")))' "$tmp/follow-up" >/dev/null ||
   fail 'a later sandboxed tool could not read the saved output'
 rm -f -- "$capture"
+
+# The budget counts the command's bytes, so non-ASCII text cannot push output past the limit.
+typeset accented=": café; printf '%964s' X"
+capture=$(TMPDIR="$capture_dir" SHELLFISH_MAX_CAPTURE_KB=1 "$entry" command "$session" shell "$accented" |
+  jq -er --arg command "$accented" '
+    select(.type == "command_context") | .model_content[0].text | split("\n") |
+    select(.[1] == ("$ " + $command)) |
+    .[2] | capture("^\\[output saved: 964 bytes, 0 lines\\] (?<path>.+)$").path
+  ') || fail 'non-ASCII shell command lost its attribution or saved path at the limit'
+rm -f -- "$capture"
 captures=("$capture_dir"/shellfish-output.*(N))
 (( ! ${#captures} )) || fail 'shell output left an unreported file'
 

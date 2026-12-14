@@ -32,5 +32,6 @@ This project is pre-release. Remove obsolete behavior rather than adding depreca
 - The TUI and its PTY tests are intricate and brittle. When a PTY test flakes, find and explain the cause before fixing it, and prefer simplifying the code over adding delays, retries, or special cases.
 - Run `./tests/run` outside your sandbox. Fence can't nest inside another sandbox, so some tests fail there.
 - In zsh, avoid names that collide with special parameters such as `status` and `commands`. When a command substitution's exit status matters, declare the variable first and assign it separately.
+- Size limits are in bytes. Measure where the data already is: `wc -c` for files, `utf8bytelength` in jq, and `sf_process_bytes` for shell values in the core, or `wc -c` on the printed value in bundled scripts. Plain `${#value}` counts characters, so never use it for a size.
 - Treat the worktree as shared. Only `git checkout`, `restore`, `reset`, or `stash` with user permission. Never discard or hide another agent's changes.
 - Never include gitignored files in audits or code reviews.

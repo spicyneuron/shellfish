@@ -5,7 +5,7 @@ setopt no_aliases no_multios
 source "$SHELLFISH_SHARE_DIR/lib/output.zsh" || exit 1
 
 typeset command capture output exit_line='' header
-integer command_status=0
+integer command_status=0 framing
 command=$(cat) || exit 1
 sf_output_file || exit 1
 capture=$REPLY
@@ -19,6 +19,7 @@ trap 'rm -f -- "$capture"; exit 1' HUP INT TERM
 ) >"$capture" 2>&1 || command_status=$?
 (( ! command_status )) || exit_line=$'\n(exit '"$command_status"')'
 header="The user ran this shell command:"$'\n'"\$ $command"$'\n'
-output=$(sf_output_print "$capture" $(( SHELLFISH_MAX_CAPTURE_KB * 1024 - ${#header} - ${#exit_line} ))) || exit 1
+framing=$(print -rn -- "$header$exit_line" | wc -c) || exit 1
+output=$(sf_output_print "$capture" $(( SHELLFISH_MAX_CAPTURE_KB * 1024 - framing ))) || exit 1
 print -ru2 -- "$exit_line"
 print -rn -- "$header$output$exit_line"

@@ -112,6 +112,8 @@ sf_run_component_bound() {
   integer bytes=$2 limit=$3
   REPLY=$source
   (( bytes > limit )) || return 0
+  sf_process_bytes "$marker"
+  limit=$(( limit - REPLY ))
   REPLY=$source.bounded
-  print -rn -- "$marker" >"$REPLY" && tail -c $(( limit - ${#marker} )) "$source" >>"$REPLY"
+  print -rn -- "$marker" >"$REPLY" && tail -c $limit "$source" >>"$REPLY"
 }

@@ -15,7 +15,8 @@ sf_run_input() {
       else error("invalid input") end
     ' <<<"$line" 2>/dev/null) || { sf_fail 'invalid turn input'; return 1; }
     if [[ $kind == user ]]; then
-      () { setopt local_options no_multibyte; (( ${#1} <= SF_RUN[max_content] )) } "$line" || {
+      # REPLY is this function's result, so measure in a scope of its own.
+      () { local REPLY; sf_process_bytes "$1"; (( REPLY <= SF_RUN[max_content] )) } "$line" || {
         sf_fail 'user message exceeds content limit'
         return 1
       }

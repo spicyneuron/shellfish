@@ -167,9 +167,8 @@ sf_run_turn() {
     begun=1
     [[ -d $SF_RUN[cwd] && -x $SF_RUN[cwd] ]] ||
       failure="session working directory is unavailable: $SF_RUN[cwd]"
-    # The limit is in bytes, so multibyte text counts in full.
-    () { setopt local_options no_multibyte; (( ${#1} <= SF_RUN[max_content] )) } "$user_record" ||
-      failure='user message exceeds content limit'
+    sf_process_bytes "$user_record"
+    (( REPLY <= SF_RUN[max_content] )) || failure='user message exceeds content limit'
     sf_scratch -d turn || failure='cannot prepare hook turn state'
     turn_state=$REPLY
     if [[ -z $failure ]]; then

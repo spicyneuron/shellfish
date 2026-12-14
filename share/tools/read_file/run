@@ -113,7 +113,8 @@ if image_format "$file_path"; then
   exit
 fi
 
-budget=$((${SHELLFISH_MAX_CAPTURE_KB:-32} * 1024 - 512 - ${#file_path}))
+path_bytes=$(print -rn -- "$file_path" | wc -c)
+budget=$((${SHELLFISH_MAX_CAPTURE_KB:-32} * 1024 - 512 - path_bytes))
 ((budget > 0)) || { printf 'read_file: read budget is too small\n'; exit 2; }
 probe_bytes=$(head -c 8000 -- "$file_path" | wc -c)
 text_bytes=$(head -c 8000 -- "$file_path" | tr -d '\0' | wc -c)
