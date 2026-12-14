@@ -352,10 +352,10 @@ SF_TEST_PROFILE=$(jq -c --arg hook "$permission" '.hooks=[$hook]' <<<"$SF_TEST_P
   sf_test_session "$review_session"
 jq -cn --arg dir "$granted" '{type:"state_update",name:"sandbox/shell",
   value:{read:[],write:[$dir],domains:[]}}' >>"$review_session"
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$granted" --arg notes "$notes" \
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn --arg dir "$granted" --rawfile notes <(print -rn -- "$notes") \
   '{request_sandbox_access:{read:[$notes + "/../notes",$dir],reason:"Read the notes"}}') \
   sf_test_run review "$review_session" >"$stream" || fail 'reviewed access turn failed'
-jq -e --arg notes "$notes" '
+jq -e --rawfile notes <(print -rn -- "$notes") '
   .tool_input == {command:"true"} and
   .sandbox_access == {read:[$notes],write:[],domains:[],reason:"Read the notes"}
 ' "$permission_input" >/dev/null || fail 'review hook received unresolved access'

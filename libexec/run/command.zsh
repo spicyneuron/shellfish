@@ -68,7 +68,7 @@ sf_run_command() {
     ' || { sf_die "unknown command: $name"; return 2; }
     plan=( "${reply[@]}" )
     if [[ -n $plan[usage] ]]; then
-      sf_run_emit "$(jq -cn --arg text "$plan[usage]" '{type:"_notice",user_text:$text}')"
+      sf_run_emit "$(print -rn -- "$plan[usage]" | jq -cRs '{type:"_notice",user_text:.}')"
       return
     fi
     sf_environment_load || { sf_die "$SF_ERROR"; return 1; }
@@ -88,7 +88,8 @@ sf_run_command() {
       sf_die "command failed: $name ($reply[1], $reply[2])"
       return 1
     }
-    record=$(sf_jq -ce --arg template "$plan[template]" --rawfile input =(print -rn -- "$input") '
+    record=$(sf_jq -ce --rawfile template <(print -rn -- "$plan[template]") \
+      --rawfile input <(print -rn -- "$input") '
       include "lib/profile";
       {type:"command_context",
        model_content:(if .output.stdout == "" then [] else [{type:"text",text:.output.stdout}] end),

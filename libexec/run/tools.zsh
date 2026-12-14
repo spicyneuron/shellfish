@@ -13,9 +13,9 @@ typeset -gA SF_TOOL_PLAN=()
 sf_run_tool_refused() {
   local reason=$1 ran=${3:-false}
   integer exit_code=$2
-  REPLY=$(jq -cn --arg reason "$reason" --argjson ran "$ran" \
+  REPLY=$(print -rn -- "$reason" | jq -cRs --argjson ran "$ran" \
     --argjson exit_code "$exit_code" '
-    {output:{stdout:$reason,stderr:$reason,exit_code:$exit_code},ran:$ran}
+    {output:{stdout:.,stderr:.,exit_code:$exit_code},ran:$ran}
   ')
 }
 

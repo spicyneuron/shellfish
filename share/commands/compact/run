@@ -18,7 +18,7 @@ jq -e '.cut > .start' <<<"$split" >/dev/null ||
 [[ -r ${0:A:h}/prompt.md ]] || {
   sf_compact_fail 'Could not read compaction prompt. Original session kept.'
 }
-request=$(jq -cs --rawfile text "${0:A:h}/prompt.md" --rawfile steering =(print -rn -- "$steering") \
+request=$(jq -cs --rawfile text "${0:A:h}/prompt.md" --rawfile steering <(print -rn -- "$steering") \
   --argjson split "$split" '
   [.[$split.cut:][] | select(.type == "user")] as $recent |
   {type:"user",content:[{type:"text",text:(($text | rtrimstr("\n")) +
@@ -39,7 +39,7 @@ summary=$({ cat -- "$SHELLFISH_COMMAND_STATE/source"; print -r -- "$request"; } 
 
 transcript="$SHELLFISH_COMMAND_STATE/derived"
 # Keep prefix state updates once, then retain the suffix in its original order.
-if ! jq -ce -s --argjson split "$split" --rawfile summary =(print -rn -- "$summary") '
+if ! jq -ce -s --argjson split "$split" --rawfile summary <(print -rn -- "$summary") '
     . as $records |
     $records[$split.start] as $first_user |
     ([$records[] | select(.type == "state_update" and .name == "compact/first_user")] |

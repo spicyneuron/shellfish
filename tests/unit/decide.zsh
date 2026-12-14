@@ -26,15 +26,16 @@ jq -e '
     risk:{type:"score",score:1,confidence:1,probabilities:[0,1,0]},
     secret:{type:"refusal"}}
 ' <<<"$result" >/dev/null || fail 'decide produced the wrong result' "$result"
-jq -e --argjson decision "$decision" '
+jq -e --slurpfile decision <(print -rn -- "$decision") '
+  $decision[0] as $decision |
   .format_version == 1 and .system == $decision.system and .input == $decision.input and
   .questions == $decision.questions and .request == {model:"fake-decider"} and
   .endpoint == "https://example.invalid/test" and .config == {http_timeout:60}
 ' "$tmp/request.json" >/dev/null || fail 'decide sent the wrong provider request'
 
 # Inline media larger than the argument limit reaches the provider intact.
-head -c 1572864 /dev/zero | base64 | tr -d '\n' | jq -Rc --argjson decision "$decision" '
-  . as $data | $decision | .input = [{type:"video",url:("data:video/mp4;base64," + $data)}]
+head -c 1572864 /dev/zero | base64 | tr -d '\n' | jq -Rc --slurpfile decision <(print -rn -- "$decision") '
+  . as $data | $decision[0] | .input = [{type:"video",url:("data:video/mp4;base64," + $data)}]
 ' >"$tmp/large.json"
 SF_TEST_PROVIDER_REQUEST="$tmp/large-request.json" \
   zsh -f "$entry" decide -m "$model" <"$tmp/large.json" >/dev/null 2>"$tmp/large.err" ||

@@ -61,11 +61,11 @@ sf_run_permission() {
   [[ " $SF_RUN[lifecycles] " != *' permission_request '* ]] || reviewing=1
   # Reviewers judge the same resolved access the client shows.
   request=$(jq -c --argjson access "$SF_TOOL_PLAN[access]" \
-    --arg reason "$SF_TOOL_PLAN[permission_reason]" \
+    --rawfile reason <(print -rn -- "$SF_TOOL_PLAN[permission_reason]") \
     '.sandbox_access = $access + {reason:$reason}' <<<"$SF_TOOL_PLAN[request]") ||
     { sf_fail 'cannot prepare permission request'; return; }
   sf_run_emit "$(jq -c --arg id "$permission_id" --arg name "$SF_TOOL_PLAN[name]" \
-    --arg reason "$SF_TOOL_PLAN[permission_reason]" \
+    --rawfile reason <(print -rn -- "$SF_TOOL_PLAN[permission_reason]") \
     --argjson access "$SF_TOOL_PLAN[access]" --argjson reviewing $reviewing \
     --argjson timeout "$SF_PERMISSION_SECONDS" '
       {type:"_tool_permission_request",id:$id,tool:{name:$name,input:.},
@@ -84,9 +84,9 @@ sf_run_permission() {
       if [[ -z $permission_decision && -z $permission_error ]] && sf_run_permission_poll; then
         [[ $review[action] != deny || -n $review[reason] ]] ||
           review[reason]='sandbox access denied by permission_request hook'
-        sf_run_emit "$(jq -cn --arg id "$permission_id" --arg decision "$review[action]" \
-          --arg reason "$review[reason]" '
-            {type:"_tool_permission_review",id:$id,decision:$decision,reason:$reason}')" ||
+        sf_run_emit "$(print -rn -- "$review[reason]" |
+          jq -cRs --arg id "$permission_id" --arg decision "$review[action]" '
+            {type:"_tool_permission_review",id:$id,decision:$decision,reason:.}')" ||
           permission_error='cannot emit permission review'
         if [[ -n $review[action] && -z $permission_error ]] && (( ! permission_held )); then
           sf_run_permission_countdown "$review[action]" "$review[reason]" 10

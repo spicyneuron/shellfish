@@ -559,7 +559,7 @@ print -rn -- $png | base64 -d >"$tmp/shot"
 print -rn -- $'\xff\xd8\xff\xe0 jpeg' >"$tmp/photo"
 print -r -- 'not an image' >"$tmp/notes"
 typeset prompt="Compare [Image: $tmp/shot] with [Image: $tmp/photo], [Image: $tmp/notes], and [Image: $tmp/gone]"
-sf_tui_user_record "$prompt" | jq -e --arg prompt "$prompt" --arg png "$png" '
+sf_tui_user_record "$prompt" | jq -e --rawfile prompt <(print -rn -- "$prompt") --rawfile png <(print -rn -- "$png") '
   . == {type:"user",content:[{type:"text",text:$prompt},
     {type:"image",url:("data:image/png;base64," + $png)},
     {type:"image",url:"data:image/jpeg;base64,/9j/4CBqcGVn"}]}

@@ -40,7 +40,7 @@ jq -es '[.[] | select(.type == "assistant")] | length == 2' "$json_session" >/de
 # An answer larger than one process argument still reaches JSON output.
 typeset chunk=${(l:75000::a:)}
 output=$(print -rn -- "$chunk $chunk" | zsh -f "$entry" run --json) || fail 'large JSON run failed'
-print -r -- "$output" | jq -e --arg chunk "$chunk" '.message == $chunk + " " + $chunk' >/dev/null ||
+print -r -- "$output" | jq -e --rawfile chunk <(print -rn -- "$chunk") '.message == $chunk + " " + $chunk' >/dev/null ||
   fail 'JSON run changed a large answer'
 
 # A detached turn acknowledges only after it owns the session lock. Competing
@@ -151,7 +151,7 @@ for catalog_mode in fresh derived background; do
   done
   zsystem flock -u "$lock_fd"
   assert_canonical_session "$catalog_session" end
-  jq -e --arg expected "$expected" '.tools[0].description == $expected' \
+  jq -e --rawfile expected <(print -rn -- "$expected") '.tools[0].description == $expected' \
     "$catalog_request" >/dev/null || fail "$catalog_mode run used the wrong component snapshot"
   [[ $catalog_mode != fresh ]] || cp "$catalog_session" "$catalog_source"
   SF_TEST_PROVIDER_REQUEST=$catalog_request \
@@ -203,8 +203,8 @@ print -r -- "$image_record" |
   SF_TEST_PROVIDER_REQUEST="$tmp/image-request" \
   zsh -f "$entry" run --jsonl --session "$stream_session" >/dev/null ||
   fail 'JSONL run rejected an image prompt'
-jq -es --argjson record "$image_record" \
-  '[.[] | select(.type == "user")] | last | . == $record' "$stream_session" >/dev/null ||
+jq -es --slurpfile record <(print -rn -- "$image_record") \
+  '[.[] | select(.type == "user")] | last | . == $record[0]' "$stream_session" >/dev/null ||
   fail 'the image prompt was not persisted exactly'
 jq -e '.messages[-1].content ==
   [{type:"text",text:"look"},{type:"image",url:"data:image/png;base64,iVBORw0KGgo="}]' \
@@ -212,7 +212,7 @@ jq -e '.messages[-1].content ==
 
 # A user message over the content limit fails before it is stored.
 integer chosen_section_status=0
-jq -cn --argjson record "$image_record" '$record + {section:999}' |
+print -rn -- "$image_record" | jq -c '. + {section:999}' |
   zsh -f "$entry" run --jsonl --session "$stream_session" \
     >/dev/null 2>"$tmp/chosen-section.err" || chosen_section_status=$?
 assert_equal 2 "$chosen_section_status"

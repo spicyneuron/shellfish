@@ -10,10 +10,10 @@ mkdir -p "$provider"
 print -r -- '{"endpoint":"https://example.invalid/test"}' >"$provider/manifest.json"
 cat >"$provider/run" <<'ZSH'
 #!/usr/bin/env zsh
-say() { jq -cn --arg text "$1" '{type:"assistant",stop:"end",content:[{type:"text",text:$text}]}'; }
+say() { print -rn -- "$1" | jq -cRs '{type:"assistant",stop:"end",content:[{type:"text",text:.}]}'; }
 call() {
-  jq -cn --argjson input "$1" \
-    '{type:"assistant",stop:"tool_calls",content:[{type:"tool_call",id:"call_1",name:"subagent",input:$input}]}'
+  print -rn -- "$1" | jq -c \
+    '{type:"assistant",stop:"tool_calls",content:[{type:"tool_call",id:"call_1",name:"subagent",input:.}]}'
 }
 request=$(cat)
 task=$(jq -r '[.messages[] | select(.type == "user") | .content[0].text] | last' <<<"$request")
@@ -29,15 +29,15 @@ if jq -e '.tools | any(.name == "subagent")' <<<"$request" >/dev/null; then
         .value.content[0].text == $task) | .key] | last) as $turn |
       $turn != null and
       ([.messages[$turn + 1:][] | select(.type == "tool_result")] | length) == 0
-    ' --arg task "$task" <<<"$request" >/dev/null; then
+    ' --rawfile task <(print -rn -- "$task") <<<"$request" >/dev/null; then
     id=$(<"$SF_AGENT_ID_FILE")
     if [[ $task == 'inspect child' ]]; then
       input=$(jq -cn --arg id "$id" '{operation:"inspect",agent_id:$id}')
     else
       input=$(jq -cn --arg id "$id" \
-        --arg task "$([[ $task == 'continue background' ]] && print 'slow child' || print 'next child task')" \
         --argjson background "$([[ $task == 'continue background' ]] && print true || print false)" \
-        '{operation:"continue",agent_id:$id,task:$task,background:$background}')
+        '{operation:"continue",agent_id:$id,background:$background,
+          task:(if $background then "slow child" else "next child task" end)}')
     fi
     call "$input"
   elif jq -e '.messages | any(.type == "tool_result")' <<<"$request" >/dev/null; then
@@ -51,7 +51,7 @@ if jq -e '.tools | any(.name == "subagent")' <<<"$request" >/dev/null; then
   else
     [[ $task != 'parent failure' ]] || task='child error'
     [[ $task == 'child error' ]] || task='child task'
-    call "$(jq -cn --arg task "$task" '{operation:"start",profile:"child",task:$task}')"
+    call "$(print -rn -- "$task" | jq -cRs '{operation:"start",profile:"child",task:.}')"
   fi
 else
   if [[ $task == 'slow child' ]]; then

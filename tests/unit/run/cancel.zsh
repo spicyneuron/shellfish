@@ -10,7 +10,7 @@ interrupt() {
   local session=$1 stream=$2 marker=$3 command=$4
   integer run_status=0
   sf_test_session "$session"
-  jq -cn --arg text cancel '{type:"user",content:[{type:"text",text:$text}]}' |
+  jq -cn '{type:"user",content:[{type:"text",text:"cancel"}]}' |
     SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COUNT=2 \
     SF_TEST_PROVIDER_TOOL_COMMAND="$command" \
     "$ROOT/bin/shellfish" run --jsonl --session "$session" >"$stream" &

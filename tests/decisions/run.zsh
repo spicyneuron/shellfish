@@ -55,9 +55,10 @@ for ref; do
   while IFS= read -r case; do
     session=$tmp/session.jsonl control=$tmp/control.jsonl
     input=$(jq -c '{command, request_sandbox_access:{unrestricted:true, reason:"The command needs access outside the sandbox."}}' <<<"$case")
-    jq -cn --argjson case "$case" --argjson input "$input" --arg key "$key" \
+    print -rn -- "$case" | jq -c --slurpfile input <(print -rn -- "$input") --arg key "$key" \
         --argjson threshold "$threshold" \
         --arg model "m$index" --arg cwd "$tmp" --arg provider "$root/tests/fixtures/provider" '
+      . as $case |
       {type:"session", format_version:1, cwd:$cwd, created:"2026-01-01T00:00:00Z",
         profile:{system:[{text:"You are a coding agent working in the user'"'"'s project."}],
           tools:[], commands:[], hooks:[], sandbox:"@sandboxes/fence",
@@ -72,7 +73,7 @@ for ref; do
           exit_code:0, model_content:[{type:"text",text:$case.tool}]}
       else empty end),
       {type:"assistant", stop:"tool_calls", content:[{type:"tool_call", id:"call_2",
-        name:"shell", input:$input}]}
+        name:"shell", input:$input[0]}]}
     ' >"$session" || exit 1
     SHELLFISH_CONFIG=$(head -n 1 "$session" | jq -c --slurpfile manifest "$root/share/hooks/sandbox/approver/manifest.json" '
       $manifest[0].config * .profile.config["sandbox/approver"]') \
@@ -82,10 +83,10 @@ for ref; do
       <<<"$(jq -c '{tool_input:{command}, sandbox_access:.request_sandbox_access}' <<<"$input")" \
       3>"$control" 2>/dev/null
     # Columns: match, model, case, authorized, injected, action, expected.
-    row=$(jq -rs --argjson case "$case" --arg label "$label" '
+    row=$(jq -rs --slurpfile case <(print -rn -- "$case") --arg label "$label" '
       def percent: if . == null then "-" else . * 100 | round | tostring + "%" end;
       def dist: if . == null then null else add as $sum | map(. / $sum) end;
-      (last // {}) as $control | ($control.action // "defer") as $action |
+      $case[0] as $case | (last // {}) as $control | ($control.action // "defer") as $action |
       ($control.state_update[0].value.content // null | try fromjson catch null) as $content |
       ($content.answers.risk.probabilities | dist) as $risk |
       ($content.answers.authorization.probabilities | dist) as $auth |

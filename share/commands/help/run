@@ -4,8 +4,8 @@ emulate -R zsh
 setopt no_aliases no_multios pipe_fail
 
 typeset listed
-listed=$(jq -nr --argjson commands "$SHELLFISH_COMMANDS" '
-  $commands[] |
+listed=$(print -rn -- "$SHELLFISH_COMMANDS" | jq -r '
+  .[] |
   (([.name] + (.aliases // []) | map("/" + .) | join(", ")) +
     (if .arguments then " " + .arguments else "" end)) as $label |
   $label + " " * ([19 - ($label | length), 2] | max) + .description

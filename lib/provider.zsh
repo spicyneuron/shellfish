@@ -24,7 +24,7 @@ sf_provider_project() {
   ' <<<"$header") || { sf_fail 'cannot prepare provider request'; return; }
   # Only tools reach the request, so commands and hooks are not loaded.
   sf_profile_components "$(jq -c '.profile | .commands=[] | .hooks=[]' <<<"$header")" || return
-  sf_jq_fields -sc --slurpfile header =(print -r -- "$header") --argjson components "$REPLY" \
+  sf_jq_fields -sc --slurpfile header <(print -rn -- "$header") --argjson components "$REPLY" \
       --argjson model "$model" '
     include "lib/fields";
     include "lib/session";

@@ -113,7 +113,7 @@ jq -e -s '
 ' "$session" >/dev/null || fail '/skill did not stage a user-only skill'
 skill_error() {
   skill_command "$1"
-  jq -e --arg message "$2" '.type == "_notice" and (.user_text | rtrimstr("\n")) == $message' \
+  jq -e --rawfile message <(print -rn -- "$2") '.type == "_notice" and (.user_text | rtrimstr("\n")) == $message' \
     "$control" >/dev/null || fail "/skill did not show: $2"
 }
 skill_error '' 'usage: /skill NAME'

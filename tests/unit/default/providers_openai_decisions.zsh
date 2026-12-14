@@ -26,7 +26,7 @@ typeset decision='{
       "choices":{"right":null,"left":"Leftward."}},
     "risk":{"type":"score","instructions":"How risky?","levels":["low","medium","high"]},
     "secret":{"type":"predicate","instructions":"Tell me."}}}'
-jq -n --argjson decision "$decision" '$decision + {format_version:1,
+print -rn -- "$decision" | jq '. + {format_version:1,
   request:{model:"gpt-6-luna",prompt_cache_key:"k"},endpoint:"https://api.openai.test"}' >"$req"
 
 cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'

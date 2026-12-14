@@ -264,13 +264,13 @@ sf_profile_resolve() {
     sf_fail "unknown profile: $name"
     return 1
   fi
-  sf_jq_fields -rn --argjson profile "$profile" --argjson extra "$extra" \
+  print -rn -- "$profile" | sf_jq_fields -r --slurpfile extra <(print -rn -- "$extra") \
     --arg name "$name" --arg dir "$base" --arg cwd "${PWD:A}" '
     include "lib/fields";
     include "lib/profile";
-    ($extra | config_profile(["options"]; profile_fields + ["model"]) |
+    ($extra[0] | config_profile(["options"]; profile_fields + ["model"]) |
       config_relative("profile"; $cwd)) as $extra |
-    $profile | config_profile(["profile " + $name]) | config_relative("profile"; $dir) |
+    config_profile(["profile " + $name]) | config_relative("profile"; $dir) |
     . + ($extra | {sandbox} | select(.sandbox != null) // {}) |
     reduce profile_fields[] as $field (.;
       .[$field] = reduce (.[$field][], $extra[$field][]) as $item
@@ -326,12 +326,12 @@ sf_profile_resolve() {
     done
 
     # System sources are frozen as one text.
-    final=$(sf_jq -nce --argjson profile "$profile" --argjson model "$model" --arg sandbox "$sandbox" \
+    final=$(print -rn -- "$profile" | sf_jq -ce --argjson model "$model" --arg sandbox "$sandbox" \
       --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" "${system_files[@]}" '
         include "lib/profile";
         ($ARGS.positional | [range(0; length; 2) as $at | {key:.[$at], value:.[$at + 1]}] |
           from_entries) as $paths |
-        {profile:$profile, model:$model} |
+        {profile:., model:$model} |
         .profile.system |= ([.[] | if type == "string" then
             $ARGS.named["system " + .] as $text |
             if $text | index("\u0000") then error("system source produced NUL bytes: " + .)
@@ -387,8 +387,8 @@ sf_profile_resolve_args() {
   done
 
   (( ${#items} )) || { sf_profile_resolve "$name"; return; }
-  extra=$(sf_jq -cn '
-    reduce ($ARGS.positional | range(0; length; 3) as $at | .[$at:$at + 3]) as
+  extra=$(print -rN -- "${items[@]}" | sf_jq -cRs '
+    reduce (split("\u0000")[:-1] | range(0; length; 3) as $at | .[$at:$at + 3]) as
       [$flag, $field, $value] ({};
         (if $field == "sandbox" and ($value | startswith("{") or startswith("[")) then
           error($flag + " requires a reference")
@@ -397,7 +397,7 @@ sf_profile_resolve_args() {
         else $value end) as $item |
         if $field == "sandbox" then .sandbox = $item
         else .[$field] += [$item] end)
-  ' --args -- "${items[@]}" 2>&1) || {
+  ' 2>&1) || {
     sf_cli_diagnostic "$extra"
     sf_fail "$REPLY"
     return 2

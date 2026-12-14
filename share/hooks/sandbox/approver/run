@@ -27,7 +27,7 @@ permission_defer() {
   reason=${reason//$'\r'/ }
   reason=${reason[1,1000]}
   if [[ -n $state_name ]]; then
-    control=$(print -rn -- "$2" | jq -Rsc --arg name "$state_name" --arg reason "$reason" \
+    control=$(print -rn -- "$2" | jq -Rsc --arg name "$state_name" --rawfile reason <(print -rn -- "$reason") \
         --argjson content_set $(( $# > 1 )) '
       {state_update:[{name:$name,value:{
         content:(if $content_set == 1 then . else null end),reason:$reason}}]}
@@ -54,7 +54,7 @@ permission_resolve() {
 # the outcome.
 review_chat() {
   local transcript="$SHELLFISH_TURN_STATE/permission-review.jsonl" response content
-  if ! print -rl -- "$header" "$context" | jq -cn --arg system "$system" --argjson settings "$settings" '
+  if ! print -rl -- "$header" "$context" | jq -cn --rawfile system <(print -rn -- "$system") --argjson settings "$settings" '
     input as $header | input as $context |
     ($header | del(.model.request.response_schema) | .model *= $settings |
       .profile |= (.system=[{text:$system}] | .tools=[] | .hooks=[] |
@@ -179,10 +179,10 @@ done <<<"$selection"
 # pinned and must fit the budget. Records after the latest user message are
 # admitted backward without gaps, then emitted chronologically. Tool results are
 # clipped harder with age. An oversized pinned context exits 3.
-context=$(jq -ces --slurpfile target =(jq -c '
+context=$(jq -ces --slurpfile target <(jq -c '
     {target_tool_call:{type:"tool_call",id:.tool.id,name:.tool.name,
       input:.tool.input,sandbox_access:.tool.access}}
-  ' <<<"$request") --arg system "$system" \
+  ' <<<"$request") --rawfile system <(print -rn -- "$system") \
     --argjson budget $(( max_input_kb * 1024 )) \
     "$(<"$SHELLFISH_SHARE_DIR/lib/review-context.jq")" "$SHELLFISH_SESSION" 2>/dev/null)
 case $? in

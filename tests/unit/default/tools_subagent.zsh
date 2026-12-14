@@ -257,9 +257,9 @@ jq -e --argjson code "$failed_code" '.exit_code == $code and .answer == null' \
 stop_inspection=$(jq -cn --arg id "$stop_id" '{operation:"inspect",agent_id:$id}' |
   SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
   run_agent 3>"$tmp/refused-state") || fail 'failed continuation inspection failed'
-jq -en --argjson result "$failed_result" --argjson inspection "$stop_inspection" \
-  '$inspection.working == false and $inspection.settled == true and
-   $inspection.answer == $result.answer' >/dev/null || fail 'failed outcomes disagree'
+print -rn -- "$stop_inspection" | jq -e --slurpfile result <(print -rn -- "$failed_result") \
+  '.working == false and .settled == true and .answer == $result[0].answer' >/dev/null ||
+  fail 'failed outcomes disagree'
 
 # A denied stop can finish with a later response in the same turn.
 typeset retry_result
@@ -296,10 +296,10 @@ for phase in pending denied finished failed; do
   outcome_result=$(jq -cn --arg id "$outcome_id" '{operation:"inspect",agent_id:$id}' |
     SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
     run_agent 3>"$tmp/refused-state") || fail "$phase inspection failed"
-  jq -e --arg phase "$phase" --argjson result "$retry_result" '
+  jq -e --arg phase "$phase" --slurpfile result <(print -rn -- "$retry_result") '
     .working == false and .last_record == "state_update" and
     .settled == ($phase == "finished" or $phase == "failed") and
-    .answer == (if $phase == "finished" then $result.answer else null end)
+    .answer == (if $phase == "finished" then $result[0].answer else null end)
   ' <<<$outcome_result >/dev/null || fail "$phase outcome was misreported"
 done
 print -r -- "$id" >"$SF_AGENT_ID_FILE"

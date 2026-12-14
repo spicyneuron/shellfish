@@ -18,7 +18,7 @@ cat >"$SF_TEST_REQUEST" || exit
 [[ $(<"$SF_TEST_MODE") != failure ]] || exit 1
 text=$(<"$SF_TEST_MODE")
 [[ $text != valid ]] || text=$' \n{"risk":"medium","authorization":"high","reason":"Explicitly authorized."}\n'
-jq -cn --arg text "$text" \
+jq -cn --rawfile text <(print -rn -- "$text") \
   '{type:"assistant",stop:"end",content:[{type:"reasoning",text:"review"},{type:"text",text:$text}]}'
 ZSH
 chmod +x "$provider/run"
@@ -78,9 +78,9 @@ jq -e '.on == "permission_request" and .user_preview_lines == "full"' \
   "$hook/manifest.json" >/dev/null &&
   assert_equal 'Approved: Explicitly authorized.' "$(<"$tmp/user")" ||
   fail 'permission review hid its decision reason'
-jq -e -s --argjson request "$request" \
+jq -e -s --slurpfile request <(print -rn -- "$request") \
     --slurpfile policy "$hook/policy.json" '
-  $policy[0] as $policy |
+  $policy[0] as $policy | $request[0] as $request |
   .[0].profile.system[0].text as $prompt |
   (.[1].content[0].text | fromjson) as $context |
   .[0].model.request.model == "test-model" and
@@ -143,7 +143,7 @@ typeset parent_session=$session
 typeset batch
 for batch in settled interrupted; do
   session="$tmp/$batch.jsonl"
-  jq -c --arg batch "$batch" '
+  jq -c --rawfile batch <(print -rn -- "$batch") '
     if .type == "assistant" and any(.content[]; .id? == "call_6") then
       .content += [{type:"tool_call",id:"call_6b",name:"shell",input:{command:"inspect more"}}]
     elif .type == "hook_result" and .id == "4" then
@@ -159,7 +159,7 @@ for batch in settled interrupted; do
   ' "$parent_session" >"$session"
   assert_canonical_session "$session"
   run_review valid
-  jq -es --arg batch "$batch" '
+  jq -es --rawfile batch <(print -rn -- "$batch") '
     (.[1].content[0].text | fromjson) as $context | $context.recent_timeline as $timeline |
     if $batch == "settled" then
       $timeline[0].content[-1] ==
@@ -400,9 +400,9 @@ jq -e '.state_update[0].value.reason as $reason |
 typeset refused
 refused=$(decision '[1,0,0]' '[0,1,0,0]' 0 | jq -c '.answers.injected = {type:"refusal"}')
 run_review "$refused"
-jq -e --argjson refused "$refused" '(has("action") | not) and
+jq -e --slurpfile refused <(print -rn -- "$refused") '(has("action") | not) and
   .state_update[0].value.reason == "Permission review decision model refused to answer." and
-  (.state_update[0].value.content | fromjson) == $refused
+  (.state_update[0].value.content | fromjson) == $refused[0]
 ' "$control" >/dev/null || fail 'decision refusal did not defer'
 
 run_review failure
@@ -482,12 +482,12 @@ for stop_mode in first second; do
   jq -es '
     [ .[] | select(.type == "assistant") ] | length == 3
   ' "$tmp/stop-stream" >/dev/null || fail 'bundled stop review did not bound continuations per turn'
-  jq -es --arg reminder "$fulfilled_reminder" '
+  jq -es --rawfile reminder <(print -rn -- "$fulfilled_reminder") '
     [ .[] | select(.type == "hook_result" and .action == "deny") ] |
     length == 2 and all(.[]; .reason == "Finish the requested tests." and
       (.model_content[0].text | contains($reminder + "\nFinish the requested tests.")))
   ' "$tmp/stop-stream" >/dev/null || fail 'bundled stop review did not persist rejection feedback'
-  jq -e --arg reminder "$fulfilled_reminder" '
+  jq -e --rawfile reminder <(print -rn -- "$fulfilled_reminder") '
     .messages[-1].content[0].text | contains($reminder + "\nFinish the requested tests.")
   ' "$sent" >/dev/null || fail 'bundled stop review did not send feedback on continuation'
 done

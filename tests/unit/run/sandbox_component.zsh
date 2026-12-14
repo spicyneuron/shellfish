@@ -72,7 +72,7 @@ run_turn() {
   [[ ! -e $marker ]] || fail 'sandboxed tool ran directly on the host'
 }
 assert_refused() {
-  jq -es --arg reason "$1" '
+  jq -es --rawfile reason <(print -rn -- "$1") '
     all(.[]; .type != "_tool_permission_request" and .type != "state_update") and
     ([.[] | select(.type == "tool_result")] | length > 0 and
       all(.[]; .exit_code == 126 and (.model_content[0].text | contains($reason))))

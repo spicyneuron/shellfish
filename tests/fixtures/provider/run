@@ -167,7 +167,7 @@ stream_deltas() {
   integer index
   for (( index = 1; index <= ${#deltas}; index++ )); do
     (( delay == 0 )) || sleep "$delay"
-    jq -cn --arg text "$deltas[index]" --arg type "$delta_type" '{type:$type,text:$text}'
+    print -rn -- "$deltas[index]" | jq -cRs --arg type "$delta_type" '{type:$type,text:.}'
     if [[ -n ${SF_TEST_PROVIDER_RELEASE-} ]] && (( index == 1 )); then
       until [[ -e $SF_TEST_PROVIDER_RELEASE ]]; do sleep 0.02; done
     fi
@@ -209,9 +209,9 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
     text="${(j::)deltas}"
     text_tokens=$(( (${#text} + 3) / 4 ))
     stream_deltas _assistant_message_delta
-    jq -cn --arg text "$text" --argjson input "$input_tokens" \
+    print -rn -- "$text" | jq -cRs --argjson input "$input_tokens" \
       --argjson cached "$cached_tokens" --argjson output "$text_tokens" '
-      {type:"assistant",stop:"end",content:[{type:"text",text:$text}],
+      {type:"assistant",stop:"end",content:[{type:"text",text:.}],
        usage:{input_tokens:$input,cached_tokens:$cached,output_tokens:$output}}
     '
   else
@@ -238,8 +238,8 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
         old_string=$(sed -n '15,17p' "$fixture_path")
         new_string=$(printf '%s\n' "${(@f)old_string}" |
           awk '{line[NR]=$0} END {for (i=NR; i>=1; i--) print line[i]}')
-        tool_input=$(jq -cn --arg path "$fixture_path" --arg old "$old_string" \
-          --arg new "$new_string" '{file_path:$path,old_string:$old,new_string:$new}')
+        tool_input=$(print -rn -- "$new_string" | jq -cRs --arg path "$fixture_path" \
+          --rawfile old <(print -rn -- "$old_string") '{file_path:$path,old_string:$old,new_string:.}')
         ;;
       read)
         tool_name=read_file
@@ -262,12 +262,12 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
     reasoning_tokens=$(( think ? text_tokens : 0 ))
     output_tokens=$(( text_tokens + reasoning_tokens ))
     # Keep tool-call text identical to the streamed message.
-    jq -cn --arg text "$text" --arg command "$tool_command" \
+    jq -cn --rawfile text <(print -rn -- "$text") --rawfile command <(print -rn -- "$tool_command") \
       --arg name "$tool_name" \
-      --argjson tool_input "$tool_input" \
+      --slurpfile tool_input <(print -rn -- "$tool_input") \
       --argjson native "$([[ -n $tool_mode ]] && print true || print false)" \
       --argjson bypass "$tool_bypass" \
-      --argjson extra "${SF_TEST_PROVIDER_TOOL_EXTRA:-{\}}" \
+      --slurpfile extra <(print -rn -- "${SF_TEST_PROVIDER_TOOL_EXTRA:-{\}}") \
       --argjson count "${SF_TEST_PROVIDER_TOOL_COUNT:-1}" \
       --argjson think "$think" \
       --argjson input "$input_tokens" \
@@ -276,10 +276,10 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
       --argjson reasoning "$reasoning_tokens" \
       --argjson delay "$delay_match" \
       --arg delay_seconds "$delay_match_seconds" \
-      --arg prompt "$prompt_text" \
+      --rawfile prompt <(print -rn -- "$prompt_text") \
       --argjson keyword_mode "$keyword_mode" '
       def call_input($call):
-        if $native then $tool_input
+        if $native then $tool_input[0]
         else
           {command:((if $delay > 0 then
               "sleep " + ($delay_seconds | @sh) + "; "
@@ -290,7 +290,7 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
              else $command end))} +
           (if $call.value == "TOOL" then {
              request_sandbox_access:{unrestricted:true,reason:"Required by the test fixture"}
-           } else {} end) + $extra
+           } else {} end) + $extra[0]
         end;
       (if $native then ["tool"] elif $keyword_mode then
         [$prompt | scan("\\b(?:tool|TOOL)\\b")]
@@ -316,7 +316,7 @@ stream_deltas _assistant_message_delta
 text_tokens=$(( (${#text} + 3) / 4 ))
 reasoning_tokens=$(( think ? text_tokens : 0 ))
 output_tokens=$(( text_tokens + reasoning_tokens ))
-jq -cn --rawfile text =(print -rn -- "$text") --argjson think "$think" --argjson input "$input_tokens" \
+jq -cn --rawfile text <(print -rn -- "$text") --argjson think "$think" --argjson input "$input_tokens" \
   --argjson cached "$cached_tokens" --argjson output "$output_tokens" \
   --argjson reasoning "$reasoning_tokens" '
   {type:"assistant",stop:"end",

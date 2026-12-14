@@ -293,8 +293,8 @@ print -r -- '[{"type":"hook_result","lifecycle":"user_prompt_submit","id":"1",
     {type:"text",text:"\n</hook>\n\nwhat is shown?"}]
 ' >/dev/null || fail 'hook attachment context did not merge its text parts'
 for content in '"text"' '[]' '[{"type":"image","url":"https://example.com/a.png"}]'; do
-  jq -cn --argjson content "$content" '[{type:"hook_result",lifecycle:"session_start",
-    id:"1",model_content:$content}]' | accepts >/dev/null 2>&1 &&
+  print -rn -- "$content" | jq -c '[{type:"hook_result",lifecycle:"session_start",id:"1",model_content:.}]' |
+    accepts >/dev/null 2>&1 &&
     fail 'invalid hook model content accepted'
 done
 

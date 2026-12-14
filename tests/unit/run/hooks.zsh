@@ -24,6 +24,7 @@ case $input in
     print -r -u3 -- '{"action":"deny"}'
     jq -cn --arg path "$SWITCH_CHILD" '{action:"switch",path:$path}' >&3 ;;
   fail) print -r -u3 -- '{"state_update":[{"name":"prompt/failed","value":true}],"action":"deny"}'; print -rn -u2 -- 'hook broke'; exit 3 ;;
+  large-stderr) jq -nrj '"diagnostiqué\n" * 10000 + "end of diagnostic"' >&2; exit 7 ;;
   deny) print -r -u3 -- '{"action":"deny"}' ;;
   reason) print -r -u3 -- '{"action":"deny","reason":"prompt refused"}' ;;
   long-reason) jq -cn '{action:"deny",reason:("x" * 1001)}' >&3 ;;
@@ -80,6 +81,14 @@ new_session fail; sf_test_run fail "$session" >"$stream" 2>"$tmp/fail.err" && fa
 [[ $(<"$tmp/fail.err") == *'failed with status 3'*'hook broke'* ]] || fail 'nonzero diagnostic lost'
 jq -e -s 'map(.type) == ["session","state_update","error"]' "$session" >/dev/null ||
   fail 'failed hook lost state or applied its action'
+new_session large-stderr
+SHELLFISH_MAX_CAPTURE_KB=256 sf_test_run large-stderr "$session" >"$stream" 2>"$tmp/large.err" &&
+  fail 'hook with large stderr succeeded'
+jq -es 'length == 1 and .[0].type == "error" and
+  (.[0].user_text | startswith("user_prompt_submit hook failed with status 7:") and
+    endswith(("diagnostiqué\n" * 10000) + "end of diagnostic"))' "$stream" >/dev/null ||
+  fail 'large hook diagnostic was not emitted intact'
+tail -n +2 "$session" | cmp -s "$stream" - || fail 'large hook diagnostic was not saved'
 new_session invalid; sf_test_run invalid "$session" >"$stream" 2>"$tmp/invalid.err" && fail 'invalid action succeeded'
 [[ $(<"$tmp/invalid.err") == *'invalid control'* ]] || fail 'invalid action lost its diagnostic'
 jq -e -s 'map(.type) == ["session","error"]' "$session" >/dev/null || fail 'invalid action settled'
@@ -163,7 +172,7 @@ name=${0:h:t}; input=$(cat)
 [[ $input == ordered ]] || exit 2
 if [[ $name != one ]]; then
   [[ $name == two ]] && prev='one: ordered' || prev='two: ordered'
-  jq -e -s --arg prev "$prev" 'any(.[]; .type == "hook_result" and .user_text == $prev)' \
+  jq -e -s --rawfile prev <(print -rn -- "$prev") 'any(.[]; .type == "hook_result" and .user_text == $prev)' \
     "$SHELLFISH_SESSION" >/dev/null || exit 3
 fi
 [[ $name != two || ! -e $FAIL_TWO ]] || exit 7

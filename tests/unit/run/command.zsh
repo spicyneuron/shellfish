@@ -67,7 +67,7 @@ TMPDIR="$capture_dir" "$entry" command "$session" shell $'printf first\nprintf s
 # Oversized output goes to a file the model can read in a later turn.
 typeset oversized="printf 'output-start\\n%2048s' X; printf ERR-TAIL >&2; exit 23" capture
 capture=$(TMPDIR="$capture_dir" SHELLFISH_MAX_CAPTURE_KB=1 "$entry" command "$session" shell "$oversized" |
-  jq -er --arg command "$oversized" '
+  jq -er --rawfile command <(print -rn -- "$oversized") '
     select(.type == "command_context" and
       (.user_text | test("XERR-TAIL\n\\[output saved: [^\n]+\n\n\\(exit 23\\)\n$"))) |
     .model_content[0].text | split("\n") |
@@ -91,7 +91,7 @@ rm -f -- "$capture"
 # The budget counts the command's bytes, so non-ASCII text cannot push output past the limit.
 typeset accented=": café; printf '%964s' X"
 capture=$(TMPDIR="$capture_dir" SHELLFISH_MAX_CAPTURE_KB=1 "$entry" command "$session" shell "$accented" |
-  jq -er --arg command "$accented" '
+  jq -er --rawfile command <(print -rn -- "$accented") '
     select(.type == "command_context") | .model_content[0].text | split("\n") |
     select(.[1] == ("$ " + $command)) |
     .[2] | capture("^\\[output saved: 964 bytes, 0 lines\\] (?<path>.+)$").path

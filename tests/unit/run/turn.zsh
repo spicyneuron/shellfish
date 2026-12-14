@@ -32,7 +32,7 @@ cat >"$provider" <<'ZSH'
 #!/usr/bin/env zsh
 request=$(cat)
 if jq -e '.messages | any(.type == "tool_result")' <<<"$request" >/dev/null; then
-  jq -e --arg steer "${EXPECTED_STEER-}" '
+  jq -e --rawfile steer <(print -rn -- "${EXPECTED_STEER-}") '
     (if $steer == "" then .messages[-4:]
      else select(.messages[-1].content[0].text == $steer) | .messages[-5:-1] end) == [
       {type:"tool_call",id:"call_1",name:"ordered",input:{value:"first"}},
@@ -173,7 +173,7 @@ print -rl -- FILE_SECRET=file-value EXPORTED_SECRET=file-value >"$env_config/.en
 cat >"$env_provider" <<'ZSH'
 #!/usr/bin/env zsh
 cat >/dev/null
-jq -cn --arg text "${FILE_SECRET-unset} ${EXPORTED_SECRET-unset}" \
+jq -cn --rawfile text <(print -rn -- "${FILE_SECRET-unset} ${EXPORTED_SECRET-unset}") \
   '{type:"assistant",stop:"end",content:[{type:"text",text:$text}]}'
 ZSH
 chmod +x "$env_provider"

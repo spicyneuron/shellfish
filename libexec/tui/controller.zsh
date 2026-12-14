@@ -429,7 +429,7 @@ sf_tui_user_record() {
     print -rn -- "data:image/$REPLY;base64,"
     base64 <"$file" | tr -d '\n'
     print
-  done | jq -cRn --rawfile prompt =(print -rn -- "$1") '
+  done | jq -cRn --rawfile prompt <(print -rn -- "$1") '
     {type:"user",content:([{type:"text",text:$prompt}] + [inputs | {type:"image",url:.}])}'
 }
 

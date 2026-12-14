@@ -35,7 +35,7 @@ if (( $+commands[sips] || $+commands[magick] || ($+commands[identify] && $+comma
   # An image already in the configured format and size is sent unchanged.
   assert_equal '[image 4x2 png]' \
     "$(SHELLFISH_CONFIG=$png run_tool read_file '{"file_path":"small.png"}')"
-  jq -e --arg url "data:image/png;base64,$small_png" '.content == [{type:"image",url:$url}]' \
+  jq -e --rawfile url <(print -rn -- "data:image/png;base64,$small_png") '.content == [{type:"image",url:$url}]' \
     "$tmp/fd3" >/dev/null || fail 'read_file re-encoded an image it could send unchanged'
   : >|"$tmp/fd3"
   assert_equal '[image 2000x8 png, downscaled from 2500x10]' \

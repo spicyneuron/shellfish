@@ -27,7 +27,7 @@ typeset decision='{
     "direction":{"type":"choice","instructions":"Which way?",
       "choices":{"right":null,"left":"Leftward."}},
     "risk":{"type":"score","instructions":"How risky?","levels":["low","medium","high"]}}}'
-jq -n --argjson decision "$decision" '$decision + {format_version:1,
+print -rn -- "$decision" | jq '. + {format_version:1,
   request:{model:"jev-latest"},endpoint:"https://api.typesafe.test"}' >"$req"
 
 cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'

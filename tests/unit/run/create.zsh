@@ -168,14 +168,14 @@ sf_test_profile joined '{"system":["first.md","z-first","a-second","z-first"],
 zsh -f "$entry" run --session-create --session-out "$joined" -p joined --command fork >/dev/null ||
   fail 'multi-component create failed'
 typeset expected=$'first prompt\n\ngenerated first\n\ngenerated second'
-jq -e --arg text "$expected" '.profile.system == [{text:$text}]' "$joined" >/dev/null ||
+jq -e --rawfile text <(print -rn -- "$expected") '.profile.system == [{text:$text}]' "$joined" >/dev/null ||
   fail 'create did not freeze the generated system text in order'
 sf_test_profile joined '{"config":{"group/report":{"settings":{"list":["changed"]}},"report":{"value":"changed"}}}'
 forked=$joined
 for generation in 1 2; do
   SF_TEST_PROVIDER_REQUEST="$tmp/prompt-request" sf_test_run hello "$forked" >/dev/null ||
     fail 'resuming a session with a generated prompt failed'
-  jq -e --arg text "$expected" '.system == $text' "$tmp/prompt-request" >/dev/null ||
+  jq -e --rawfile text <(print -rn -- "$expected") '.system == $text' "$tmp/prompt-request" >/dev/null ||
     fail 'provider did not receive the frozen system text'
   jq -es 'any(.[]; .type == "hook_result" and
     (.model_content[0].text | contains("{\"settings\":{\"keep\":true,\"list\":[]}}")))' "$forked" >/dev/null ||
@@ -187,7 +187,7 @@ for generation in 1 2; do
   forked=$(jq -er 'select(.type == "_session_switch") | .path' "$actions") ||
     fail 'fork did not return a session'
 done
-jq -se --arg text "$expected" '.[0].profile.system == [{text:$text}]' "$forked" >/dev/null ||
+jq -se --rawfile text <(print -rn -- "$expected") '.[0].profile.system == [{text:$text}]' "$forked" >/dev/null ||
   fail 'the second fork did not inherit the frozen system text'
 [[ $(<"$PROMPT_RUNS") == $'first\nsecond' ]] || fail 'resume or fork reran a prompt source'
 

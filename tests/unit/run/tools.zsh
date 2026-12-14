@@ -159,12 +159,12 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COUNT=2 \
   SF_TEST_PROVIDER_TOOL_COMMAND="print -r -- ran >>${(q)tool_marker}; print -rn -- output" \
   sf_test_run tools "$session" >"$stream" || fail 'pre-tool denial turn failed'
 jq -e '. == {turn_id:1,tool_name:"shell",tool_use_id:"call_1",
-  tool_input:{command:$command}}' --arg command \
-  "print -r -- ran >>${(q)tool_marker}; print -rn -- output" \
+  tool_input:{command:$command}}' \
+  --rawfile command <(print -rn -- "print -r -- ran >>${(q)tool_marker}; print -rn -- output") \
   "$hook_dir/pre-call_1" >/dev/null || fail 'pre hook received the wrong request'
 jq -e '. == {turn_id:1,tool_name:"shell",tool_use_id:"call_1",
   tool_input:{command:$command},tool_response:{stdout:"pre denied",stderr:"pre denied",exit_code:126}}' \
-  --arg command "print -r -- ran >>${(q)tool_marker}; print -rn -- output" \
+  --rawfile command <(print -rn -- "print -r -- ran >>${(q)tool_marker}; print -rn -- output") \
   "$hook_dir/post-call_1" >/dev/null || fail 'post hook did not receive the denial outcome'
 assert_equal call_2 "$(<$hook_dir/later)" 'deny reached the later hook'
 assert_equal ran "$(<$tool_marker)" 'pre-tool denial did not preserve the sibling call'
@@ -195,7 +195,7 @@ jq -eRn '
   ($events | map(select(.type == "tool_result"))[1] |
     .user_text == "**Shell** " + $command + "\noutput\nexit 0" and
     .model_content[0].text == "output\nexit 0")
-' --arg command "print -r -- ran >>${(q)tool_marker}; print -rn -- output" \
+' --rawfile command <(print -rn -- "print -r -- ran >>${(q)tool_marker}; print -rn -- output") \
   <"$stream" >/dev/null || fail 'tool lifecycle ordering or rendering was wrong'
 assert_canonical_session "$session"
 
@@ -264,7 +264,7 @@ for gate in no-sandbox unsupported no-reason long-reason reason-only blank-unreq
   sf_test_session "$session"
   gate_status=0
   SF_TEST_PROVIDER_TOOL_CALL=1 \
-    SF_TEST_PROVIDER_TOOL_EXTRA="$(jq -cn --arg reason "$reason" --argjson flag "$flag" '{request_sandbox_access:{unrestricted:$flag,reason:$reason}}')" \
+    SF_TEST_PROVIDER_TOOL_EXTRA="$(jq -cn --rawfile reason <(print -rn -- "$reason") --argjson flag "$flag" '{request_sandbox_access:{unrestricted:$flag,reason:$reason}}')" \
     SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- unreviewed' \
     sf_test_run permission "$session" >"$stream" 2>"$tmp/gate.err" || gate_status=$?
   [[ ! -e $permission_input ]] || fail "permission hook ran for $gate"
@@ -322,7 +322,7 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_BYPASS=true \
   SF_TEST_PROVIDER_TOOL_COMMAND="print -r -- ran >${(q)tool_marker}" \
   sf_test_run permission "$session" >"$stream" || fail 'permission hook deny failed'
 [[ ! -e $tool_marker ]] || fail 'denied unrestricted access executed the tool'
-jq -eRn --arg command "print -r -- ran >${(q)tool_marker}" '
+jq -eRn --rawfile command <(print -rn -- "print -r -- ran >${(q)tool_marker}") '
   [inputs | fromjson] as $events |
   ([$events[] | select(.type == "_execution_start") | .sandbox_access] == ["requested"]) and
   ($events | map(select(.type == "hook_result"))[0] ==

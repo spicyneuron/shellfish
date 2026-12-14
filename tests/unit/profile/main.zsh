@@ -496,7 +496,7 @@ for tool_name in alpha beta gamma delta epsilon; do
   mkdir -p "$tools/$tool_name"
   print -r -- '#!/bin/sh' >"$tools/$tool_name/run"
   chmod +x "$tools/$tool_name/run"
-  jq -n --arg description "$tool_name tool" \
+  jq -n --rawfile description <(print -rn -- "$tool_name tool") \
     '{description:$description,input_schema:{type:"object"}}' \
     >"$tools/$tool_name/manifest.json"
 done

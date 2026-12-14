@@ -183,16 +183,16 @@ sf_test_session() {
   local session=$1 cwd created header
   cwd=$(pwd -P)
   created=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-  header=$(jq -cn --arg cwd "$cwd" --arg created "$created" \
-    --argjson profile "$SF_TEST_PROFILE" --argjson model "$SF_TEST_MODEL" \
-    '{type:"session",format_version:1,cwd:$cwd,created:$created,profile:$profile,model:$model}')
+  header=$(print -rn -- "$SF_TEST_PROFILE" | jq -c --arg cwd "$cwd" --arg created "$created" \
+    --argjson model "$SF_TEST_MODEL" \
+    '{type:"session",format_version:1,cwd:$cwd,created:$created,profile:.,model:$model}')
   (umask 077; print -r -- "$header" >"$session")
 }
 
 sf_test_run() {
   local prompt=$1 session=$2 reply=${3-}
   {
-    jq -cn --arg text "$prompt" '{type:"user",content:[{type:"text",text:$text}]}'
+    print -rn -- "$prompt" | jq -cRs '{type:"user",content:[{type:"text",text:.}]}'
     [[ -z $reply ]] || print -r -- "$reply"
   } | "$ROOT/bin/shellfish" run --jsonl --session "$session"
 }

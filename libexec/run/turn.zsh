@@ -84,7 +84,7 @@ sf_run_settle() {
     settle($log; $share; $home; $tools; $max_capture; $active; [inputs];
       $reason; $message)
   ' --rawfile log "$session" --argjson active "${${SF_COMPONENT[values]:+true}:-false}" \
-    --arg reason "$reason" --arg message "$message" ||
+    --rawfile reason <(print -rn -- "$reason") --rawfile message <(print -rn -- "$message") ||
     { sf_fail 'cannot settle the turn'; return; }
   for record in "${reply[@]}"; do
     sf_run_append "$session" "$record" || return
