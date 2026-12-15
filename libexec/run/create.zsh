@@ -48,10 +48,13 @@ sf_run_create() {
     }
     config=$REPLY
   fi
-  local provider window_command
-  provider=$(jq -r .model.provider <<<"$config") || return 1
-  window_command=$provider/context_window
-  if [[ -z $source_session && -x $window_command && $(jq -r .model.context_window <<<"$config") == null ]]; then
+  cwd=$(pwd -P) || { sf_die 'cannot prepare session header'; return 1; }
+  local window_command request
+  window_command=$(jq -r '.model.provider + "/context_window"' <<<"$config") || return 1
+  if [[ -z $source_session && -x $window_command ]] &&
+      jq -e '.model | has("context_window") | not' <<<"$config" >/dev/null; then
+    request=$(sf_jq -c 'include "lib/provider"; provider_envelope(.model)' <<<"$config") || return 1
+    SF_PROVIDER_PLAN=( request "$request" cwd "$cwd" )
     sf_provider_context_window "$window_command" "$SF_RUN[max_capture]" || return $?
     window=$REPLY
     if [[ $window != null ]]; then
@@ -63,7 +66,7 @@ sf_run_create() {
   sf_run_components "$SF_RUN[profile]" || { sf_die "$SF_ERROR"; return 1; }
   sf_session_select_path "$requested_out" || { sf_die "$SF_ERROR"; return 1; }
   session=$REPLY
-  cwd=$(pwd -P) && created=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || {
+  created=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || {
     sf_die 'cannot prepare session header'
     return 1
   }

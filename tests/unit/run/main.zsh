@@ -243,12 +243,13 @@ cp "$ROOT/tests/fixtures/provider/manifest.json" "$context_provider/manifest.jso
 cp "$ROOT/tests/fixtures/provider/run" "$context_provider/run"
 cat >"$context_provider/context_window" <<'ZSH'
 #!/usr/bin/env zsh
-cat >/dev/null
+pwd -P >"${0:h}/probe-cwd"
+jq -e '.request.model == "test-model" and .endpoint == "https://example.invalid/context"' >/dev/null || exit 9
 [[ $CONTEXT_SETTING == context-env ]] || exit 8
 print -r -- '{"context_window":4321}'
 ZSH
 chmod +x "$context_provider/context_window"
-sf_test_model context "{\"provider\": \"$context_provider\"}"
+sf_test_model context "{\"provider\": \"$context_provider\", \"endpoint\": \"https://example.invalid/context\"}"
 sf_test_profile context '{"system": ["source.md"]}'
 print -r -- CONTEXT_SETTING=context-env >"$SF_TEST_CONFIG/.env"
 print -r -- '{"type":"user","content":[{"type":"text","text":"context"}]}' |
@@ -264,6 +265,17 @@ jq -eRn '
 head -n 1 "$context_session" | jq -e \
   '.model.context_window == 4321' >/dev/null ||
   fail 'context discovery did not freeze the updated model'
+assert_equal "$(pwd -P)" "$(<"$context_provider/probe-cwd")" 'context discovery ran in the wrong cwd'
+rm "$context_provider/probe-cwd"
+for window in null 1234; do
+  context_session="$tmp/context-$window.jsonl"
+  zsh -f "$entry" run --session-create -p context -m default -m context \
+    -m "{\"context_window\":$window}" --session-out "$context_session" ||
+    fail "session creation with context_window=$window failed"
+  [[ ! -e "$context_provider/probe-cwd" ]] || fail "context_window=$window did not skip discovery"
+  jq -e --argjson window "$window" '.model | has("context_window") and .context_window == $window' \
+    "$context_session" >/dev/null || fail "session did not freeze context_window=$window"
+done
 cat >"$context_provider/context_window" <<'ZSH'
 #!/usr/bin/env zsh
 cat >/dev/null
