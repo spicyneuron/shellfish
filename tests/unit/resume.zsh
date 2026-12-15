@@ -129,6 +129,10 @@ touch -t 202609040200 "$directory/second.jsonl"
 make_discovery_header /other/path ignored >"$directory/other.jsonl"
 touch -t 202609040300 "$directory/other.jsonl"
 print -r -- '{"not":"a session header"}' >"$directory/corrupt.jsonl"
+print -r -- '[]' >"$directory/bad-root.jsonl"
+make_discovery_header "$(pwd -P)" bad | jq -c '.parent = "unexpected"' >"$directory/bad-parent.jsonl"
+make_discovery_header "$(pwd -P)" bad | jq -c --arg parent "$directory/second.jsonl" '
+  .model = [] | .parent = {path:$parent,line:1}' >"$directory/bad-model.jsonl"
 make_discovery_header "$(pwd -P)" hidden >"$directory/.internal.jsonl"
 
 sf_resume_find 0

@@ -46,13 +46,15 @@ sf_resume_find() {
       sf_jq -jRn --arg cwd "$cwd" --arg home "${HOME:A}" \
         --argjson limit "$limit" --args '
         include "lib/profile";
-        [inputs | fromjson? // null] as $headers |
+        [inputs | (try (fromjson | select(
+          type == "object" and .type == "session" and .format_version == 1 and
+          (.parent == null or (.parent.path | type == "string")) and
+          (.model.request.model | type == "string")
+        ))) // null] as $headers |
         [$headers[].parent.path | strings] as $superseded |
         [$ARGS.positional | to_entries[] |
           select($headers[.key] |
-            type == "object" and .type == "session" and .format_version == 1 and
-            (try (.cwd | expand_path(""; $home)) catch null) == $cwd and
-            (.model.request.model | type == "string")) |
+            . != null and (try (.cwd | expand_path(""; $home)) catch null) == $cwd) |
           .value | select(IN($superseded[]) | not)] |
         (if $limit > 0 then .[0:$limit] else . end) |
         (.[] | ., "\u0000"), "ok", "\u0000"
