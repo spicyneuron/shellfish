@@ -23,7 +23,7 @@ sf_compact_split() {
          [.model_content[]? | .text // empty]
        else [] end) | map(utf8bytelength) | add // 0;
     [to_entries[] | select(.value.type == "user") | .key] as $users |
-    ($users | map(turn_start(.))) as $turns |
+    ($users | map([turn_start(.), . - ($records[.].submission_records // 0)] | min)) as $turns |
     select(($turns | length) > 0 and any(.[]; .type == "assistant")) |
     [range($turns | length) as $index |
       # Startup context and the first user message are outside the tail budget.

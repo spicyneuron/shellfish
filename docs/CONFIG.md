@@ -82,7 +82,8 @@ Clipboard images use `wl-paste` or `xclip` on Linux and shrink to at most 2000 p
 
 Record N is line N of the current JSONL file. The header is line 1, and records that chat does not show still count. Numbers in a derived file refer to that file, not to its source.
 
-Use `/copy N` to copy record N. `/fork N` opens a new session containing everything through N. `/rewind N` opens a new session ending just before user record N and restores that record's text as an editable draft. Without a number, `/copy` copies the latest text, `/fork` keeps the current history, and `/rewind` restores the last prompt. None changes the source file.
+Use `/copy N` to copy record N. `/fork N` opens a new session containing everything through N. `/rewind N` opens a new session ending before the selected prompt was submitted and restores the prompt's text as an editable draft. Without a number, `/copy` copies the latest text, `/fork` keeps the current history, and `/rewind` restores the last prompt. None changes the source file.
+If submitting the prompt triggered auto-compaction, `/rewind` keeps the compacted history.
 
 ## Rendering
 

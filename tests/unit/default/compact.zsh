@@ -12,7 +12,7 @@ cat >"${0:h}/request"
 print -r -- '{"type":"assistant","stop":"end","content":[{"type":"text","text":"Preserve E42."}]}'
 ZSH
 SF_TEST_MODEL=$(jq -c --arg provider "$provider" '.provider=$provider | .context_window=100' <<<"$SF_TEST_MODEL")
-SF_TEST_PROFILE=$(jq -c '.commands=["@commands/compact","@commands/compact_tools","@commands/fork"] |
+SF_TEST_PROFILE=$(jq -c '.commands=["@commands/compact","@commands/compact_tools","@commands/fork","@commands/rewind"] |
   .hooks=["@hooks/autocompact"]' <<<"$SF_TEST_PROFILE")
 sf_test_session "$session"
 jq -cn '
@@ -65,6 +65,14 @@ jq -es 'map(.type) | index("_session_switch") < index("user")' "$stream" >/dev/n
 assert_canonical_session "$child"
 jq -es '.[-2].content[0].text == "Submit after compaction." and .[-1].stop == "end"' "$child" >/dev/null
 cmp -s "$session" "$tmp/before" || fail 'compaction changed its source'
+
+"$entry" command "$child" rewind >"$stream"
+typeset rewound
+rewound=$(jq -er 'select(.type == "_session_switch" and .draft == "Submit after compaction.") | .path' "$stream")
+jq -es --arg parent "$child" --slurpfile compacted "$child" '
+  .[0].parent == {path:$parent,line:($compacted | length - 2)} and
+  .[1:] == $compacted[1:-2]
+' "$rewound" >/dev/null || fail 'rewind did not keep the compacted prefix'
 
 # Insufficient history produces a notice, not a child.
 sf_test_session "$tmp/empty.jsonl"
