@@ -125,7 +125,7 @@ READ_FILE_PATH=$file_path awk -v start="$offset" -v max="$limit" -v budget="$bud
   {
     if (NR < start || stopped) next
     if (emitted >= max) { reason = "limit"; stopped = 1; next }
-    line = sprintf("%d\t%s", NR, $0); size = length(line) + 1
+    line = sprintf("%d\t", NR) $0; size = length(line) + 1
     if (used + size > budget) {
       if (emitted == 0) { over_line = NR; over_size = length($0); stopped = 1; next }
       reason = "the byte budget"; stopped = 1; next

@@ -18,6 +18,14 @@ assert_equal $'L1-1 of 1\n1\talpha' \
 : >"$tmp/empty.txt"
 assert_equal '(empty)' "$(run_tool read_file '{"file_path":"empty.txt"}')"
 
+typeset long_line=${(l:10000::x:)''}
+printf 'first\n%s\nlast\n' "$long_line" >"$tmp/long.txt"
+output=$(SHELLFISH_MAX_CAPTURE_KB=32 run_tool read_file '{"file_path":"long.txt"}')
+[[ $output == $'L1-3 of 3\n1\tfirst\n2\t'"$long_line"$'\n3\tlast' ]] ||
+  fail 'read_file did not return the full long line'
+assert_equal $'L1-1 of 3, byte-limited\n1\tfirst' \
+  "$(SHELLFISH_MAX_CAPTURE_KB=8 run_tool read_file '{"file_path":"long.txt"}')"
+
 # Images return on fd 3 for the model to view, and other binary files are refused.
 typeset small_png=iVBORw0KGgoAAAANSUhEUgAAAAQAAAACAQMAAABFZu8gAAAAA1BMVEUAgACc+aWRAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC
 typeset wide_png=iVBORw0KGgoAAAANSUhEUgAACcQAAAAKAQMAAACqx11pAAAAA1BMVEUAgACc+aWRAAAAGklEQVR42u3BgQAAAADDoPlTX+EAVQEAAPwGDEQAAWCjMYgAAAAASUVORK5CYII=
