@@ -55,6 +55,13 @@ def canonical_user_message:
     all(.[1:][]; canonical_image)) and
   (.content[0].text | nul_free_string);
 
+# Relative to the prompt, so retained turns keep their boundary after compaction.
+def canonical_user_record:
+  (del(.submission_records) | canonical_user_message) and
+  (if has("submission_records") then
+     .submission_records | type == "number" and floor == . and . > 0
+   else true end);
+
 def sandbox_domain:
   nul_free_string and (test("[[:cntrl:]]") | not) and
   test("^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$");
@@ -189,7 +196,7 @@ def session_state:
         end
       elif ($record | canonical_error) then
         .next = "user" | .calls = [] | .response = null
-      elif ($record | canonical_user_message) then
+      elif ($record | canonical_user_record) then
         if (.calls | length) != 0 then error("user request before tool results settled") else . end |
         .messages += [context_message(.command_context + .context; $record.content[0].text) |
           .content += $record.content[1:]] |

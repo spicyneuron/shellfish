@@ -15,7 +15,7 @@ source "$SF_ROOT/libexec/run/input.zsh"
 
 typeset -gA SF_RUN=(
   answer '' assistant '' jsonl 0 permission_count 0 signal_status 0
-  turn_id 1 hook_id 1 hooks '[]' lifecycles '' tools '[]' write_failed 0
+  turn_id 1 hook_id 1 hooks '[]' lifecycles '' tools '[]' write_failed 0 records_written 0
 )
 
 # The log's next effect and what that effect needs, from one reduction.
@@ -52,6 +52,7 @@ sf_run_append() {
     SF_RUN[write_failed]=1
     return 1
   fi
+  (( ++SF_RUN[records_written] ))
   sf_run_emit "$record" || { sf_fail 'cannot emit session record'; return; }
 }
 
@@ -163,6 +164,7 @@ sf_run_turn() {
       print -r -u2 -- "$SF_ERROR"; return 1
     }
     SF_RUN[turn_id]=$SF_RUN_STEP[turn_id]
+    SF_RUN[records_written]=0
     sf_run_recover "$session" || { print -r -u2 -- "$SF_ERROR"; return 1; }
     begun=1
     [[ -d $SF_RUN[cwd] && -x $SF_RUN[cwd] ]] ||
@@ -181,10 +183,19 @@ sf_run_turn() {
     if [[ -z $failure ]]; then
       case $hook_result[action] in
         switch)
-          sf_run_switch "$hook_result[path]" && sf_run_recover "$session" || failure=$SF_ERROR
+          if sf_run_switch "$hook_result[path]"; then
+            SF_RUN[records_written]=0
+            sf_run_recover "$session" || failure=$SF_ERROR
+          else
+            failure=$SF_ERROR
+          fi
           ;;
         deny) return 0 ;;
       esac
+    fi
+    if [[ -z $failure ]] && (( SF_RUN[records_written] )); then
+      user_record=$(jq -c --argjson count "$SF_RUN[records_written]" '.submission_records = $count' \
+        <<<"$user_record") || failure='cannot record submission boundary'
     fi
     if [[ -z $failure ]]; then
       sf_run_append "$session" "$user_record" || failure=$SF_ERROR

@@ -53,7 +53,7 @@ if ! jq -ce -s --argjson split "$split" --rawfile summary <(print -rn -- "$summa
     ($records[$split.start:$split.cut][] | select(.type == "state_update")),
     (if $saved == null then
       {type:"state_update",name:"compact/first_user",value:$first} else empty end),
-    ($first_user | .content[0].text = $context),
+    ($first_user | del(.submission_records) | .content[0].text = $context),
     {type:"assistant",stop:"end",content:[]},
     $records[$split.cut:][] | if .type == "assistant" then del(.usage) else . end
   ' "$SHELLFISH_COMMAND_STATE/source" >"$transcript"; then

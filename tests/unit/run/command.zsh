@@ -134,20 +134,54 @@ fi
 [[ ! -s $tmp/state-output ]] || fail 'failed command emitted state'
 assert_equal 1 "$(wc -l <"$session" | tr -d ' ')"
 
-# Rewind drops the submission context of the prompt it restores.
-typeset context="$tmp/context"
+# Rewind drops prompt context even when a later hook wrote only state.
+typeset context="$tmp/context" state="$tmp/hook-state" request="$tmp/rewind-request"
 sf_test_hook "$context" '{"on":"user_prompt_submit"}' <<'ZSH'
 #!/usr/bin/env zsh
-print -r -- 'submitted'
+print -r -- "Context for: $(cat)"
 ZSH
-SF_TEST_PROFILE=$(jq -c --arg hook "$context" '.commands=["@commands/rewind"] | .hooks=[$hook]' <<<"$SF_TEST_PROFILE")
+sf_test_hook "$state" '{"on":"user_prompt_submit"}' <<'ZSH'
+#!/usr/bin/env zsh
+print -r -u3 -- '{"state_update":[{"name":"test/submission","value":true}]}'
+ZSH
+SF_TEST_PROFILE=$(jq -c --arg context "$context" --arg state "$state" '
+  .commands=["@commands/rewind","@commands/sandbox"] | .hooks=[$context,$state]
+' <<<"$SF_TEST_PROFILE")
 session="$tmp/context.jsonl"
 sf_test_session "$session"
 sf_test_run 'First' "$session" >/dev/null
-sf_test_run 'Second' "$session" >/dev/null
+sf_test_run 'Discarded' "$session" >/dev/null
 typeset second
 second=$(jq -s '[to_entries[] | select(.value.type == "user") | .key + 1] | last' "$session")
 child=$("$entry" command "$session" rewind "$second" | jq -er .path)
-assert_equal 1 "$(jq -s '[.[] | select(.type == "hook_result")] | length' "$child")"
-jq -se '.[-1].type == "assistant"' "$child" >/dev/null || fail 'rewind kept the restored prompt context'
+SF_TEST_PROVIDER_REQUEST="$request" sf_test_run 'Edited' "$child" >/dev/null
+jq -e '
+  [.messages[] | select(.type == "user") | .content[0].text] as $texts |
+  ($texts[0] | contains("Context for: First")) and
+  ($texts[-1] | contains("Context for: Edited") and (contains("Discarded") | not))
+' "$request" >/dev/null || fail 'provider received stale submission context after rewind'
+
+# Rewind drops the Git identity update so resubmitting reports the branch change again.
+typeset repo="$tmp/repo"
+git init -q -b main "$repo"
+SF_TEST_PROFILE=$(jq -c '.hooks=["@hooks/git/identity"]' <<<"$SF_TEST_PROFILE")
+session="$tmp/git-rewind.jsonl"
+(cd "$repo" && sf_test_session "$session")
+print -r -- '{"type":"state_update","name":"git/identity","value":"branch:main"}' >>"$session"
+sf_test_run 'First' "$session" >/dev/null
+"$entry" command "$session" sandbox shell +read "$repo" >/dev/null
+tail -n +2 "$session" >"$tmp/pre-submit"
+git -C "$repo" symbolic-ref HEAD refs/heads/feature
+SF_TEST_PROVIDER_REQUEST="$request" sf_test_run 'Second' "$session" >/dev/null
+jq -e 'last(.messages[] | select(.type == "user")).content[0].text |
+  contains("Git branch changed from main to feature.")
+' "$request" >/dev/null || fail 'fixture did not report the initial branch change'
+"$entry" command "$session" rewind >"$tmp/rewind"
+child=$(jq -er .path "$tmp/rewind")
+tail -n +2 "$child" | cmp -s "$tmp/pre-submit" - || fail 'rewind did not restore the pre-submit prefix'
+SF_TEST_PROVIDER_REQUEST="$request" sf_test_run "$(jq -er .draft "$tmp/rewind")" "$child" >/dev/null
+jq -e 'last(.messages[] | select(.type == "user")).content[0].text |
+  contains("Git branch changed from main to feature.") and
+  contains("The user added a session sandbox read grant")
+' "$request" >/dev/null || fail 'resubmission lost the branch change or intervening /sandbox context'
 print -r -- ok
