@@ -91,13 +91,13 @@ sf_run_hook_complete() {
   fi
 }
 
-# Run each hook with the lifecycle's original input and arguments. A successful
-# action ends the list; no action leaves reply empty.
+# Run hooks with the original input and arguments. A submission switch moves
+# the remaining hooks to the derived session. Other actions end the list.
 sf_run_hooks() {
   setopt local_options no_err_exit
   local -a watch=()
   if [[ $1 == --poll ]]; then watch=( "$1" "$2" ); shift 2; fi
-  local session=$1 lifecycle=$2 input_text=$3 turn_state=$4
+  local hook_session=$1 lifecycle=$2 input_text=$3 turn_state=$4
   shift 4
   local command input config_dir directory error='' control action='' reason='' switch_path=''
   local draft
@@ -105,14 +105,14 @@ sf_run_hooks() {
   local -A SF_COMPONENT=()
   integer i max_capture model_feedback=0 max_content=$SF_RUN[max_content] content_bytes=0
 
-  reply=( action '' reason '' path '' )
+  reply=( action '' reason '' )
   [[ " $SF_RUN[lifecycles] " == *" $lifecycle "* ]] || return 0
   sf_run_hook_project "$lifecycle" "$input_text" || {
     sf_fail "cannot inspect $lifecycle hooks"
     return
   }
   plan=( "${reply[@]}" )
-  (( ${#plan} > 1 )) || { reply=( action '' reason '' path '' ); return 0; }
+  (( ${#plan} > 1 )) || { reply=( action '' reason '' ); return 0; }
   sf_environment_load || return
   config_dir=$REPLY
   sf_scratch hook-input || { sf_fail "cannot prepare $lifecycle hook input"; return; }
@@ -120,7 +120,6 @@ sf_run_hooks() {
   # Core values follow configured values so that they win.
   environment=(
     "${SF_ENVIRONMENT_VALUES[@]}"
-    "SHELLFISH_SESSION=$session"
     "SHELLFISH_SHARED_CONFIG=$SF_RUN[shared_config]"
     "SHELLFISH_MODEL=$plan[1]"
     "SHELLFISH_EXECUTABLE=$SF_ENTRY"
@@ -150,14 +149,14 @@ sf_run_hooks() {
       sf_scratch -d hook || { error='cannot prepare hook capture'; break; }
       directory=$REPLY
       control='{}'
-      sf_run_component_begin "$session" "$plan[i+3]"
+      sf_run_component_begin "$hook_session" "$plan[i+3]"
       # The preceding hook only advanced the ID if it wrote a result.
       if [[ -n $draft ]] && ! sf_run_emit "{\"id\":\"$SF_RUN[hook_id]\",${draft#\{}"; then
         error='cannot emit hook draft'
       elif ! sf_run_component_execute "${watch[@]}" "$directory" "${SF_RUN[cwd]:A}" "$input" "$max_capture" \
           "$max_content" sf_run_hook_line /usr/bin/env "${environment[@]}" "SHELLFISH_MAX_CAPTURE_KB=$(( max_capture / 1024 ))" \
           "SHELLFISH_MAX_CONTENT_KB=$(( max_content / 1024 ))" \
-          "SHELLFISH_CONFIG=$plan[i+4]" \
+          "SHELLFISH_CONFIG=$plan[i+4]" "SHELLFISH_SESSION=$hook_session" \
           "$command/run" "$@"; then
         error=$SF_ERROR
       else
@@ -179,6 +178,12 @@ sf_run_hooks() {
         esac
       fi
       zf_rm -rf -- "$directory"
+      if [[ -z $error && $action == switch ]]; then
+        SF_COMPONENT=()
+        sf_run_switch "$switch_path" || { error=$SF_ERROR; break; }
+        hook_session=$session
+        action=''
+      fi
       [[ -z $error && -z $action ]] || break
     done
   fi
@@ -188,5 +193,5 @@ sf_run_hooks() {
     error='stop hook denied without model feedback'
   fi
   [[ -z $error ]] || { sf_fail "$error"; return; }
-  reply=( action "$action" reason "$reason" path "$switch_path" )
+  reply=( action "$action" reason "$reason" )
 }

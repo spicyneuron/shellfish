@@ -21,8 +21,7 @@ sf_run_derive() {
   REPLY=$child
 }
 
-# Change the turn's owner while holding both locks. The new file may contain
-# pending work that belongs to this turn, not to recovery.
+# Change the enclosing turn's session while holding both locks.
 sf_run_switch() {
   local child=$1 old_lock=$SF_RUN_LOCK_FD
   [[ $child != "$session" && -f $child && ! -L $child &&
@@ -38,5 +37,7 @@ sf_run_switch() {
   fi
   zsystem flock -u "$old_lock"
   session=$child
-  sf_run_emit "$(jq -cn --arg path "$child" '{type:"_session_switch",path:$path}')"
+  sf_run_emit "$(jq -cn --arg path "$child" '{type:"_session_switch",path:$path}')" || return
+  SF_RUN[records_written]=0
+  sf_run_recover "$session"
 }

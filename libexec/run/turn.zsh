@@ -176,22 +176,10 @@ sf_run_turn() {
     if [[ -z $failure ]]; then
       if sf_run_hooks "$session" user_prompt_submit "$prompt" "$turn_state"; then
         hook_result=( "${reply[@]}" )
+        [[ $hook_result[action] != deny ]] || return 0
       else
         failure=$SF_ERROR
       fi
-    fi
-    if [[ -z $failure ]]; then
-      case $hook_result[action] in
-        switch)
-          if sf_run_switch "$hook_result[path]"; then
-            SF_RUN[records_written]=0
-            sf_run_recover "$session" || failure=$SF_ERROR
-          else
-            failure=$SF_ERROR
-          fi
-          ;;
-        deny) return 0 ;;
-      esac
     fi
     if [[ -z $failure ]] && (( SF_RUN[records_written] )); then
       user_record=$(jq -c --argjson count "$SF_RUN[records_written]" '.submission_records = $count' \
