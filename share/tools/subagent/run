@@ -12,10 +12,30 @@ fail() { print -r -- "subagent: $1"; exit ${2:-1}; }
 # Succeeds while a process holds the session's turn lock.
 running() {
   local fd
-  [[ -f $1.lock ]] || return 1
+  [[ -f $1.lock && ! -L $1.lock ]] || return 1
   zsystem flock -t 0 -f fd "$1.lock" 2>/dev/null || return 0
   zsystem flock -u "$fd"
   return 1
+}
+
+# The ID names the root transcript. Follow the newest derived session at each step.
+find_turn() {
+  local current=$1 busy=false file header
+  while true; do
+    # Check the old lock before looking for a handoff. The new lock is acquired
+    # before the old one is released.
+    running "$current" && busy=true
+    for file in $parent_dir/*.jsonl(N.om); do
+      [[ -r $file && -f $file.lock && ! -L $file.lock ]] || continue
+      IFS= read -r header <"$file" &&
+        jq -e --arg path "$current" '.type == "session" and .parent.path == $path' \
+          <<<"$header" >/dev/null 2>&1 || continue
+      current=$file
+      continue 2
+    done
+    break
+  done
+  reply=( "$current" "$busy" )
 }
 
 # Read the latest turn's outcome, then apply the caller's output shape.
@@ -124,10 +144,11 @@ if [[ $operation == inspect || $operation == continue ]]; then
     '[.[] | select(.type == "state_update" and .name == $name) | .value] | last == true' \
     "$SHELLFISH_SESSION" >/dev/null || fail 'unknown agent_id' 2
   [[ -f $child && ! -L $child ]] || fail 'subagent session is unavailable'
+  find_turn "$child"
+  child=$reply[1]
+  working=$reply[2]
   [[ -f $child.lock && ! -L $child.lock && -w $child.lock ]] ||
     fail 'subagent session lock is unavailable'
-  working=false
-  running "$child" && working=true
   output=$(read_outcome '
     . + {working:$working,settled:(.settled and ($working | not))}
   ' --argjson working "$working") || fail 'cannot inspect subagent session'
@@ -147,7 +168,8 @@ owned=$(jq -r -s '
   select(.value == true) | .key | ltrimstr("subagents/")
 ' "$SHELLFISH_SESSION") || fail 'cannot read parent state'
 for id in ${(f)owned}; do
-  running "$parent_dir/.subagent-$id.jsonl" && (( ++count ))
+  find_turn "$parent_dir/.subagent-$id.jsonl"
+  [[ $reply[2] == true ]] && (( ++count ))
 done
 (( count < limit )) || fail "active subagent limit reached ($limit)"
 
@@ -216,6 +238,8 @@ fi
 
 "$SHELLFISH_EXECUTABLE" run --session "$child" -- "$task" >/dev/null 2>&1
 result=$?
+find_turn "$child"
+child=$reply[1]
 output=$(read_outcome '{agent_id,exit_code:$exit_code,answer}' \
   --argjson exit_code "$result") || fail 'cannot read subagent result'
 print -r -- "$output"
