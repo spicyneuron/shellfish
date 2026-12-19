@@ -109,7 +109,7 @@ A hook manifest declares its lifecycle with `on`, such as `{"on":"stop"}`. An op
 
 `NAME` and `ID` are the tool name and call ID. A tool request contains `turn_id`, `tool_name`, `tool_use_id`, and `tool_input`, the input the tool receives. A permission request adds `sandbox_access` with the agent's `reason` and either `unrestricted: true` or the `read`, `write`, and `domains` it needs beyond existing grants, with paths resolved. A tool response adds `tool_response` with `stdout`, `stderr`, and `exit_code`. `REQUEST_COUNT` is the number of provider requests made in the turn.
 
-Hooks run in profile order. Without an action, the next hook runs. A successful action ends the list. Hook output settles on exit 0, and a nonzero exit fails the operation, except that permission review failures defer to the user. Context reaches the model grouped by lifecycle and script name.
+Hooks run in profile order. Without an action, the next hook runs. A successful action ends the list except for a submission switch, which continues with the remaining hooks on the derived session. Earlier hooks are not rerun. Hook output settles on exit 0, and a nonzero exit fails the operation, except that permission review failures defer to the user. Context reaches the model grouped by lifecycle and script name.
 
 Hook attachments follow the same lifecycle placement as text context and persist in the transcript. Invalid or oversized content fails the hook without storing its output.
 
