@@ -120,7 +120,7 @@ probe_bytes=$(head -c 8000 -- "$file_path" | wc -c)
 text_bytes=$(head -c 8000 -- "$file_path" | tr -d '\0' | wc -c)
 ((probe_bytes == text_bytes)) || { printf 'read_file: %s appears to be binary\n' "$file_path"; exit 2; }
 
-READ_FILE_PATH=$file_path awk -v start="$offset" -v max="$limit" -v budget="$budget" '
+LC_ALL=C READ_FILE_PATH=$file_path awk -v start="$offset" -v max="$limit" -v budget="$budget" '
   BEGIN { path = ENVIRON["READ_FILE_PATH"] }
   {
     if (NR < start || stopped) next
