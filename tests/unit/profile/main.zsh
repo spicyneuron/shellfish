@@ -102,6 +102,26 @@ jq -e --arg kit "${kit:A}" --arg provider "${tmp:A}/tests-provider" '
   jq -e '.model.request.model == "kit"' <<<"$REPLY" >/dev/null
 ) || fail 'flag-relative references did not resolve from the working directory'
 
+# Config options layer over the profile, keeping each path relative to its source.
+(
+  cd "$kit"
+  sf_profile_resolve_args --config '{
+    "shell":{"sandbox":{"access":{"write":["./out"]}}},
+    "settings":{"nested":{"keep":true,"items":[1]}}
+  }' -p ./profiles/kit.jsonc -m ./models/kit.jsonc \
+    --config '{"settings":{"nested":{"items":[],"added":true}}}'
+  jq -e --arg kit "${kit:A}" '.profile.config == {
+    shell:{sandbox:{access:{read:[$kit + "/profiles/data", $kit + "/system"], write:[$kit + "/out"]}}},
+    settings:{nested:{keep:true,items:[],added:true}}
+  }' <<<"$REPLY" >/dev/null
+) || fail 'config options did not merge in order or preserve sandbox path origins'
+for value in '' '{broken' '{} {}' '[]' 'null' 'work'; do
+  if sf_profile_resolve_args -p work -m fixture --config "$value"; then
+    fail "invalid config option was accepted: $value"
+  fi
+  assert_equal '--config requires a JSON object' "$SF_ERROR"
+done
+
 # Sandbox settings live in the profile, system files freeze into one text,
 # and a frozen profile and model resolve to themselves.
 sf_test_profile inline '{"tools":["shell"], "system": [{"text": "hello"}, "prompt.md"],

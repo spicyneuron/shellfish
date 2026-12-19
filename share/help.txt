@@ -23,6 +23,7 @@ New sessions:
   --session-out PATH     Create the new session at PATH, which must not exist
   -p, --profile REF|JSON  Select a profile by name, path, or object
   -m, --model REF|JSON    Select a model file or object; repeats merge
+  --config JSON           Merge an object over profile config; repeats merge
   --sandbox REF           Select a sandbox component
   --system REF|JSON       Append a system file or {"text": "..."}
   -t, --tool REF          Append a tool

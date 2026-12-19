@@ -164,8 +164,9 @@ printf '%s' "$SHELLFISH_CONFIG"
 SH
 sf_test_profile joined '{"system":["first.md","z-first","a-second","z-first"],
   "hooks":["group/report"],"commands":["report"],
-  "config":{"group/report":{"settings":{"list":[]}},"report":{"value":"profile"}}}'
-zsh -f "$entry" run --session-create --session-out "$joined" -p joined --command fork >/dev/null ||
+  "config":{"group/report":{"settings":{"list":["profile"]}},"report":{"value":"profile"}}}'
+zsh -f "$entry" run --session-create --session-out "$joined" -p joined --command fork \
+  --config '{"group/report":{"settings":{"list":[]}},"report":{"value":"cli"}}' >/dev/null ||
   fail 'multi-component create failed'
 typeset expected=$'first prompt\n\ngenerated first\n\ngenerated second'
 jq -e --rawfile text <(print -rn -- "$expected") '.profile.system == [{text:$text}]' "$joined" >/dev/null ||
@@ -181,7 +182,7 @@ for generation in 1 2; do
     (.model_content[0].text | contains("{\"settings\":{\"keep\":true,\"list\":[]}}")))' "$forked" >/dev/null ||
     fail 'hook did not receive frozen overrides merged with manifest defaults'
   "$entry" command "$forked" report | jq -e '.type == "command_context" and
-    .model_content[0].text == "{\"value\":\"profile\"}"' >/dev/null ||
+    .model_content[0].text == "{\"value\":\"cli\"}"' >/dev/null ||
     fail 'command did not receive its own frozen config'
   "$entry" command "$forked" fork >"$actions" || fail 'could not fork the session'
   forked=$(jq -er 'select(.type == "_session_switch") | .path' "$actions") ||

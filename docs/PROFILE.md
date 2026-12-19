@@ -33,7 +33,7 @@ shellfish -p '{"tools": ["read_file"], "system": [{"text": "Review without editi
 | `tools` | Tools exposed to the model | `-t, --tool REF` |
 | `commands` | Commands the user runs as `/NAME` instead of submitting a prompt | `--command REF` |
 | `hooks` | Hooks run in listed order within their declared lifecycle | `--hook REF` |
-| `config` | Component overrides and shared settings | Supplied in the profile |
+| `config` | Component overrides and shared settings | `--config JSON` |
 
 Profiles do not inherit from each other, since a profile is short enough to copy. Only named components are active, and unused files are inert.
 
@@ -50,6 +50,12 @@ Shellfish reads ordinary prompt files as text. When creating a fresh session, it
 The session header stores the combined text. Resuming or forking a session does not read the files or run them again. Editing a profile or its prompt files affects fresh sessions only.
 
 Keep credentials out of `config`. Each component declares defaults in its manifest. To override them, put settings under the component's directory name, such as `config.read_file` or `config.fence`. For hooks under `hooks/`, use the full name below that directory, such as `config["sandbox/approver"]`. Objects merge recursively. Lists and scalar values replace defaults. Strings that look like paths remain unchanged, except in sandbox access rules.
+
+Use `--config` to merge a JSON object over the selected profile's `config` for a new session. Repeated flags merge left to right, with the same rules for objects, lists, and scalars.
+
+```sh
+shellfish --config '{"read_file":{"image_quality":60}}'
+```
 
 Selected components must have distinct config keys. Shared settings such as `config.skills` stay under their own name. Config overrides freeze with the session, while manifest defaults are read when Shellfish loads components.
 
@@ -84,7 +90,7 @@ Access rules use the same fields in a tool manifest and a profile:
 | `local_bind` | Allow local listening sockets |
 | `local_outbound`, `local_ports` | Allow outbound connections to all local ports, or only the listed TCP ports |
 
-Each supplied field replaces its default. Include `"."` to keep the session directory when setting a path list, or use `[]` to clear a list. Denies take precedence over access grants. Paths need not exist. In a profile, paths starting with `./` or `../` resolve against the profile's directory. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory. For one-off overrides, pass an inline profile with `--profile`.
+Each supplied field replaces its default. Include `"."` to keep the session directory when setting a path list, or use `[]` to clear a list. Denies take precedence over access grants. Paths need not exist. Paths starting with `./` or `../` resolve against the profile file's directory, or the working directory in `--config` and inline profiles. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory.
 
 If the selected sandbox is unavailable or cannot enforce a tool's rules, Shellfish refuses the call instead of running it unsandboxed. Requests for unsupported access are refused without prompting for approval.
 

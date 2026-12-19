@@ -268,10 +268,15 @@ sf_profile_resolve() {
     --arg name "$name" --arg dir "$base" --arg cwd "${PWD:A}" '
     include "lib/fields";
     include "lib/profile";
-    ($extra[0] | config_profile(["options"]; profile_fields + ["model"]) |
+    $extra[0] as $options |
+    ($options | del(.config) | config_profile(["options"]; profile_fields + ["model"]) |
       config_relative("profile"; $cwd)) as $extra |
     config_profile(["profile " + $name]) | config_relative("profile"; $dir) |
     . + ($extra | {sandbox} | select(.sandbox != null) // {}) |
+    reduce $options.config[]? as $config (.;
+      ({config:$config} | config_profile(["options"]; []) |
+        config_relative("profile"; $cwd) | .config) as $override |
+      .config = ((.config // {}) * $override)) |
     reduce profile_fields[] as $field (.;
       .[$field] = reduce (.[$field][], $extra[$field][]) as $item
         ([]; if index([$item]) then . else . + [$item] end)) |
@@ -368,6 +373,10 @@ sf_profile_resolve_args() {
 
   while (( $# )); do
     case $1 in
+      --config)
+        (( $# >= 2 )) || sf_fail '--config requires a JSON object' || return 2
+        items+=( "$1" config "$2" )
+        ;;
       -p|--profile|-m|--model|--system|-t|--tool|--command|--hook|--sandbox)
         [[ -n $2 && ( $2 == '{'* || $2 != *[[:cntrl:]]* ) ]] ||
           sf_fail "$1 requires a reference or JSON object" || return 2
@@ -377,20 +386,22 @@ sf_profile_resolve_args() {
         else
           items+=( "$1" "$fields[$1]" "$2" )
         fi
-        shift 2
         ;;
       *)
         sf_fail "unknown argument: $1"
         return 2
         ;;
     esac
+    shift 2
   done
 
   (( ${#items} )) || { sf_profile_resolve "$name"; return; }
   extra=$(print -rN -- "${items[@]}" | sf_jq -cRs '
     reduce (split("\u0000")[:-1] | range(0; length; 3) as $at | .[$at:$at + 3]) as
       [$flag, $field, $value] ({};
-        (if $field == "sandbox" and ($value | startswith("{") or startswith("[")) then
+        (if $field == "config" then
+          ($value | try fromjson catch null | objects) // error($flag + " requires a JSON object")
+        elif $field == "sandbox" and ($value | startswith("{") or startswith("[")) then
           error($flag + " requires a reference")
         elif $value | startswith("{") then ($value | try fromjson catch null | objects) //
           error($flag + " requires a reference or JSON object")
