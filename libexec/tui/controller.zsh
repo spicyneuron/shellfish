@@ -623,7 +623,11 @@ sf_tui_controller() {
   [[ $SF_TUI_STATE == idle ]] || sf_tui_transport_stop
   print
   case $SF_TUI_ACTION in
-    refresh) exec "$SF_ENTRY" --clear --session "$SF_TUI_SESSION" ;;
+    refresh)
+      local -a refresh_args=()
+      [[ $SHELLFISH_VERBOSE != 1 ]] || refresh_args+=( --verbose )
+      exec "$SF_ENTRY" --clear --session "$SF_TUI_SESSION" "${refresh_args[@]}"
+      ;;
     resume)
       builtin cd -- "$SF_TUI_CWD" && exec "$SF_ENTRY" --resume
       return 1
