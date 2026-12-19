@@ -95,6 +95,7 @@ sf_provider_stream '.error.message?' "$SF_PROVIDER_JQ"'
      else {cached_tokens:.prompt_tokens_details.cached_tokens} end) +
     (if (.completion_tokens_details.reasoning_tokens // null) == null then {}
      else {reasoning_tokens:.completion_tokens_details.reasoning_tokens} end);
+  def reply_text: (.content // "") + (.refusal // "");
   # The complete response: reasoning, then text, then calls in index order. A
   # response cut short by the output limit drops its calls.
   def response_end:
@@ -115,7 +116,7 @@ sf_provider_stream '.error.message?' "$SF_PROVIDER_JQ"'
     if $body.error? != null then error($body.error.message // "API error")
     elif ($body.choices[0]? // null) == null then error("response has no choice")
     else $body.choices[0] as $choice | ($choice.message // {}) as $message |
-      ($message.content // "") as $text |
+      ($message | reply_text) as $text |
       (($message.reasoning_content // $message.reasoning // "") |
         if type=="string" then . else "" end) as $reasoning |
       .text=$text | .reasoning=$reasoning | .finish_reason=$choice.finish_reason |
@@ -151,7 +152,7 @@ sf_provider_stream '.error.message?' "$SF_PROVIDER_JQ"'
              $event.choices[0] as $choice | ($choice.delta // {}) as $delta |
              (($delta.reasoning_content // $delta.reasoning // "") |
                if type=="string" then . else "" end) as $reasoning |
-             ($delta.content // "") as $text |
+             ($delta | reply_text) as $text |
              (if $reasoning=="" then . else .reasoning += $reasoning |
                 .out += [delta("_assistant_reasoning_delta";$reasoning)] end) |
              (if $text=="" then . else .text += $text |

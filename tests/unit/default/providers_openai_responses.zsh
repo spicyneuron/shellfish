@@ -80,6 +80,27 @@ fi
 grep -Fq -- 'HTTP 400: unsupported parameter' "$tmp/error" ||
   fail 'Responses HTTP error detail was lost'
 
+# Stream refusal deltas without repeating the done or completed text.
+cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
+data: {"type":"response.refusal.delta","item_id":"msg_1","output_index":0,"content_index":0,"sequence_number":1,"delta":"I cannot "}
+data: {"type":"response.refusal.delta","item_id":"msg_1","output_index":0,"content_index":0,"sequence_number":2,"delta":"help with that."}
+data: {"type":"response.refusal.done","item_id":"msg_1","output_index":0,"content_index":0,"sequence_number":3,"refusal":"I cannot help with that."}
+data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"refusal","refusal":"I cannot help with that."}]}]}}
+EOF
+OPENAI_API_KEY=test zsh -f "$run" <"$req" >"$res"
+sf_test_provider_response "$res" || fail 'responses emitted an invalid refusal stream'
+jq -e '.stop == "end" and .content == [{type:"text",text:"I cannot help with that."}]' \
+  <<<"$REPLY" >/dev/null || fail 'responses lost or repeated the streamed refusal'
+jq -e -s 'map(select(.type == "_assistant_message_delta") | .text) == ["I cannot ","help with that."]' \
+  "$res" >/dev/null || fail 'responses did not stream refusal deltas exactly once'
+
+# Preserve a refusal carried only by the completed response.
+tail -n 1 "$PROVIDER_TEST_RESPONSE" >"$tmp/completed-refusal"
+PROVIDER_TEST_RESPONSE="$tmp/completed-refusal" OPENAI_API_KEY=test zsh -f "$run" <"$req" >"$res"
+sf_test_provider_response "$res" || fail 'responses emitted an invalid completed refusal'
+jq -e '.stop == "end" and .content == [{type:"text",text:"I cannot help with that."}]' \
+  <<<"$REPLY" >/dev/null || fail 'responses lost the completed refusal'
+
 # Reject empty completions instead of completing an empty assistant.
 print -r -- 'data: {"type":"response.completed","response":{"status":"completed","output":[]}}' >"$PROVIDER_TEST_RESPONSE"
 if OPENAI_API_KEY=test zsh -f "$run" <"$req" >"$res" 2>"$tmp/error"; then
