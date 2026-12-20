@@ -166,6 +166,29 @@ def test_streaming_input_sequences_remain_atomic():
         session.close()
 
 
+def test_refresh_preserves_preview_mode():
+    for verbose in (True, False):
+        session = Session(args=["--verbose"] if verbose else [], env={
+            "SF_TEST_PROVIDER_TOOL_CALL": "1",
+            "SF_TEST_PROVIDER_TOOL_COMMAND": "seq 8101 8108",
+        })
+        try:
+            session.send(b"preview probe\r")
+            session.wait("Tool complete.")
+            before = session.visible()
+            assert "│ 8101" in before, before
+            assert ("│ 8108" in before) == verbose, before
+
+            mark = len(session.output)
+            session.send(b"/refresh\r")
+            session.wait_ready(mark, timeout=5)
+            replay = session.visible(mark)
+            assert "│ 8101" in replay, replay
+            assert ("│ 8108" in replay) == verbose, replay
+        finally:
+            session.close()
+
+
 if __name__ == "__main__":
     run("editor PTY scenarios", [
         test_slash_command_completion,
@@ -173,4 +196,5 @@ if __name__ == "__main__":
         test_zle_multiline_editing,
         test_zle_wrapped_line_navigation,
         test_streaming_input_sequences_remain_atomic,
+        test_refresh_preserves_preview_mode,
     ])
