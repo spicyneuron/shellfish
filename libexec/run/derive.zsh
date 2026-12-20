@@ -38,6 +38,5 @@ sf_run_switch() {
   zsystem flock -u "$old_lock"
   session=$child
   sf_run_emit "$(jq -cn --arg path "$child" '{type:"_session_switch",path:$path}')" || return
-  SF_RUN[records_written]=0
   sf_run_recover "$session"
 }

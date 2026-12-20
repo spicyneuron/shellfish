@@ -60,7 +60,7 @@ for input in image-fail bad-image big-image; do
 done
 new_session deny; sf_test_run deny "$session" >"$stream" || fail 'prompt denial failed'
 jq -e -s 'map(.type) == ["session","hook_result"] and
-  .[1] == {type:"hook_result",lifecycle:"user_prompt_submit",id:"1",action:"deny"}' \
+  .[1] == {type:"hook_result",lifecycle:"user_prompt_submit",id:"1",action:"deny",submission:true}' \
   "$session" >/dev/null || fail 'silent prompt denial was not durable'
 sf_test_run state "$session" >"$stream" || fail 'turn after prompt denial failed'
 assert_canonical_session "$session"
@@ -96,7 +96,7 @@ new_session long-reason; sf_test_run long-reason "$session" >"$stream" 2>"$tmp/l
   fail 'denial with a long reason succeeded'
 [[ $(<"$tmp/long.err") == *'invalid control'* ]] || fail 'long denial reason lost its diagnostic'
 new_session state; sf_test_run state "$session" >"$stream" || fail 'state-only hook failed'
-jq -e -s '.[1] == {type:"state_update",name:"prompt/state",value:2} and
+jq -e -s '.[1] == {type:"state_update",name:"prompt/state",value:2,submission:true} and
   (map(.type) | index("hook_result") == null)' "$session" >/dev/null || fail 'state-only update was not durable'
 # Interrupted work retains state, not an unfinished result.
 typeset marker="$tmp/started"
@@ -107,7 +107,7 @@ integer pid=$! interrupted=0
 sf_test_wait test -e "$marker" || fail 'interrupt hook did not start'
 kill -TERM "$pid"; wait "$pid" || interrupted=$?
 (( interrupted == 143 )) || fail 'interrupted hook returned wrong status'
-jq -e -s '.[1] == {type:"state_update",name:"prompt/started",value:true} and
+jq -e -s '.[1] == {type:"state_update",name:"prompt/started",value:true,submission:true} and
   (map(.type) | index("hook_result") == null)' "$session" >/dev/null ||
   fail 'interruption lost state or settled unfinished output'
 # Stop receives final assistant text and can continue only with model feedback.

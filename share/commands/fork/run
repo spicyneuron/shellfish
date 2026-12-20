@@ -11,7 +11,7 @@ if [[ -n $target && $target != [1-9][0-9]# ]]; then
   exit $?
 fi
 
-jq -ces --argjson target "${target:-0}" --arg name "$name" '
+jq -ces --argjson target "${target:-0}" --arg name "$name" "$(<"$SHELLFISH_SHARE_DIR/lib/submission.jq")"'
   if $name == "fork" then
     (if $target == 0 then length else $target end) as $line |
     select($line <= length) | {fork:$line}
@@ -20,8 +20,6 @@ jq -ces --argjson target "${target:-0}" --arg name "$name" '
        ([to_entries[] | select(.value.type == "user") | .key + 1] | last // 0)
      else $target end) as $line |
     select($line > 1 and .[$line - 1].type == "user") |
-    ($line - 1 - (.[$line - 1].submission_records // 0)) as $cut |
-    select($cut >= 1) |
-    {line:$cut,draft:.[$line - 1].content[0].text}
+    {line:prompt_start($line - 1; false),draft:.[$line - 1].content[0].text}
   end
 ' "$SHELLFISH_COMMAND_STATE/source" >&3 || print -ru2 -- "${(C)name} target does not exist."

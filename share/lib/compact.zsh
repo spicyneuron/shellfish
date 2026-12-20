@@ -7,14 +7,8 @@ sf_compact_fail() {
 
 # {start, cut}: the first user message and the first recent turn.
 sf_compact_split() {
-  jq -ces '
+  jq -ces "$(<"$SHELLFISH_SHARE_DIR/lib/submission.jq")"'
     . as $records |
-    def turn_start($index):
-      if $index > 1 and ($records[$index - 1] |
-          .type == "state_update" or .type == "command_context" or .type == "error" or
-          (.type == "hook_result" and
-            (.lifecycle == "user_prompt_submit" or .lifecycle == "stop")))
-      then turn_start($index - 1) else $index end;
     def text_bytes:
       (if .type == "user" or .type == "assistant" then
          [.content[] | if .type == "tool_call" then (.input | tojson)
@@ -23,7 +17,9 @@ sf_compact_split() {
          [.model_content[]? | .text // empty]
        else [] end) | map(utf8bytelength) | add // 0;
     [to_entries[] | select(.value.type == "user") | .key] as $users |
-    ($users | map([turn_start(.), . - ($records[.].submission_records // 0)] | min)) as $turns |
+    ($users | map(. as $index | $records | prompt_start($index;
+      .type == "state_update" or .type == "command_context" or .type == "error" or
+      (.type == "hook_result" and .lifecycle == "stop")))) as $turns |
     select(($turns | length) > 0 and any(.[]; .type == "assistant")) |
     [range($turns | length) as $index |
       # Startup context and the first user message are outside the tail budget.

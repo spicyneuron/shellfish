@@ -55,13 +55,6 @@ def canonical_user_message:
     all(.[1:][]; canonical_image)) and
   (.content[0].text | nul_free_string);
 
-# Relative to the prompt, so retained turns keep their boundary after compaction.
-def canonical_user_record:
-  (del(.submission_records) | canonical_user_message) and
-  (if has("submission_records") then
-     .submission_records | type == "number" and floor == . and . > 0
-   else true end);
-
 def sandbox_domain:
   nul_free_string and (test("[[:cntrl:]]") | not) and
   test("^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)*[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$");
@@ -172,9 +165,11 @@ def context_message($context; $request):
   if .content == [] then .content = ["" | text_part] else . end;
 
 def session_state:
-  reduce .[] as $record
+  reduce .[] as $raw
     ({next:"user", calls:[], context:[], command_context:[], hooks:{}, messages:[], response:null,
       call_total:0};
+      ($raw | if (.type | IN("state_update", "hook_result", "error")) and .submission == true
+        then del(.submission) else . end) as $record |
       if ($record | canonical_state_update) then .
       elif ($record | canonical_command_context) then
         # A fork can end mid-batch. Recovery results must not consume command context.
@@ -196,7 +191,8 @@ def session_state:
         end
       elif ($record | canonical_error) then
         .next = "user" | .calls = [] | .response = null
-      elif ($record | canonical_user_record) then
+      # Older prompt records remain readable, but the count no longer defines a boundary.
+      elif ($record | del(.submission_records) | canonical_user_message) then
         if (.calls | length) != 0 then error("user request before tool results settled") else . end |
         .messages += [context_message(.command_context + .context; $record.content[0].text) |
           .content += $record.content[1:]] |

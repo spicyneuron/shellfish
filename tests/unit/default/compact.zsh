@@ -26,6 +26,7 @@ jq -cn '
   {type:"assistant",stop:"tool_calls",content:[{type:"tool_call",id:"old",name:"shell",input:{}}]},
   {type:"tool_result",id:"old",exit_code:1,model_content:[{type:"text",text:("E42" + ("x" * 90000))}]},
   {type:"assistant",stop:"end",content:[]},
+  {type:"hook_result",id:"1",lifecycle:"user_prompt_submit",submission:true,user_text:"Recent context."},
   {type:"user",content:[{type:"text",text:"Recent task."}]},
   {type:"assistant",stop:"end",content:[{type:"text",text:"Recent reply."}],
    usage:{input_tokens:80,output_tokens:2}}
@@ -42,8 +43,9 @@ child=$(jq -er 'select(.type == "_session_switch") | .path' "$stream")
 assert_mode 600 "$child"
 assert_canonical_session "$child"
 jq -es --arg parent "$session" '
-  .[0].parent == {path:$parent,line:12} and
+  .[0].parent == {path:$parent,line:13} and
   (first(.[] | select(.type == "user")).content[0].text | contains("Original task.") and contains("Preserve E42.")) and
+  (.[-3] | .user_text == "Recent context." and .submission == true) and
   .[-2].content[0].text == "Recent task." and .[-1].content[0].text == "Recent reply." and
   ([.[] | select(.type == "state_update" and .name == "sandbox/shell")] | last.value.read) == ["/kept"] and
   all(.[]; (has("usage") | not))
@@ -60,31 +62,51 @@ jq -es --slurpfile original "$session" '
     else . end) == ($original[1:] | map(del(.usage)))
 ' "$child" >/dev/null || fail 'tool compaction changed more than old output and usage'
 
-# Automatic compaction switches before Git context and the prompt are written.
-git -C "$repo" symbolic-ref HEAD refs/heads/feature
-sf_test_run 'Submit after compaction.' "$session" >"$stream"
-child=$(jq -er 'select(.type == "_session_switch" and (has("draft") | not)) | .path' "$stream")
-jq -es 'map(.type | select(. == "_session_switch" or (startswith("_") | not))) ==
-  ["_session_switch","state_update","hook_result","user","assistant"]' \
-  "$stream" >/dev/null || fail "unexpected events after compaction: $(<"$stream")"
-assert_canonical_session "$child"
-jq -es '
-  .[-4] == {type:"state_update",name:"git/identity",value:"branch:feature"} and
-  .[-2].content[0].text == "Submit after compaction." and .[-1].stop == "end"
-' "$child" >/dev/null || fail 'compacted session did not record the checkout and prompt'
-jq -e 'last(.messages[] | select(.type == "user")).content |
-  any(.[]; .text | contains("Git branch changed from main to feature."))
-' "$provider/request" >/dev/null || fail 'first request after compaction missed the Git checkout change'
-cmp -s "$session" "$tmp/before" || fail 'compaction changed its source'
+# The same checkout should rewind whether Git identity runs before or after the switch.
+typeset order rewound
+for order in after before; do
+  session="$tmp/$order.jsonl"
+  (cd "$repo" && sf_test_session "$session")
+  tail -n +2 "$tmp/before" >>"$session"
+  cp "$session" "$tmp/pre-submit"
+  git -C "$repo" symbolic-ref HEAD refs/heads/feature
+  sf_test_run 'Trigger compaction.' "$session" >"$stream"
+  child=$(jq -er 'select(.type == "_session_switch" and (has("draft") | not)) | .path' "$stream")
+  jq -es --arg order "$order" '
+    map(.type | select(. == "_session_switch" or (startswith("_") | not))) ==
+    (if $order == "before" then ["state_update","hook_result","_session_switch","user","assistant"]
+     else ["_session_switch","state_update","hook_result","user","assistant"] end)
+  ' "$stream" >/dev/null || fail "unexpected events with Git identity $order compaction: $(<"$stream")"
+  assert_canonical_session "$child"
+  jq -es '
+    .[-4] == {type:"state_update",name:"git/identity",value:"branch:feature",submission:true} and
+    (.[-3] | .type == "hook_result" and .submission == true) and
+    (.[-2] | .content[0].text == "Trigger compaction." and (has("submission") | not)) and
+    (.[-1] | .stop == "end" and (has("submission") | not))
+  ' "$child" >/dev/null || fail 'compacted session lost the checkout or its submission markers'
+  jq -e 'last(.messages[] | select(.type == "user")).content |
+    any(.[]; .text | contains("Git branch changed from main to feature."))
+  ' "$provider/request" >/dev/null || fail 'first request after compaction missed the Git checkout change'
+  if [[ $order == after ]]; then
+    cmp -s "$session" "$tmp/pre-submit" || fail 'compaction changed its source'
+  else
+    jq -es --slurpfile before "$tmp/pre-submit" '.[0:-2] == $before' "$session" >/dev/null ||
+      fail 'compaction rewrote its source'
+  fi
 
-"$entry" command "$child" rewind >"$stream"
-typeset rewound
-rewound=$(jq -er 'select(.type == "_session_switch" and .draft == "Submit after compaction.") | .path' "$stream")
-jq -es --arg parent "$child" --slurpfile compacted "$child" '
-  .[0].parent == {path:$parent,line:($compacted | length - 4)} and
-  .[1:] == $compacted[1:-4] and
-  last(.[] | select(.type == "state_update" and .name == "git/identity")).value == "branch:main"
-' "$rewound" >/dev/null || fail 'rewind did not drop the checkout update and keep the compacted prefix'
+  "$entry" command "$child" rewind >"$stream"
+  rewound=$(jq -er 'select(.type == "_session_switch" and .draft == "Trigger compaction.") | .path' "$stream")
+  jq -es --arg parent "$child" --slurpfile compacted "$child" '
+    .[0].parent == {path:$parent,line:($compacted | length - 4)} and
+    .[1:] == $compacted[1:-4] and
+    last(.[] | select(.type == "state_update" and .name == "git/identity")).value == "branch:main"
+  ' "$rewound" >/dev/null || fail "rewind kept checkout records with Git identity $order compaction"
+  git -C "$repo" symbolic-ref HEAD refs/heads/main
+  sf_test_run 'Trigger compaction.' "$rewound" >/dev/null
+  jq -e 'all(.messages[].content[]?; (.text // "" | contains("Git branch changed") | not))' \
+    "$provider/request" >/dev/null || fail 'resubmission carried stale checkout context'
+  [[ $order == before ]] || SF_TEST_PROFILE=$(jq -c '.hooks |= reverse' <<<"$SF_TEST_PROFILE")
+done
 
 # Insufficient history produces a notice, not a child.
 sf_test_session "$tmp/empty.jsonl"

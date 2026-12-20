@@ -134,7 +134,7 @@ fi
 [[ ! -s $tmp/state-output ]] || fail 'failed command emitted state'
 assert_equal 1 "$(wc -l <"$session" | tr -d ' ')"
 
-# Rewind drops prompt context even when a later hook wrote only state.
+# Rewind drops prompt context and contiguous records from rejected submissions.
 typeset context="$tmp/context" state="$tmp/hook-state" request="$tmp/rewind-request"
 sf_test_hook "$context" '{"on":"user_prompt_submit"}' <<'ZSH'
 #!/usr/bin/env zsh
@@ -143,6 +143,10 @@ ZSH
 sf_test_hook "$state" '{"on":"user_prompt_submit"}' <<'ZSH'
 #!/usr/bin/env zsh
 print -r -u3 -- '{"state_update":[{"name":"test/submission","value":true}]}'
+case $(cat) in
+  Denied) print -r -u3 -- '{"action":"deny"}' ;;
+  Failed) exit 1 ;;
+esac
 ZSH
 SF_TEST_PROFILE=$(jq -c --arg context "$context" --arg state "$state" '
   .commands=["@commands/rewind","@commands/sandbox"] | .hooks=[$context,$state]
@@ -150,16 +154,35 @@ SF_TEST_PROFILE=$(jq -c --arg context "$context" --arg state "$state" '
 session="$tmp/context.jsonl"
 sf_test_session "$session"
 sf_test_run 'First' "$session" >/dev/null
+tail -n +2 "$session" >"$tmp/pre-submit"
+if sf_test_run 'Failed' "$session" >/dev/null 2>"$tmp/failed"; then
+  fail 'fixture did not fail the submission'
+fi
+grep -q 'hook failed with status 1' "$tmp/failed" || fail 'submission failed for an unexpected reason'
+sf_test_run 'Denied' "$session" >/dev/null
 sf_test_run 'Discarded' "$session" >/dev/null
 typeset second
 second=$(jq -s '[to_entries[] | select(.value.type == "user") | .key + 1] | last' "$session")
 child=$("$entry" command "$session" rewind "$second" | jq -er .path)
+tail -n +2 "$child" | cmp -s "$tmp/pre-submit" - || fail 'rewind kept rejected submission records'
 SF_TEST_PROVIDER_REQUEST="$request" sf_test_run 'Edited' "$child" >/dev/null
 jq -e '
   [.messages[] | select(.type == "user") | .content[0].text] as $texts |
   ($texts[0] | contains("Context for: First")) and
   ($texts[-1] | contains("Context for: Edited") and (contains("Discarded") | not))
 ' "$request" >/dev/null || fail 'provider received stale submission context after rewind'
+
+# Old counts are readable but no longer cut the preceding records.
+session="$tmp/old-submission.jsonl"
+sf_test_session "$session"
+cat >>"$session" <<'JSONL'
+{"type":"state_update","name":"test/submission","value":true}
+{"type":"user","content":[{"type":"text","text":"Old prompt"}],"submission_records":1}
+{"type":"assistant","stop":"end","content":[]}
+JSONL
+child=$("$entry" command "$session" rewind | jq -er 'select(.draft == "Old prompt") | .path')
+jq -es 'length == 2 and .[1].name == "test/submission"' "$child" >/dev/null ||
+  fail 'rewind used an old submission count'
 
 # Rewind drops the Git identity update so resubmitting reports the branch change again.
 typeset repo="$tmp/repo"

@@ -38,7 +38,7 @@ summary=$({ cat -- "$SHELLFISH_COMMAND_STATE/source"; print -r -- "$request"; } 
 }
 
 transcript="$SHELLFISH_COMMAND_STATE/derived"
-# Keep prefix state updates once, then retain the suffix in its original order.
+# Preserve older state without tying it to the synthetic prompt.
 if ! jq -ce -s --argjson split "$split" --rawfile summary <(print -rn -- "$summary") '
     . as $records |
     $records[$split.start] as $first_user |
@@ -50,10 +50,10 @@ if ! jq -ce -s --argjson split "$split" --rawfile summary <(print -rn -- "$summa
       "<original_request>\n" + $first + "\n</original_request>\n\n" +
       "<summary>\n" + $summary + "\n</summary>") as $context |
     ($records[:$split.start][]),
-    ($records[$split.start:$split.cut][] | select(.type == "state_update")),
+    ($records[$split.start:$split.cut][] | select(.type == "state_update") | del(.submission)),
     (if $saved == null then
       {type:"state_update",name:"compact/first_user",value:$first} else empty end),
-    ($first_user | del(.submission_records) | .content[0].text = $context),
+    ($first_user | {type, content} | .content[0].text = $context),
     {type:"assistant",stop:"end",content:[]},
     $records[$split.cut:][] | if .type == "assistant" then del(.usage) else . end
   ' "$SHELLFISH_COMMAND_STATE/source" >"$transcript"; then

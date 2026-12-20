@@ -227,8 +227,8 @@ grep -Fq 'user message exceeds content limit' "$tmp/oversized" ||
   fail 'run did not explain the oversized user message'
 jq -es --argjson users $users '
   ([.[] | select(.type == "user")] | length) == $users and
-  .[-1] == {type:"error",user_text:"user message exceeds content limit"}
-' "$stream_session" >/dev/null || fail 'the oversized user message was stored'
+  .[-1] == {type:"error",user_text:"user message exceeds content limit",submission:true}
+' "$stream_session" >/dev/null || fail 'oversized submission stored a prompt or missed the marked error'
 # The limit counts bytes: 600 two-byte characters fit 1 KB as characters only.
 jq -cn '{type:"user",content:[{type:"text",text:("é" * 600)}]}' |
   SHELLFISH_MAX_CONTENT_KB=1 \
