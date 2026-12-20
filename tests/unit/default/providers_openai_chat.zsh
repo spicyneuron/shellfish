@@ -177,6 +177,28 @@ jq -e '
   .usage == {input_tokens:12,output_tokens:8}
 ' <<<"$REPLY" >/dev/null || fail 'openai_chat did not parse a buffered response'
 
+# Preserve refusal text in streamed and buffered replies.
+cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
+data: {"choices":[{"delta":{"content":null,"refusal":"I cannot "},"finish_reason":null}]}
+data: {"choices":[{"delta":{"refusal":"help with that."},"finish_reason":null}]}
+data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+data: [DONE]
+EOF
+OPENAI_API_KEY=test-key zsh -f "$run" <"$req" >"$res"
+sf_test_provider_response "$res" || fail 'openai_chat emitted an invalid refusal stream'
+jq -e '.stop == "end" and .content == [{type:"text",text:"I cannot help with that."}]' \
+  <<<"$REPLY" >/dev/null || fail 'openai_chat lost the streamed refusal'
+jq -e -s 'map(select(.type == "_assistant_message_delta") | .text) == ["I cannot ","help with that."]' \
+  "$res" >/dev/null || fail 'openai_chat did not stream refusal deltas'
+
+cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
+{"choices":[{"message":{"role":"assistant","content":null,"refusal":"I cannot help with that."},"finish_reason":"stop"}]}
+EOF
+OPENAI_API_KEY=test-key zsh -f "$run" <"$req" >"$res"
+sf_test_provider_response "$res" || fail 'openai_chat emitted an invalid buffered refusal'
+jq -e '.stop == "end" and .content == [{type:"text",text:"I cannot help with that."}]' \
+  <<<"$REPLY" >/dev/null || fail 'openai_chat lost the buffered refusal'
+
 # Regroup flat call batches.
 typeset batch_request="$tmp/batch-request.json"
 cat >"$batch_request" <<'JSON'

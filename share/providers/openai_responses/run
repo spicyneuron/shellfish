@@ -83,15 +83,19 @@ jq -ce "$SF_PROVIDER_JQ"'
 sf_provider_curl_args
 sf_provider_stream '(.error.message? // .detail?)' "$SF_PROVIDER_JQ"'
 
-  # The output a completed response should carry. Its text is always the
-  # streamed text, in place of the first message item. Most providers
+  # The streamed text replaces the first message item, falling back to the
+  # completed refusal if no text streamed. Most providers
   # send reasoning and calls whole; one that sends a thin completed event leaves
   # the stream as the only record, so what passed by on the way fills what is
   # missing. Reasoning leads and calls trail, the way the API emits them, so a
   # rebuilt output keeps each reasoning item ahead of its call.
-  def merged($response; $items; $text; $added):
-    def message: {type:"message",role:"assistant",content:[{type:"output_text",text:$text}]};
+  def merged($response; $items; $streamed_text; $added):
     ($response.output // []) as $existing |
+    (if $streamed_text != "" then $streamed_text else
+      [$existing[] | select(.type == "message") | .content[]? |
+        select(.type == "refusal" and (.refusal | type) == "string") | .refusal] | join("")
+     end) as $text |
+    def message: {type:"message",role:"assistant",content:[{type:"output_text",text:$text}]};
     ($existing | map(.type == "message") | index(true)) as $first |
     ([$existing[] | select(.type == "function_call") | .call_id]) as $call_ids |
     ([$existing[] | select(.type == "reasoning") | .id]) as $reasoning_ids |
@@ -176,7 +180,7 @@ sf_provider_stream '(.error.message? // .detail?)' "$SF_PROVIDER_JQ"'
           map(select(type == "string" and length > 0)) | join(": ")) as $detail |
         error($event.type + if $detail == "" then " (no error details)"
                               else ": " + $detail end)
-      elif $event.type == "response.output_text.delta" then
+      elif $event.type | IN("response.output_text.delta", "response.refusal.delta") then
         ($event.delta // "") as $delta |
         .text += $delta |
         .out += [delta("_assistant_message_delta";$delta)]
