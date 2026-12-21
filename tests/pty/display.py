@@ -9,7 +9,7 @@ from _terminal import Terminal
 
 
 def test_permission_keys_do_not_edit():
-    session = Session(env={
+    session = Session(args=["--sandbox", "fence"], env={
         "SF_TEST_PROVIDER_TOOL_CALL": "1",
         "SF_TEST_PROVIDER_TOOL_BYPASS": "true",
     })

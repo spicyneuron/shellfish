@@ -265,9 +265,6 @@ def test_file_changes_use_full_preview():
     terminal = Terminal(session)
     try:
         session.send(b"write\r")
-        terminal.wait_for("permission prompt",
-                          lambda: "[s]top and discuss" in terminal.frame())
-        session.send(b"a")
         _, records = session.wait_session_records(4, path=session.explicit_session)
         result = next(record for record in records if record.get("type") == "tool_result")
         assert result["user_preview_lines"] == "full", result
