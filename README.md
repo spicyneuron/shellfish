@@ -52,7 +52,8 @@ shellfish command SESSION fork N  # Branch through record N without running a tu
 shellfish --session PATH          # Open one session directly
 
 shellfish --model MODEL           # Use models/MODEL.jsonc instead of the default
-shellfish --profile PROFILE       # Use another profile, such as readonly
+shellfish --profile shell         # Small tasks that need commands
+shellfish --profile web_search    # Web research without local file tools
 shellfish -m '{"provider": "openrouter", "request": {"model": "MODEL"}}'
                                   # Use the bundled agent without init, with credentials exported
 
@@ -73,7 +74,7 @@ shellfish run --json --session "$session" "Inspect the tests next"
 
 ## Configuration
 
-Shellfish includes a default agent with bundled prompts, tools, commands, and hooks. See [Setup](docs/CONFIG.md#setup) for editable starter configuration and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
+The bundled `default` profile handles notes, prose, and local files without shell or web tools. See [Bundled profiles](docs/PROFILE.md#bundled-profiles) for the other profiles, [Setup](docs/CONFIG.md#setup) for editable starter configuration, and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
 
 The Shellfish directory (typically `~/.shellfish/`) holds your editable configuration:
 
@@ -85,14 +86,13 @@ The Shellfish directory (typically `~/.shellfish/`) holds your editable configur
 // ~/.shellfish/profiles/review.jsonc
 {
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
-  "system": ["general.md", "review.md"],  // ~/.shellfish/system/review.md
-  "tools": ["read_file", "shell_readonly"],
-  "sandbox": "fence",
+  "system": ["review.md"],  // ~/.shellfish/system/review.md
+  "tools": ["read_file"],
   "hooks": ["project/instructions"]
 }
 ```
 
-Install [Fence](docs/PROFILE.md#sandbox) on your PATH and add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
+Add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
 
 ## Documentation
 

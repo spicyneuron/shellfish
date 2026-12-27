@@ -1,0 +1,24 @@
+#!/usr/bin/env zsh
+
+emulate -R zsh
+setopt no_aliases
+
+decoded=$(jq -jes '
+  def text: type == "string" and length > 0 and index("\u0000") == null;
+  select(length == 1) | .[0] |
+  select(type == "object" and (keys - ["path", "query"] == []) and
+    (.query | text and index("\n") == null) and
+    (if has("path") then .path | text else true end)) |
+  .query, "\u0000", (.path // "."), "\u0000"
+') || { print -r -- 'grep_files: invalid input'; exit 2; }
+fields=( "${(@0)${decoded%$'\0'}}" )
+query=$fields[1] target=$fields[2]
+[[ -f $target || -d $target ]] ||
+  { print -r -- "grep_files: not a file or folder: $target"; exit 2; }
+[[ $target != -* ]] || target=./$target
+
+grep -rInHF -D skip -e "$query" -- "$target" 2>&1 || {
+  code=$?
+  (( code == 1 )) || exit $code
+  print -r -- '(no matches)'
+}

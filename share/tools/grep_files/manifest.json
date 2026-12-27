@@ -1,0 +1,14 @@
+{
+  "description": "Find literal text in a file or recursively in a folder. Search is case-sensitive and skips binary files. Returns each matching line with its file path and line number.",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["query"],
+    "properties": {
+      "query": {"type": "string", "minLength": 1, "description": "Literal text to find, on one line"},
+      "path": {"type": "string", "minLength": 1, "default": ".", "description": "File or folder to search, relative to the working directory or absolute"}
+    }
+  },
+  "user_text": "**Search** ${input.query}\n${output.stdout}",
+  "sandbox": {"access": {"read": ["."]}}
+}

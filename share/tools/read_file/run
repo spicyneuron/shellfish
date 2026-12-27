@@ -134,7 +134,7 @@ LC_ALL=C READ_FILE_PATH=$file_path awk -v start="$offset" -v max="$limit" -v bud
   }
   END {
     if (over_line) {
-      printf "read_file: line %d of %s is %d bytes and does not fit the %d byte read budget; use shell to slice it\n", over_line, path, over_size, budget
+      printf "read_file: line %d of %s is %d bytes and does not fit the %d byte read budget\n", over_line, path, over_size, budget
       exit 2
     }
     if (NR == 0) { print "(empty)"; exit }

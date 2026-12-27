@@ -1,0 +1,11 @@
+// Web research without local files or project context. Select with --profile web_search.
+{
+  "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
+  // Keep local component overrides from adding project context to web research.
+  "system": ["@system/web_search"],
+  "tools": ["@tools/search_web", "@tools/fetch_url"],
+  "commands": [
+    "@commands/help", "@commands/new", "@commands/fork", "@commands/rewind",
+    "@commands/compact", "@commands/compact_tools", "@commands/copy"
+  ]
+}

@@ -219,41 +219,11 @@ if sf_profile_components "$profile"; then
 fi
 [[ $SF_ERROR == *'hook manifest must be valid and declare "on"'* ]]
 
-# Starter profiles use bundled components with a configured model.
-# Subagents and review remain opt-in.
+# The template model keeps its defaults and can be customized.
 cp "$ROOT/share/template/models/default.jsonc" "$SF_TEST_CONFIG/models/default.jsonc"
-cp "$ROOT/share/template/system/readonly.md" "$SF_TEST_CONFIG/system/readonly.md"
-for name in @profiles/default.jsonc @template/profiles/readonly.jsonc; do
-  sf_profile_resolve_args -p "$name" -m default \
-    -m '{"request":{"model":"mine"}}'
-  jq -e --arg share "$ROOT/share/" '
-    .model.request == {max_tokens:16384,reasoning:{effort:"medium"},model:"mine"} and
-    (.profile |
-      ([.commands[], .hooks[], .tools[]] | length > 0 and all(.[]; startswith($share))) and
-      (.commands | any(endswith("/help"))) and
-      (.commands | map(split("/") | last) |
-        index(["user_shell", "user_skill"]) != null and index("skill") == null) and
-      .sandbox == null and
-      (.system[0].text | contains("request_sandbox_access") | not) and
-      (.tools | any(endswith("/subagent")) | not) and
-      (.hooks | any(endswith("/sandbox/grants"))) and
-      (.hooks | any(endswith("/sandbox/approver")) | not))
-  ' <<<"$REPLY" >/dev/null || fail "starter profile did not resolve: $name"
-  profile=$(jq -c '.profile' <<<"$REPLY")
-done
-jq -e '(.tools | any(endswith("/tools/skill")) | not)' <<<"$profile" >/dev/null ||
-  fail 'readonly should not give the model the skill tool'
-
-# Tool manifests are read live from the resolved folders.
-sf_profile_components "$profile"
-jq -e '
-  .tools | length > 0 and all(.[]; .name as $name |
-    (.command | endswith("/" + $name + "/run")) and .manifest.description != null)
-' <<<"$REPLY" >/dev/null
-
-# The template model names a placeholder until edited.
 sf_profile_resolve_args -p @profiles/default.jsonc
-jq -e '.model.request.model == "MODEL"' <<<"$REPLY" >/dev/null ||
+jq -e '.model.request == {max_tokens:16384,reasoning:{effort:"medium"},model:"MODEL"}' \
+  <<<"$REPLY" >/dev/null ||
   fail 'the template model lost its placeholder'
 rm "$SF_TEST_CONFIG/models/default.jsonc"
 
@@ -405,60 +375,87 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
   grep -Fqx "kept  ${SHELLFISH_DIR:a}/.env" "$tmp/init.out"
   [[ $(<"$SHELLFISH_DIR/.env") == mine ]]
   cmp "$ROOT/share/profiles/default.jsonc" "$SHELLFISH_DIR/profiles/default.jsonc"
-  cmp "$ROOT/share/template/system/readonly.md" "$SHELLFISH_DIR/system/readonly.md"
-  [[ ! -e $SHELLFISH_DIR/system/general.md && ! -e $SHELLFISH_DIR/system/tools.md ]]
-  for name in default readonly; do
-    sf_profile_resolve_args -p $name -m default -m '{"request":{"model":"mine"}}' >/dev/null
-  done
-  sf_profile_resolve_args
-  jq -e '.model.request.model == "MODEL"' <<<"$REPLY" >/dev/null
+  [[ ! -e $SHELLFISH_DIR/system ]]
+  mkdir -p "$SHELLFISH_DIR/tools/read_file"
+  sf_profile_resolve_args -t read_file
+  jq -e --arg local "$SHELLFISH_DIR/tools/read_file" '
+    .model.request.model == "MODEL" and
+    (.profile.tools | map(select(endswith("/read_file")))) == [$local]
+  ' <<<"$REPLY" >/dev/null || fail 'copied default lost named component lookup or deduplication'
+  sf_profile_resolve_args -p shell -t shell
+  jq -e '(.profile.tools | map(split("/") | last)) == ["shell","read_file","skill"]' \
+    <<<"$REPLY" >/dev/null || fail 'shell tool option did not deduplicate'
   print -r -- '{"system":[{"text":"mine"}],"tools":["read_file"],
     "config":{"read_file":{"sandbox":{"access":{"read":["~/reference"]}}}}}' \
     >"$SHELLFISH_DIR/profiles/default.jsonc"
-  print -r -- 'My read-only policy.' >"$SHELLFISH_DIR/system/readonly.md"
   "$ROOT/bin/shellfish" init >"$tmp/init.out"
   grep -Fqx "kept  ${SHELLFISH_DIR:a}/profiles/default.jsonc" "$tmp/init.out"
-  grep -Fqx "kept  ${SHELLFISH_DIR:a}/system/readonly.md" "$tmp/init.out"
-  sf_profile_resolve_args -p readonly
-  jq -e '.profile.system[0].text |
-    startswith("My read-only policy.\n\n# Tools\n")' <<<"$REPLY" >/dev/null
   sf_profile_resolve_args
   jq -e --arg home "${HOME:A}" '.profile.system == [{text:"mine"}] and
     (.profile.tools | map(split("/") | last)) == ["read_file"] and
     .profile.config.read_file.sandbox.access.read == [$home + "/reference"]' <<<"$REPLY" >/dev/null
   sf_profile_resolve_args -p @profiles/default.jsonc
-  jq -e '.profile.system[0].text | startswith("You are a CLI agent.")' <<<"$REPLY" >/dev/null
+  jq -e '.profile.system[0].text | startswith("You help with everyday local tasks")' \
+    <<<"$REPLY" >/dev/null
 )
 
-# Without init, a model is required and the bundled default supplies the agent.
+# Without init, all three bundled profiles work with an explicit model.
 (
   export SHELLFISH_DIR="$tmp/empty-config"
   if sf_profile_resolve_args; then
     fail 'an empty selection was accepted'
   fi
   [[ $SF_ERROR == *'no model selected: run shellfish init, or pass -m'* ]]
-  sf_profile_resolve_args -m '{"provider":"openrouter","request":{"model":"test-model"}}'
-  jq -e '.model.request.model == "test-model" and
-    (.profile.tools | map(split("/") | last)) ==
-      ["read_file","edit_file","write_file","shell","search_web","fetch_url","skill"] and
-    (.profile.system[0].text | startswith("You are a CLI agent.") and contains("# Tools")) and
-    (.profile.commands | any(endswith("/help"))) and
-    (.profile.hooks | any(endswith("/project/instructions"))) and
-    .profile.sandbox == null' \
-    <<<"$REPLY" >/dev/null || fail 'uninitialized configuration did not use the bundled default'
   sf_profile_resolve_args -p '{}' \
     -m '{"provider":"openrouter","request":{"model":"test-model"}}' -t shell
   jq -e '(.profile.tools | length) == 1 and .profile.system == []' <<<"$REPLY" >/dev/null ||
     fail 'inline profile did not replace the bundled default'
-  "$ROOT/bin/shellfish" run --json --session-out "$tmp/uninitialized.jsonl" \
-    -m '{"provider":"'"$fixture_provider"'","request":{"model":"test-model"}}' hello \
-    >"$tmp/uninitialized.stream"
-  assert_canonical_session "$tmp/uninitialized.jsonl" end
-  jq -e -s '.[0].profile.system[0].text | startswith("You are a CLI agent.")' \
-    "$tmp/uninitialized.jsonl" >/dev/null
-  jq -e -s '.[-1].content == [{type:"text",text:"hello\n"}]' \
-    "$tmp/uninitialized.jsonl" >/dev/null
+  mkdir "$tmp/project"
+  cd "$tmp/project"
+  print -r -- 'project-only marker' >AGENTS.md
+  for name in default shell web_search; do
+    args=()
+    [[ $name == default ]] || args=(-p "$name")
+    case $name in
+      default)
+        expected='["read_file","edit_file","write_file","list_files","grep_files","skill"]'
+        prompt='You help with everyday local tasks' ;;
+      shell)
+        expected='["shell","read_file","skill"]'
+        prompt='# Shell tasks' ;;
+      web_search)
+        expected='["search_web","fetch_url"]'
+        prompt=$(date '+Today is %Y-%m-%d.') ;;
+    esac
+    SF_TEST_PROVIDER_REQUEST="$tmp/request.json" \
+      "$ROOT/bin/shellfish" run --json --session-out "$tmp/$name.jsonl" "${args[@]}" \
+      -m '{"provider":"'"$fixture_provider"'","request":{"model":"test-model"}}' hello >/dev/null
+    assert_canonical_session "$tmp/$name.jsonl" end
+    jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" '
+      (.tools | map(.name)) == $expected and (.system | contains($prompt)) and
+      all(.tools[]; .input_schema.properties | has("request_sandbox_access") | not) and
+      ((.messages | tostring | contains("project-only marker")) == ($name == "shell"))
+    ' "$tmp/request.json" >/dev/null || fail "$name sent the wrong tools, prompt, or project context"
+    jq -es --arg name "$name" '
+      .[0].profile as $profile |
+      $profile.sandbox == null and
+      (any($profile.commands[]; endswith("/user_shell")) == ($name == "shell")) and
+      (any($profile.commands[]; endswith("/user_skill")) == ($name != "web_search")) and
+      ($name != "web_search" or $profile.hooks == []) and
+      .[-1].content == [{type:"text",text:"hello\n"}]
+    ' "$tmp/$name.jsonl" >/dev/null || fail "$name was not usable without init"
+  done
   [[ ! -e $SHELLFISH_DIR/profiles && ! -e $SHELLFISH_DIR/sandbox && ! -e $SHELLFISH_DIR/system ]]
+
+  # Same-named local web components cannot replace the bundled ones.
+  mkdir -p "$SHELLFISH_DIR"/{system,tools/search_web,commands/help}
+  print -r -- 'local prompt' >"$SHELLFISH_DIR/system/web_search"
+  sf_profile_resolve_args -p web_search -t @tools/search_web \
+    -m '{"provider":"'"$fixture_provider"'","request":{"model":"test-model"}}'
+  jq -e --arg share "$SF_SHARE/" '
+    (.profile | all(.commands[], .tools[]; startswith($share)) and
+      (.tools | length == 2) and (.system[0].text | contains("local prompt") | not))
+  ' <<<"$REPLY" >/dev/null || fail 'local components shadowed bundled web resources'
 )
 
 # Manifests reject unknown fields, malformed templates, and bad preview hints.

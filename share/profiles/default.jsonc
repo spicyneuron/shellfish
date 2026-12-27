@@ -9,16 +9,15 @@
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
 
   // Files under system/ concatenated into the system prompt.
-  "system": ["general.md", "tools.md"],
+  "system": ["default.md"],
 
   // Tools available to the model.
   "tools": [
     "read_file",
     "edit_file",
     "write_file",
-    "shell",
-    "search_web",
-    "fetch_url",
+    "list_files",
+    "grep_files",
     "skill",
     // Delegate tasks to subagents.
     // "subagent",
@@ -33,23 +32,15 @@
     "compact",
     "compact_tools",
     "copy",
-    "user_shell",
     "user_skill",
     "sandbox"
   ],
 
   // Hooks run in this order within the lifecycle their manifest names.
   "hooks": [
-    // Session start context.
-    "project/environment",
-    "git/environment",
-    "project/instructions",
     "skills/list",
     "sandbox/grants",
-
-    // Automatic functionality.
     "autocompact",
-    "git/identity",
     // "sandbox/approver",
   ],
 
@@ -60,13 +51,10 @@
   // "config": {
   //   "skills": ["code-review"],
   //   "subagent": {
-  //     "profiles": {"readonly": "Investigate and answer questions without changing files"},
+  //     "profiles": {"shell": "Handle small tasks that need commands"},
   //     "max_active": 4
   //   },
   //   "sandbox/approver": {"model": "default"},
-  //   "shell": {"sandbox": {"access": {
-  //     "read": [".", "~/.cache/uv"], "write": [".", "~/.cache/uv"],
-  //     "domains": ["pypi.org", "files.pythonhosted.org"]
-  //   }}}
+  //   "read_file": {"sandbox": {"access": {"read": [".", "~/reference"]}}}
   // }
 }

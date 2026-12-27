@@ -6,7 +6,7 @@ sf_test_tmp default-environment
 # Model context emitted by the Git checkout prompt hook.
 settled() { jq -rs 'map(select(.type == "hook_result")) | last.model_content[0].text // ""' "$1"; }
 
-# Capture project context through the default startup list.
+# Capture project context through the shell profile.
 typeset environment_bin="$tmp/environment-bin"
 mkdir "$environment_bin"
 cat >"$environment_bin/tree" <<'EOF'
@@ -39,21 +39,15 @@ esac
 EOF
 chmod +x "$git_bin/git"
 print -r -- 'branch:main' >"$git_state"
-# The default startup list renders captured context and persists state first.
+# The shell startup list renders captured context and persists state first.
 sf_test_config
 "$ROOT/bin/shellfish" init >/dev/null
 sf_test_model default "{\"provider\":\"$ROOT/tests/fixtures/provider\",\"request\":{\"model\":\"test\"}}"
-sf_test_profile default '{
-  "system": ["general.md", "tools.md"],
-  "tools": ["read_file", "edit_file", "write_file", "skill", "search_web", "fetch_url", "shell"],
-  "hooks": ["project/environment", "git/environment", "project/instructions", "skills/list",
-    "sandbox/grants", "git/identity"]
-}'
 startup() {
   rm -f "$tmp/startup.jsonl"
   PATH="$environment_bin:$git_bin:$PATH" GIT_STATE="$git_state" \
     "$ROOT/bin/shellfish" run --jsonl --session-create --session-out "$tmp/startup.jsonl" \
-    --profile "${1:-default}" "${@:2}" >"$tmp/startup.stream" || return
+    --profile "${1:-shell}" "${@:2}" >"$tmp/startup.stream" || return
   assert_canonical_session "$tmp/startup.jsonl"
 }
 startup
@@ -73,7 +67,7 @@ jq -e -s '
     (contains("Recent files:") | not)) and
   ($results[4].model_content[0].text | startswith("<context script=\"skills/list\">\nAvailable agent skills.") and
     contains("- skill-creator: "))
-' "$tmp/startup.jsonl" >/dev/null || fail 'default startup context or state ordering changed'
+' "$tmp/startup.jsonl" >/dev/null || fail 'shell startup context or state ordering changed'
 jq -c 'select(.type == "session" or .type == "state_update")' "$tmp/startup.jsonl" >"$git_session"
 print -r -- '{"type":"state_update","name":"git/other","value":"ignored"}' >>"$git_session"
 print -r -- $'#!/bin/sh\nexit 124' >"$environment_bin/tree"
@@ -91,12 +85,12 @@ jq -e -s 'all(.[]; .type != "state_update" and
   "$tmp/startup.jsonl" >/dev/null || fail 'no-repository startup was not silent'
 print -r -- 'branch:main' >"$git_state"
 
-typeset grants_profile
-grants_profile=$(jq -c '.config = {
+typeset sandbox_config='{
   shell:{sandbox:{access:{read:["~/reference"],write:["build"],deny_write:["private"],domains:["Example.COM"]}}},
   read_file:{sandbox:{access:{read:["@system"]}}}}
-' "$SF_TEST_CONFIG/profiles/default.jsonc")
-startup "$grants_profile" --sandbox fence
+'
+sandbox_config=$(jq -cn "$sandbox_config")
+startup shell --config "$sandbox_config" --sandbox fence
 jq -e -s 'any(.[]; .type == "hook_result" and
   (.user_text // "" | startswith("**Initial sandbox grants**")) and
   (.model_content[0].text | startswith("<context script=\"sandbox/grants\">\n") and
@@ -106,7 +100,7 @@ jq -e -s 'any(.[]; .type == "hook_result" and
     contains("- shell domains: [\"example.com\"]") and
     (contains("private") | not)))' "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup did not report initial sandbox grants by tool'
-startup "$grants_profile"
+startup shell --config "$sandbox_config"
 jq -e -s 'all(.[]; (.model_content[0].text // "" | contains("<context script=\"sandbox/grants\">") | not))' \
   "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup advertised inactive sandbox grants'

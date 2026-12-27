@@ -11,6 +11,29 @@ run_tool() {
   ( cd -- "$tmp" && print -rn -- "$input" | "$tools/$tool/run" 3>>"$tmp/fd3" )
 }
 
+# List one folder or match files recursively, including files at its root.
+mkdir -p "$tmp/Notes folder"/{drafts,empty}
+print -rl -- 'First line' 'Budget [draft]' >"$tmp/Notes folder/Plan.md"
+print -r -- 'Budget [draft]' >"$tmp/Notes folder/drafts/Next.md"
+printf 'Budget [draft]\0binary\n' >"$tmp/Notes folder/binary.dat"
+assert_equal $'Notes folder/Plan.md\nNotes folder/binary.dat\nNotes folder/drafts/\nNotes folder/empty/' \
+  "$(LC_ALL=C run_tool list_files '{"path":"Notes folder"}')"
+assert_equal $'Notes folder/Plan.md\nNotes folder/drafts/Next.md' \
+  "$(LC_ALL=C run_tool list_files '{"path":"Notes folder","glob":"**/*.md"}')"
+assert_equal '(no entries)' "$(run_tool list_files '{"path":"Notes folder/empty"}')"
+assert_equal '(no entries)' \
+  "$(run_tool list_files '{"path":"Notes folder","glob":"*(e:print unexpected:)"}')"
+assert_equal 'list_files: invalid input' \
+  "$(run_tool list_files '{"glob":"../*"}' || true)"
+
+# Search literal text with filenames and line numbers, skipping binary files.
+assert_equal $'Notes folder/Plan.md:2:Budget [draft]\nNotes folder/drafts/Next.md:1:Budget [draft]' \
+  "$(run_tool grep_files '{"path":"Notes folder","query":"Budget [draft]"}' | LC_ALL=C sort)"
+print -r -- '-draft' >"$tmp/-"
+assert_equal './-:1:-draft' "$(run_tool grep_files '{"path":"-","query":"-draft"}')"
+assert_equal '(no matches)' "$(run_tool grep_files '{"path":"Notes folder","query":"budget"}')"
+assert_equal 'grep_files: invalid input' "$(run_tool grep_files '{"query":"\n"}' || true)"
+
 # Read populated and empty files.
 print -r -- alpha >"$tmp/file-tool.txt"
 assert_equal $'L1-1 of 1\n1\talpha' \
@@ -41,7 +64,7 @@ assert_equal $'L1-1 of 3, byte-limited\n1\tfirst' \
   integer read_code=0
   output=$(run_tool read_file '{"file_path":"utf8.txt","offset":2}') || read_code=$?
   assert_equal 2 "$read_code"
-  assert_equal 'read_file: line 2 of utf8.txt is 1200 bytes and does not fit the 504 byte read budget; use shell to slice it' \
+  assert_equal 'read_file: line 2 of utf8.txt is 1200 bytes and does not fit the 504 byte read budget' \
     "$output"
 )
 
@@ -245,10 +268,9 @@ for tool in "$tools"/*(/); do
     .sandbox.access ==
       (if $name == "fetch_url" then {domains:["r.jina.ai"]}
        elif $name == "search_web" then {domains:["mcp.exa.ai"]}
-       elif $name == "read_file" then {read:["."]}
+       elif $name | IN("read_file", "list_files", "grep_files") then {read:["."]}
        elif $name | IN("edit_file", "write_file") then {read:["."],write:["."]}
        elif $name == "shell" then {read:["."],write:["."],execute:["."],pty:true}
-       elif $name == "shell_readonly" then {read:["."],execute:["."],deny_write:[".","**"],pty:true}
        else null end)
   ' "$tool/manifest.json" >/dev/null || fail "${tool:t} has unexpected sandbox access"
 done

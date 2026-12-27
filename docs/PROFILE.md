@@ -8,14 +8,13 @@ See [`CONFIG.md`](CONFIG.md) for setup, directory selection, and reference looku
 
 `-p REF` or `--profile REF` selects a profile file, and `-p JSON` supplies one inline. Without the option, Shellfish uses your `profiles/default.jsonc`, falling back to the bundled default. Use `-p '{}'` to start with an empty profile and select the agent's parts through command-line options alone.
 
-Install [Fence](#sandbox) on your PATH to run the following review profile with `shell_readonly`.
+For example, a review profile can select only the file reader.
 
 ```jsonc
 // profiles/review.jsonc
 {
-  "system": ["general.md", "review.md"],
-  "tools": ["read_file", "shell_readonly"],
-  "sandbox": "fence",
+  "system": ["review.md"],
+  "tools": ["read_file"],
   "commands": ["help", "compact"],
   "hooks": ["project/instructions"]
 }
@@ -40,7 +39,7 @@ Profiles do not inherit from each other, since a profile is short enough to copy
 List options repeat and append to the selected profile for one session. Repeated `system`, `tools`, `commands`, and `hooks` references collapse to the first.
 
 ```sh
-shellfish --sandbox fence --system ./review.md -t shell_readonly
+shellfish -p '{}' --sandbox fence --system ./review.md -t read_file
 ```
 
 ### Settings and session lifetime
@@ -61,7 +60,7 @@ Selected components must have distinct config keys. Shared settings such as `con
 
 ## Sandbox
 
-Tool sandboxing is off by default. Without a selected [sandbox component](COMPONENTS.md#sandboxes), tools run with your permissions and do not ask for sandbox access. Tools that require a sandbox, such as the shell in the readonly profile, refuse calls instead.
+Tool sandboxing is off by default. Without a selected [sandbox component](COMPONENTS.md#sandboxes), tools run with your permissions and do not ask for sandbox access. Tools that declare a sandbox as required refuse calls instead.
 
 To opt in, install [`fence`](https://github.com/fencesandbox/fence) on `PATH` and set `"sandbox": "fence"` in your profile, or run `shellfish --sandbox fence` for one session. This applies to tools that declare sandboxing in their manifests. No tool changes are needed.
 
@@ -108,22 +107,25 @@ The approval prompt appears immediately and shows the operation alongside the re
 
 The user can approve specific access for the rest of the session, which adds it to the session's grants as `/sandbox` would and tells the model it can reuse that access. Later requests ask only for access beyond the tool's effective policy, including manifest access, profile overrides, and session grants. Unrestricted execution always requires a fresh approval, and reviewers approve only one call. Requests receive a pending, approved, denied, or cancelled badge independently of component display templates.
 
-## Starter agent
+## Bundled profiles
 
-The bundled default profile supplies the agent below. See [Setup](CONFIG.md#setup) to install editable starter configuration.
+Select a profile with `shellfish -p NAME`. None requires `init` or Fence. The model is selected separately. If you use a hosted model, it still receives the file contents you ask the agent to read.
 
-Neither starter profile selects a sandbox. The default profile includes commented examples for enabling Fence, subagents, and model-reviewed sandbox access requests.
+| Profile | Use it for | Tools |
+| --- | --- | --- |
+| [`default`](../share/profiles/default.jsonc) | Notes, prose, and local files without shell or web access | `read_file`, `edit_file`, `write_file`, `list_files`, `grep_files`, `skill` |
+| [`shell`](../share/profiles/shell.jsonc) | Small local tasks that need commands | `shell`, `read_file`, `skill` |
+| [`web_search`](../share/profiles/web_search.jsonc) | Web research without local file tools or injected project context | `search_web`, `fetch_url` |
 
-| Profile | Selects |
-| --- | --- |
-| [`default`](../share/profiles/default.jsonc) | Bundled `general.md` and `tools.md`, the tools below, and the bundled commands and hooks |
-| [`readonly`](../share/template/profiles/readonly.jsonc) | Its editable `readonly.md` and bundled `tools.md`, read-only file and shell tools, and a smaller hook list |
+The bundled `web_search` profile puts today's date in the system prompt when a session starts. It references bundled components by path so same-named local components do not change what it loads. Its tools are already selected, so you do not need to append them with `-t`.
 
 | Tool | Role |
 | --- | --- |
 | `read_file` | Read text with line numbers or view an image, which needs ImageMagick or `sips` |
 | `edit_file` | Replace exact text and return a diff |
 | `write_file` | Create or overwrite a text file and return a diff |
+| `list_files` | List a folder or match file paths with a glob such as `**/*.md` |
+| `grep_files` | Find literal text in a file or folder, shown as **Search** in chat |
 | `shell` | Run one zsh command with a timeout. Oversized output is saved to a temporary file. You see its tail, and the model gets its size and path |
 | `search_web` | Search through Exa |
 | `fetch_url` | Fetch a page as Markdown through Jina Reader |
@@ -131,7 +133,9 @@ Neither starter profile selects a sandbox. The default profile includes commente
 
 `read_file` defaults to WebP at quality 75 and at most 2000 pixels on the long edge. Set `"config": {"read_file": {"image_format": "jpeg", "image_quality": 60, "image_max_edge": 1024}}` to choose `webp`, `jpeg`, or `png`, quality 1 to 100, and a long edge of 1 to 8000 pixels. Smaller images can cost fewer tokens. Anthropic refuses images over 2000 pixels on a side once a request holds more than 20 images, so a larger limit can break long sessions. Without ImageMagick, images needing re-encoding become JPEG when `sips` cannot write the chosen format. An image already in the chosen format and within the size limit is sent unchanged.
 
-The default profile's `session_start` hooks record context once:
+Only `shell` loads project and Git context. The `default` and `shell` profiles both advertise available skills, report grants when a sandbox is configured, and compact automatically near a known context-window limit. The `shell` profile also reports Git identity changes. The `web_search` profile runs no hooks.
+
+The startup hooks in `default` and `shell` record context once:
 
 | Hook | Context |
 | --- | --- |
@@ -156,7 +160,7 @@ The bundled commands are selected by the profile:
 | `/skill NAME` | Load a skill as context for the next prompt |
 | `/sandbox [TOOL [OP VALUE]]` | Inspect or update a tool's effective policy or change its session grants |
 
-See [Chat controls](CONFIG.md#chat) for client-owned commands, editor keys, and queued prompts, and [Record numbers](CONFIG.md#record-numbers) for command targets. Bundled submission hooks compact automatically near a known context-window limit and report Git identity changes.
+Only `shell` includes `/shell`. Only `default` and `shell` include `/skill` and `/sandbox`. See [Chat controls](CONFIG.md#chat) for client-owned commands, editor keys, and queued prompts, and [Record numbers](CONFIG.md#record-numbers) for command targets.
 
 Both compaction commands leave the source unchanged and open a child through the client. Startup context and the first user message are protected outside the recent-history allowance. They preserve recent turns' model-visible content in full, targeting 80 KiB of text and always keeping the latest turn. `/compact` summarizes the older conversation into the first user message, alongside the original user request preserved verbatim. Later compactions replace that summary rather than accumulating summaries. `/compact_tools` instead replaces older tool results, including images, with omission markers while preserving the conversation, tool calls, and exit status. Neither command creates a child when there is nothing to reduce. Automatic compaction switches to the child and continues the pending prompt there.
 
@@ -190,7 +194,7 @@ Both modes use the parent's profile and model unless a fresh start selects alter
 
 ```jsonc
 "config": {"subagent": {
-  "profiles": {"readonly": "Investigate and answer questions without changing files"},
+  "profiles": {"shell": "Handle small tasks that need commands"},
   "models": {"fast": "A cheaper model for simple lookups"},
   "max_active": 4
 }}

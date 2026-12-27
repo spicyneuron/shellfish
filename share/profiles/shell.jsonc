@@ -1,0 +1,14 @@
+// Small tasks that need commands. Select with --profile shell.
+{
+  "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
+  "system": ["general.md", "shell.md", "tools.md"],
+  "tools": ["shell", "read_file", "skill"],
+  "commands": [
+    "help", "new", "fork", "rewind", "compact", "compact_tools", "copy",
+    "user_shell", "user_skill", "sandbox"
+  ],
+  "hooks": [
+    "project/environment", "git/environment", "project/instructions",
+    "skills/list", "sandbox/grants", "autocompact", "git/identity"
+  ]
+}
