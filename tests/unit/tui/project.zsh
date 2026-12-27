@@ -189,6 +189,14 @@ Access:
 Full permissions (this call only) | writes outside the sandbox | 30 | bypass' \
   "$REPLY"
 
+# Long access lists and unrestricted commands are shown whole.
+typeset long=${(l:400::x:)}
+project live '{"type":"_tool_permission_request","id":"p1","tool":{"name":"shell","input":{"command":"'$long' end"}},"access":{"unrestricted":true},"timeout":30}'
+[[ $REPLY == *"$long end"* ]] || fail 'the prompt cut an unrestricted command'
+project live '{"type":"_tool_permission_request","id":"p1","tool":{"name":"write_file","input":{"content":"'$long' end"}},"access":{"read":["/'$long'"],"write":["/last"]},"timeout":30}'
+[[ $REPLY == *"read /$long"$'\n'"write /last"* && $REPLY != *"$long end"* ]] ||
+  fail 'the prompt cut the access list'
+
 # Review status and closure are transient actions for the matching prompt.
 project live \
   '{"type":"_tool_permission_review","id":"p1","decision":"approve","reason":"authorized"}' \

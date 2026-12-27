@@ -138,13 +138,13 @@ def event_actions($window; $drawn):
   elif .type == "_execution_start" then
     [["execution_update", .id, (if has("name") then "tool" else "notice" end), result_text,
       preview, badge]]
-  # Bound operation and access separately so neither hides the other.
+  # Show everything being granted: the access, or the whole call when unrestricted.
   elif .type == "_tool_permission_request" then
     (.access.unrestricted // false) as $bypass |
-    (.tool.input | tojson | clip) as $operation |
+    (.tool.input | tojson | if $bypass then . else clip end) as $operation |
     (if $bypass then "Full permissions (this call only)"
      else [.access | to_entries[] | .key as $kind | .value[] | $kind + " " + .] |
-       join("\n") | clip
+       join("\n")
      end) as $preview |
     [["permission", .id, .tool.name,
       ("Operation:\n" + $operation + "\nAccess:\n" + $preview),
