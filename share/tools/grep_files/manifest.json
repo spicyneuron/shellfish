@@ -1,14 +1,15 @@
 {
-  "description": "Find literal text in a file or recursively in a folder. Search is case-sensitive and skips binary files. Returns each matching line with its file path and line number.",
+  "description": "Find lines matching an extended regular expression in a file or recursively in a folder. Skips binary files and .git directories. Returns each matching line with its file path and line number.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["query"],
+    "required": ["pattern"],
     "properties": {
-      "query": {"type": "string", "minLength": 1, "description": "Literal text to find, on one line"},
+      "pattern": {"type": "string", "minLength": 1, "description": "Extended regular expression (grep -E), on one line"},
+      "ignore_case": {"type": "boolean", "default": false, "description": "Match without regard to case"},
       "path": {"type": "string", "minLength": 1, "default": ".", "description": "File or folder to search, relative to the working directory or absolute"}
     }
   },
-  "user_text": "**Search** ${input.query}\n${output.stdout}",
+  "user_text": "**Search** ${input.pattern}\n${output.stdout}",
   "sandbox": {"access": {"read": ["."]}}
 }

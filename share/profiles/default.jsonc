@@ -9,7 +9,7 @@
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
 
   // Files under system/ concatenated into the system prompt.
-  "system": ["default.md"],
+  "system": ["general.md", "default.md", "tools.md"],
 
   // Tools available to the model.
   "tools": [
@@ -32,12 +32,15 @@
     "compact",
     "compact_tools",
     "copy",
+    "user_shell",
     "user_skill",
     "sandbox"
   ],
 
   // Hooks run in this order within the lifecycle their manifest names.
   "hooks": [
+    "project/environment",
+    "project/instructions",
     "skills/list",
     "sandbox/grants",
     "autocompact",

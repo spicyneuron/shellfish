@@ -12,9 +12,10 @@ run_tool() {
 }
 
 # List one folder or match files recursively, including files at its root.
-mkdir -p "$tmp/Notes folder"/{drafts,empty}
+mkdir -p "$tmp/Notes folder"/{drafts/.git,empty}
 print -rl -- 'First line' 'Budget [draft]' >"$tmp/Notes folder/Plan.md"
 print -r -- 'Budget [draft]' >"$tmp/Notes folder/drafts/Next.md"
+print -r -- 'Budget [draft]' >"$tmp/Notes folder/drafts/.git/Hidden.md"
 printf 'Budget [draft]\0binary\n' >"$tmp/Notes folder/binary.dat"
 assert_equal $'Notes folder/Plan.md\nNotes folder/binary.dat\nNotes folder/drafts/\nNotes folder/empty/' \
   "$(LC_ALL=C run_tool list_files '{"path":"Notes folder"}')"
@@ -26,13 +27,54 @@ assert_equal '(no entries)' \
 assert_equal 'list_files: invalid input' \
   "$(run_tool list_files '{"glob":"../*"}' || true)"
 
-# Search literal text with filenames and line numbers, skipping binary files.
+# Search with extended expressions and skip binary files and .git directories.
 assert_equal $'Notes folder/Plan.md:2:Budget [draft]\nNotes folder/drafts/Next.md:1:Budget [draft]' \
-  "$(run_tool grep_files '{"path":"Notes folder","query":"Budget [draft]"}' | LC_ALL=C sort)"
+  "$(run_tool grep_files '{"path":"Notes folder","pattern":"^budget|^bill","ignore_case":true}' | LC_ALL=C sort)"
 print -r -- '-draft' >"$tmp/-"
-assert_equal './-:1:-draft' "$(run_tool grep_files '{"path":"-","query":"-draft"}')"
-assert_equal '(no matches)' "$(run_tool grep_files '{"path":"Notes folder","query":"budget"}')"
-assert_equal 'grep_files: invalid input' "$(run_tool grep_files '{"query":"\n"}' || true)"
+assert_equal './-:1:-draft' "$(run_tool grep_files '{"path":"-","pattern":"-draft"}')"
+assert_equal '(no matches)' "$(run_tool grep_files '{"path":"Notes folder","pattern":"budget"}')"
+assert_equal 'grep_files: invalid input' "$(run_tool grep_files '{"pattern":"\n"}' || true)"
+assert_equal 'grep_files: invalid input' \
+  "$(run_tool grep_files '{"pattern":"draft","ignore_case":"true"}' || true)"
+integer regex_code=0
+run_tool grep_files '{"pattern":"["}' >/dev/null || regex_code=$?
+assert_equal 2 "$regex_code" 'invalid regular expression was not a search failure'
+
+# Oversized results reach the model with the shared capture marker and a tail.
+typeset capture_provider="$tmp/capture-provider" capture_request="$tmp/capture-request.json"
+typeset padding=${(l:200::x:)''} i
+mkdir "$capture_provider" "$tmp/many"
+for i in {001..200}; do
+  : >"$tmp/many/$i-$padding"
+  print -r -- "match-$i $padding"
+done >"$tmp/matches.txt"
+cat >"$capture_provider/run" <<'ZSH'
+#!/usr/bin/env zsh
+cat >"$CAPTURE_REQUEST" || exit 1
+jq -c '
+  if any(.messages[]; .type == "tool_result") then
+    {stop:"end",content:[{type:"text",text:"done"}]}
+  else {stop:"tool_calls",content:[
+    {type:"tool_call",id:"list",name:"list_files",input:{path:"many"}},
+    {type:"tool_call",id:"grep",name:"grep_files",input:{path:"matches.txt",pattern:"^match"}}
+  ]} end | {type:"assistant"} + .
+' "$CAPTURE_REQUEST"
+ZSH
+chmod +x "$capture_provider/run"
+(
+  cd -- "$tmp"
+  SHELLFISH_MAX_CAPTURE_KB=32 CAPTURE_REQUEST="$capture_request" "$ROOT/bin/shellfish" run --json \
+    -p '{}' -t list_files -t grep_files \
+    -m '{"provider":"'"$capture_provider"'","endpoint":"https://example.invalid/test","request":{"model":"test"}}' \
+    'scan files' >/dev/null
+)
+jq -e '[.messages[] | select(.type == "tool_result")] |
+  map(.name) == ["list_files","grep_files"] and
+  all(.[]; .exit_code == 0 and (.content[0].text |
+    startswith("[output truncated]\n") and utf8bytelength == 32768)) and
+  (.[0].content[0].text | contains("many/200-") and (contains("many/001-") | not)) and
+  (.[1].content[0].text | contains(":200:match-200") and (contains(":1:match-001") | not))
+' "$capture_request" >/dev/null || fail 'model did not receive marked, bounded file results'
 
 # Read populated and empty files.
 print -r -- alpha >"$tmp/file-tool.txt"

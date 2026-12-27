@@ -113,11 +113,11 @@ Select a profile with `shellfish -p NAME`. None requires `init` or Fence. The mo
 
 | Profile | Use it for | Tools |
 | --- | --- | --- |
-| [`default`](../share/profiles/default.jsonc) | Notes, prose, and local files without shell or web access | `read_file`, `edit_file`, `write_file`, `list_files`, `grep_files`, `skill` |
+| [`default`](../share/profiles/default.jsonc) | Notes, prose, and local files without model access to shell or web tools | `read_file`, `edit_file`, `write_file`, `list_files`, `grep_files`, `skill` |
 | [`shell`](../share/profiles/shell.jsonc) | Small local tasks that need commands | `shell`, `read_file`, `skill` |
 | [`web_search`](../share/profiles/web_search.jsonc) | Web research without local file tools or injected project context | `search_web`, `fetch_url` |
 
-The bundled `web_search` profile puts today's date in the system prompt when a session starts. It references bundled components by path so same-named local components do not change what it loads. Its tools are already selected, so you do not need to append them with `-t`.
+The bundled `web_search` profile puts today's date in the system prompt when a session starts.
 
 | Tool | Role |
 | --- | --- |
@@ -125,7 +125,7 @@ The bundled `web_search` profile puts today's date in the system prompt when a s
 | `edit_file` | Replace exact text and return a diff |
 | `write_file` | Create or overwrite a text file and return a diff |
 | `list_files` | List a folder or match file paths with a glob such as `**/*.md` |
-| `grep_files` | Find literal text in a file or folder, shown as **Search** in chat |
+| `grep_files` | Search a file or folder with an extended regular expression (`grep -E`). Set `ignore_case: true` to ignore case. Skips `.git` directories and appears as **Search** in chat |
 | `shell` | Run one zsh command with a timeout. Oversized output is saved to a temporary file. You see its tail, and the model gets its size and path |
 | `search_web` | Search through Exa |
 | `fetch_url` | Fetch a page as Markdown through Jina Reader |
@@ -133,14 +133,14 @@ The bundled `web_search` profile puts today's date in the system prompt when a s
 
 `read_file` defaults to WebP at quality 75 and at most 2000 pixels on the long edge. Set `"config": {"read_file": {"image_format": "jpeg", "image_quality": 60, "image_max_edge": 1024}}` to choose `webp`, `jpeg`, or `png`, quality 1 to 100, and a long edge of 1 to 8000 pixels. Smaller images can cost fewer tokens. Anthropic refuses images over 2000 pixels on a side once a request holds more than 20 images, so a larger limit can break long sessions. Without ImageMagick, images needing re-encoding become JPEG when `sips` cannot write the chosen format. An image already in the chosen format and within the size limit is sent unchanged.
 
-Only `shell` loads project and Git context. The `default` and `shell` profiles both advertise available skills, report grants when a sandbox is configured, and compact automatically near a known context-window limit. The `shell` profile also reports Git identity changes. The `web_search` profile runs no hooks.
+The `default` and `shell` profiles load project context, advertise available skills, and report grants when a sandbox is configured. Only `shell` loads Git context and reports Git identity changes. All three profiles compact automatically near a known context-window limit.
 
 The startup hooks in `default` and `shell` record context once:
 
 | Hook | Context |
 | --- | --- |
 | `project/environment` | Date, platform, project tree, and available commands |
-| `git/environment` | Branch or commit, recent commits, and working-tree summary |
+| `git/environment` | Branch or commit, recent commits, and working-tree summary (`shell` only) |
 | `project/instructions` | `AGENTS.md`, falling back to `CLAUDE.md` |
 | `skills/list` | Skills the `skill` tool can load |
 | `sandbox/grants` | Initial per-tool read, write, and domain grants when a sandbox is configured |
@@ -160,7 +160,7 @@ The bundled commands are selected by the profile:
 | `/skill NAME` | Load a skill as context for the next prompt |
 | `/sandbox [TOOL [OP VALUE]]` | Inspect or update a tool's effective policy or change its session grants |
 
-Only `shell` includes `/shell`. Only `default` and `shell` include `/skill` and `/sandbox`. See [Chat controls](CONFIG.md#chat) for client-owned commands, editor keys, and queued prompts, and [Record numbers](CONFIG.md#record-numbers) for command targets.
+`default` and `shell` include `/shell`, `/skill`, and `/sandbox`. `/shell` is a user command, not a model tool, so you can type `/shell mv ...` or `/shell rm ...` in `default` without giving the model shell access. See [Chat controls](CONFIG.md#chat) for client-owned commands, editor keys, and queued prompts, and [Record numbers](CONFIG.md#record-numbers) for command targets.
 
 Both compaction commands leave the source unchanged and open a child through the client. Startup context and the first user message are protected outside the recent-history allowance. They preserve recent turns' model-visible content in full, targeting 80 KiB of text and always keeping the latest turn. `/compact` summarizes the older conversation into the first user message, alongside the original user request preserved verbatim. Later compactions replace that summary rather than accumulating summaries. `/compact_tools` instead replaces older tool results, including images, with omission markers while preserving the conversation, tool calls, and exit status. Neither command creates a child when there is nothing to reduce. Automatic compaction switches to the child and continues the pending prompt there.
 

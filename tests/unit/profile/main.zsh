@@ -395,7 +395,7 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
     (.profile.tools | map(split("/") | last)) == ["read_file"] and
     .profile.config.read_file.sandbox.access.read == [$home + "/reference"]' <<<"$REPLY" >/dev/null
   sf_profile_resolve_args -p @profiles/default.jsonc
-  jq -e '.profile.system[0].text | startswith("You help with everyday local tasks")' \
+  jq -e '.profile.system[0].text | contains("# Local file tasks") and contains("<hook name=")' \
     <<<"$REPLY" >/dev/null
 )
 
@@ -413,49 +413,61 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
   mkdir "$tmp/project"
   cd "$tmp/project"
   print -r -- 'project-only marker' >AGENTS.md
+  today=$(date '+%Y-%m-%d')
   for name in default shell web_search; do
     args=()
     [[ $name == default ]] || args=(-p "$name")
     case $name in
       default)
         expected='["read_file","edit_file","write_file","list_files","grep_files","skill"]'
-        prompt='You help with everyday local tasks' ;;
+        prompt='# Local file tasks' ;;
       shell)
         expected='["shell","read_file","skill"]'
         prompt='# Shell tasks' ;;
       web_search)
         expected='["search_web","fetch_url"]'
-        prompt=$(date '+Today is %Y-%m-%d.') ;;
+        prompt="Today is $today." ;;
     esac
     SF_TEST_PROVIDER_REQUEST="$tmp/request.json" \
       "$ROOT/bin/shellfish" run --json --session-out "$tmp/$name.jsonl" "${args[@]}" \
       -m '{"provider":"'"$fixture_provider"'","request":{"model":"test-model"}}' hello >/dev/null
     assert_canonical_session "$tmp/$name.jsonl" end
-    jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" '
+    jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" --arg today "$today" '
       (.tools | map(.name)) == $expected and (.system | contains($prompt)) and
       all(.tools[]; .input_schema.properties | has("request_sandbox_access") | not) and
-      ((.messages | tostring | contains("project-only marker")) == ($name == "shell"))
+      (.messages | tostring |
+        (contains("project-only marker") == ($name != "web_search")) and
+        (contains("Date: " + $today) == ($name != "web_search")))
     ' "$tmp/request.json" >/dev/null || fail "$name sent the wrong tools, prompt, or project context"
     jq -es --arg name "$name" '
       .[0].profile as $profile |
       $profile.sandbox == null and
-      (any($profile.commands[]; endswith("/user_shell")) == ($name == "shell")) and
+      (any($profile.commands[]; endswith("/user_shell")) == ($name != "web_search")) and
       (any($profile.commands[]; endswith("/user_skill")) == ($name != "web_search")) and
-      ($name != "web_search" or $profile.hooks == []) and
+      ($profile.hooks | any(endswith("/autocompact"))) and
+      ($name != "default" or ($profile.hooks | all(contains("/git/") | not))) and
+      ($name != "web_search" or ($profile.hooks | length == 1)) and
       .[-1].content == [{type:"text",text:"hello\n"}]
     ' "$tmp/$name.jsonl" >/dev/null || fail "$name was not usable without init"
   done
   [[ ! -e $SHELLFISH_DIR/profiles && ! -e $SHELLFISH_DIR/sandbox && ! -e $SHELLFISH_DIR/system ]]
+  "$ROOT/bin/shellfish" command "$tmp/default.jsonl" shell 'print -r -- user-shell-marker' >/dev/null
+  jq -es '.[-1] | .type == "command_context" and
+    (.model_content[0].text | endswith("\nuser-shell-marker"))' \
+    "$tmp/default.jsonl" >/dev/null || fail 'default did not stage user shell output'
 
-  # Same-named local web components cannot replace the bundled ones.
+  # Web components use the same named lookup and deduplication as other profiles.
   mkdir -p "$SHELLFISH_DIR"/{system,tools/search_web,commands/help}
+  cp "$SF_SHARE/tools/search_web/"{manifest.json,run} "$SHELLFISH_DIR/tools/search_web/"
+  cp "$SF_SHARE/commands/help/"{manifest.json,run} "$SHELLFISH_DIR/commands/help/"
   print -r -- 'local prompt' >"$SHELLFISH_DIR/system/web_search"
-  sf_profile_resolve_args -p web_search -t @tools/search_web \
+  sf_profile_resolve_args -p web_search -t search_web \
     -m '{"provider":"'"$fixture_provider"'","request":{"model":"test-model"}}'
-  jq -e --arg share "$SF_SHARE/" '
-    (.profile | all(.commands[], .tools[]; startswith($share)) and
-      (.tools | length == 2) and (.system[0].text | contains("local prompt") | not))
-  ' <<<"$REPLY" >/dev/null || fail 'local components shadowed bundled web resources'
+  jq -e --arg local "$SHELLFISH_DIR" '
+    .profile | (.commands | index($local + "/commands/help")) != null and
+      (.tools | length == 2 and .[0] == ($local + "/tools/search_web")) and
+      .system == [{text:"local prompt"}]
+  ' <<<"$REPLY" >/dev/null || fail 'web profile did not honor local components'
 )
 
 # Manifests reject unknown fields, malformed templates, and bad preview hints.

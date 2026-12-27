@@ -74,7 +74,7 @@ shellfish run --json --session "$session" "Inspect the tests next"
 
 ## Configuration
 
-The bundled `default` profile handles notes, prose, and local files without shell or web tools. See [Bundled profiles](docs/PROFILE.md#bundled-profiles) for the other profiles, [Setup](docs/CONFIG.md#setup) for editable starter configuration, and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
+The bundled `default` profile handles notes, prose, and local files without giving the model shell or web tools. You can still type `/shell COMMAND` yourself. See [Bundled profiles](docs/PROFILE.md#bundled-profiles) for the other profiles, [Setup](docs/CONFIG.md#setup) for editable starter configuration, and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
 
 The Shellfish directory (typically `~/.shellfish/`) holds your editable configuration:
 
