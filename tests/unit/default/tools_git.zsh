@@ -41,7 +41,7 @@ assert_equal 'git: invalid input' "$(tool '{"operation":"push","args":["--force"
 assert_equal 'git: commit expects file paths, not a directory: .' \
   "$(tool '{"operation":"commit","message":"all","files":["."]}' || true)"
 tool '{"operation":"commit","message":"two notes","files":["a note","--force"]}' >/dev/null
-assert_equal ran "$(<"$GIT_TOOL_HOOK_LOG")"
+[[ ! -e $GIT_TOOL_HOOK_LOG ]] || fail 'the git tool ran a hook'
 assert_equal $'--force\na note' "$(git -C "$ours" diff-tree --no-commit-id --name-only -r HEAD)"
 assert_equal unrelated "$(git -C "$ours" diff --cached --name-only)"
 git -C "$ours" restore --staged -- unrelated
