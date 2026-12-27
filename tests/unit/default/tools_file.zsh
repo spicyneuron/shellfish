@@ -310,10 +310,12 @@ done
 # Bundled baselines declare only the access their tools need.
 for tool in "$tools"/*(/); do
   [[ -f $tool/run && -x $tool/run ]] || fail "${tool:t} has no executable run"
-  jq -e --arg name "${tool:t}" '
+  jq -e -L "$ROOT/libexec/run" --arg name "${tool:t}" '
+    include "sandbox-defaults";
     (.sandbox | if . then .access else . end) ==
       (if $name | IN("read_file", "list_files", "grep_files") then {read:["."]}
-       elif $name | IN("edit_file", "write_file") then {read:["."],write:["."]}
+       elif $name | IN("edit_file", "write_file") then {read:["."],write:["."],
+         deny_write:(sandbox_defaults.deny_write + ["**/.git"])}
        elif $name == "shell" then {read:["."],write:["."],execute:["."],pty:true}
        else false end)
   ' "$tool/manifest.json" >/dev/null || fail "${tool:t} has unexpected sandbox access"

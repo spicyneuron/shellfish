@@ -29,9 +29,9 @@ export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/fal
 export GIT_EDITOR=false GIT_SEQUENCE_EDITOR=false
 exec </dev/null 3>&- 2>&1
 
-# Hooks are project files that would run as commands.
+# Hooks and bare repositories are project files that would run as commands.
 repo_git() { command git --no-pager --literal-pathspecs -c color.ui=false \
-  -c core.hooksPath=/dev/null "$@" }
+  -c core.hooksPath=/dev/null -c safe.bareRepository=explicit "$@" }
 [[ $(repo_git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] ||
   refuse 'not in a Git working tree'
 

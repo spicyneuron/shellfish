@@ -114,3 +114,16 @@ assert_equal ours "$(<"$ours/shared file")"
 
 git -C "$ours" switch -qc local-only
 assert_equal 'git: the current branch has no upstream branch' "$(tool '{"operation":"push"}' || true)"
+
+# A folder laid out like a bare repository can name commands to run, so it is refused.
+mkdir -p "$tmp/planted"/{objects,refs}
+print -r -- 'ref: refs/heads/main' >"$tmp/planted/HEAD"
+cat >"$tmp/planted/config" <<CONFIG
+[core]
+  repositoryformatversion = 0
+  worktree = $tmp/planted
+  fsmonitor = touch $tmp/planted-ran
+CONFIG
+assert_equal 'git: not in a Git working tree' \
+  "$(cd -- "$tmp/planted" && "$runner" <<<'{"operation":"status"}' || true)"
+[[ ! -e $tmp/planted-ran ]] || fail 'the git tool ran a command from a bare repository'

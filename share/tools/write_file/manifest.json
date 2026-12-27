@@ -13,6 +13,16 @@
   "user_preview_lines": "full",
   "sandbox": {
     "paths": {"read": "file_path", "write": "file_path"},
-    "access": {"read": ["."], "write": ["."]}
+    "access": {
+      "read": ["."],
+      "write": ["."],
+      "deny_write": [
+        "**/.env", "**/.env.*", "**/.direnv/**", "**/.netrc",
+        "**/.git-credentials", "**/.npmrc", "**/.pypirc",
+        "**/*.key", "**/*.pem", "**/*.p12", "**/*.pfx",
+        "**/.shellfish", "**/.shellfish/**",
+        "**/.git/config", "**/.git/hooks/**", "**/.git"
+      ]
+    }
   }
 }

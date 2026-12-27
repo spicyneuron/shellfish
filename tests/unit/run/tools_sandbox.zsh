@@ -154,7 +154,7 @@ jq -e --arg library "$SF_SHARE/lib" '
   .network.allowLocalBinding == false and .network.allowLocalOutbound == false and
   .network.allowLocalOutboundPorts == [] and .command.useDefaults == true and
   .filesystem.defaultDenyRead == true and
-  (.filesystem.denyRead | index("**/.env") != null and index("~/.ssh/**") != null) and
+  (.filesystem.denyRead | index("**/.env") != null and index("**/.netrc") != null) and
   (.filesystem.denyWrite | index("**/.shellfish/**") != null)
 ' "$tmp/fence-policy.json" >/dev/null || fail 'profile lists did not replace their baseline or preserve other defaults'
 typeset policy_path

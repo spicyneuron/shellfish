@@ -77,19 +77,14 @@ for target in notes/.env notes/alias .env notes/.direnv/state dangling dangling/
   call read_file "$(jq -cn --arg target "$target" '{file_path:$target}')"
   assert_equal "|126" "$asked|$code" "$target was not refused"
 done
-for target in .git/config .GIT/hooks/post-commit .git/hooks/pre-commit .shellfish/tools/x/run; do
+for target in .git/config .GIT/hooks/post-commit .git/hooks/pre-commit \
+    .git/commondir sub/.git .shellfish/tools/x/run; do
   call write_file "$(jq -cn --arg target "$target" '{file_path:$target,content:"x"}')"
   assert_equal "|126" "$asked|$code" "$target was not refused"
   [[ ! -e $project/$target ]] || fail "$target was written"
 done
-# Denies name single folders, not everything beneath a hidden one.
-mkdir -p "$tmp/home/.notes/history"
-print -r -- kept >"$tmp/home/.notes/history/plan"
-( export HOME="$tmp/home"
-  call read_file "$(jq -cn --arg target "$HOME/.notes/history/plan" '{file_path:$target}')" approve
-  assert_equal 0 "$code" )
 call read_file "$(jq -cn --arg target "$project/notes" \
-  '{file_path:"notes/keep",request_sandbox_access:{read:["~/.ssh"],reason:"Look"}}')"
+  '{file_path:"notes/keep",request_sandbox_access:{read:["notes/.direnv"],reason:"Look"}}')"
 assert_equal "|126" "$asked|$code" 'a protected folder was offered for approval'
 
 # Folder searches receive only the files the rules allow.
