@@ -3,45 +3,26 @@
 emulate -R zsh
 setopt no_aliases
 
+# Shellfish replaces the path with the files the tool may search.
 decoded=$(jq -jes '
   def text: type == "string" and length > 0 and index("\u0000") == null;
   select(length == 1) | .[0] |
   select(type == "object" and (keys - ["ignore_case", "path", "pattern"] == []) and
     (.pattern | text and index("\n") == null) and
     (if has("ignore_case") then .ignore_case | type == "boolean" else true end) and
-    (if has("path") then .path | text else true end)) |
-  .pattern, "\u0000", (.path // "."), "\u0000", ((.ignore_case // false) | tostring), "\u0000"
+    (.path | type == "array" and all(.[]; text))) |
+  .pattern, "\u0000", ((.ignore_case // false) | tostring), "\u0000", (.path[] | ., "\u0000")
 ') || { print -r -- 'grep_files: invalid input'; exit 2; }
 fields=( "${(@0)${decoded%$'\0'}}" )
-pattern=$fields[1] target=$fields[2]
-[[ -f $target || -d $target ]] ||
-  { print -r -- "grep_files: not a file or folder: $target"; exit 2; }
-[[ $target != -* ]] || target=./$target
+pattern=$fields[1] files=( "${(@)fields[3,-1]}" )
+files=( "${(@)files:#(*/|).git/*}" )
 
-flags=(-IE -D skip)
-[[ $fields[3] != true ]] || flags+=(-i)
-files=("$target")
-if [[ -n ${SHELLFISH_PATH_RULES-} && -d $target ]]; then
-  source "$SHELLFISH_SHARE_DIR/lib/path-rules.zsh" &&
-    sf_path_rules "$SHELLFISH_PATH_RULES" || { print -r -- 'cannot load sandbox path rules'; exit 126; }
-  grep -E -e "$pattern" </dev/null >/dev/null 2>&1
-  (( $? == 1 )) || { print -r -- 'grep_files: invalid regular expression'; exit 2; }
-  files=()
-  if [[ ${target:P:t} != .git ]]; then
-    # The first pass must not expose filenames, even in diagnostics.
-    while IFS= read -r -d '' entry; do
-      sf_path_allowed read "$entry" && files+=( "$entry" )
-    done < <(grep -rl --null --exclude-dir=.git "${flags[@]}" -e "$pattern" -- "$target" 2>/dev/null)
-  fi
-else
-  flags+=(-r --exclude-dir=.git)
-fi
+flags=(-nHIEs -D skip)
+[[ $fields[2] != true ]] || flags+=(-i)
+grep -E -e "$pattern" </dev/null 2>&1
+(( $? == 1 )) || exit 2
 matched=0
-for (( first=0; first < $#files; first+=32 )); do
-  if grep -nH "${flags[@]}" -e "$pattern" -- "${files[@]:$first:32}" 2>&1; then
-    matched=1
-  elif (( $? != 1 )); then
-    exit 2
-  fi
+for (( first=0; first < $#files; first+=500 )); do
+  grep "${flags[@]}" -e "$pattern" -- "${(@)files:$first:500}" && matched=1
 done
 (( matched )) || print -r -- '(no matches)'

@@ -20,7 +20,6 @@ file_path=$fields[1]
 old_string=$fields[2]
 new_string=$fields[3]
 replace_all=$fields[4]
-sf_file_target edit_file "$file_path" || exit 2
 
 [[ -e $file_path || -L $file_path ]] || { printf 'edit_file: no such file: %s\n' "$file_path"; exit 2; }
 [[ ! -d $file_path ]] || { printf 'edit_file: %s is a directory\n' "$file_path"; exit 2; }

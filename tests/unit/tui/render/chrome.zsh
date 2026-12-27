@@ -30,7 +30,7 @@ sf_tui_transcript 79 20 || fail 'rendering the transcript failed'
 sf_tui_reset
 sf_tui_action details '' '' '' '' '' '' || fail 'cannot present empty session details'
 sf_tui_transcript 79 20 || fail 'rendering the transcript failed'
-[[ $SF_TUI_VIEWPORT_TEXT == *'Sandbox: not configured'* ]] ||
+[[ $SF_TUI_VIEWPORT_TEXT == *'Sandbox: off'* ]] ||
   fail "disabled sandbox was not rendered: $SF_TUI_VIEWPORT_TEXT"
 sf_tui_reset
 COLUMNS=40
@@ -54,7 +54,7 @@ typeset -gi SF_TUI_PERMISSION_DEADLINE=$(( SECONDS + 120 ))
 COLUMNS=80
 LINES=10
 sf_tui_repaint
-typeset permission_prompt=$'─ Allow shell outside of sandbox? ─────────────────────────────────────────────\npwd\n\nReason: host access\n1. [a]pprove\n2. [d]eny and continue (120s)\n3. [s]top and discuss\n'
+typeset permission_prompt=$'─ Allow shell to run with full permissions? ───────────────────────────────────\npwd\n\nReason: host access\n1. [a]pprove\n2. [d]eny and continue (120s)\n3. [s]top and discuss\n'
 [[ $PREDISPLAY == *$permission_prompt ]] || fail 'permission prompt was not rendered'
 # The countdown follows the choice that will apply.
 SF_TUI_PERMISSION_REVIEW='approve: authorized'

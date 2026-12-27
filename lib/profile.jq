@@ -80,11 +80,19 @@ def sandbox_path_fields: ["read", "write", "execute", "deny_read", "deny_write"]
 def sandbox_rule_fields:
   sandbox_path_fields + ["domains", "pty", "local_bind", "local_outbound", "local_ports"];
 
+# "processes" confines whatever a tool does, beyond the paths its call names.
 def sandbox_manifest:
-  type == "object" and (keys - ["config"]) == ["capabilities"] and
+  type == "object" and (keys - ["config", "requires"]) == ["capabilities"] and
   ((has("config") | not) or (.config | type == "object")) and
+  ((has("requires") | not) or (.requires | nonempty_control_free_string)) and
   (.capabilities | type == "array" and (length == (unique | length)) and
-    ((. - sandbox_rule_fields) == []));
+    ((. - sandbox_rule_fields - ["processes"]) == []));
+
+# A sandbox selection is false, one reference, or a list in order of preference.
+def sandbox_references(f):
+  if . == false then . elif type == "array" then map(f) else [f] end;
+def sandbox_selection(f):
+  . == false or (sandbox_references(.) | length > 0 and all(.[]; f));
 
 def sandbox_rules:
   type == "object" and
@@ -109,14 +117,12 @@ def tool_manifest:
     ((.required // []) | index("request_sandbox_access") == null)) and
   ((.environment // []) | type == "array" and length == (unique | length) and
     all(.[]; type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$"))) and
-  ((has("sandbox") | not) or (.sandbox |
-    type == "object" and (keys - ["access", "bypass", "paths", "required"]) == [] and
+  ((has("sandbox") | not) or .sandbox == false or (.sandbox |
+    type == "object" and (keys - ["access", "paths"]) == [] and
     ((has("access") | not) or (.access | sandbox_rules)) and
     ((has("paths") | not) or (.paths | type == "object" and length > 0 and
       all(to_entries[]; (.key | IN("read", "write")) and
-        (.value | type == "string" and $properties[.].type == "string")))) and
-    all(to_entries[] | select(.key | IN("bypass", "required")); .value | type == "boolean") and
-    ((.bypass and .required) | not)));
+        (.value | type == "string" and $properties[rtrimstr("/**")].type == "string"))))));
 
 # $path starts with a label, such as "profile work", followed by the field path.
 def config_error($path; $message):
@@ -164,8 +170,9 @@ def config_profile($path; $fields):
   del(."$schema") |
   config_assert((has("config") | not) or (.config | type == "object");
     $path + ["config"]; "must be an object") |
-  config_assert((has("sandbox") | not) or (.sandbox | nonempty_control_free_string);
-    $path + ["sandbox"]; "invalid sandbox reference") |
+  config_assert((has("sandbox") | not) or (.sandbox | sandbox_selection(nonempty_control_free_string));
+    $path + ["sandbox"]; "must be a reference, a list of references, or false") |
+  (if has("sandbox") then .sandbox |= sandbox_references(.) else . end) |
   reduce access_overrides.key as $name (.;
     ($path + ["config", $name, "sandbox"]) as $sandbox |
     .config[$name].sandbox |= config_object($sandbox; ["access"]) |
@@ -198,7 +205,7 @@ def relative_to($dir):
 def config_relative($kind; $dir):
   def each($field; f): if has($field) then .[$field] |= f else . end;
   if $kind == "model" then each("provider"; relative_to($dir))
-  else each("sandbox"; relative_to($dir)) |
+  else each("sandbox"; sandbox_references(relative_to($dir))) |
     profile_access(sandbox_paths(relative_to($dir))) |
     reduce (profile_fields[], "model") as $field (.;
       each($field; map(if $field == "model" and type == "object"
@@ -215,7 +222,7 @@ def model_merge($models):
 # Every path in a frozen profile through f.
 def header_paths(f):
   .model.provider |= f | .profile |= (.tools |= map(f) | .commands |= map(f) | .hooks |= map(f) |
-    (if has("sandbox") then .sandbox |= f else . end) |
+    (if has("sandbox") then .sandbox |= sandbox_references(f) else . end) |
     profile_access(sandbox_paths(f)));
 
 # Stored paths name bundled files "@...", files under HOME "~/...", and
@@ -252,7 +259,7 @@ def canonical_profile:
   type == "object" and
   (keys - ["config", "sandbox"]) == ["commands", "hooks", "system", "tools"] and
   ((has("config") | not) or (.config | type == "object")) and
-  ((has("sandbox") | not) or (.sandbox | stored_reference)) and
+  ((has("sandbox") | not) or (.sandbox | sandbox_selection(stored_reference))) and
   (.system | type == "array" and length <= 1 and all(.[]; type == "object" and
     keys == ["text"] and (.text | nul_free_string) and .text != "")) and
   (.tools | type == "array") and (.commands | type == "array") and (.hooks | type == "array") and

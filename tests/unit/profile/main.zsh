@@ -322,16 +322,21 @@ if sf_profile_resolve_args -p work -m bare; then
   fail 'invalid provider path was accepted'
 fi
 
-# Sandbox selection is a reference. A missing sandbox freezes its path and
+# Sandbox selection is a reference, a list, or false. A missing sandbox freezes its path and
 # refuses sandboxed tools at runtime. The flag takes precedence.
 sf_test_profile custom '{"sandbox":"./custom"}'
 sf_profile_resolve_args -p custom -m work
-jq -e --arg path "$SF_TEST_CONFIG/profiles/custom" '.profile.sandbox == $path' \
+jq -e --arg path "$SF_TEST_CONFIG/profiles/custom" '.profile.sandbox == [$path]' \
   <<<"$REPLY" >/dev/null || fail 'profile sandbox component did not resolve relative to its profile'
 (cd "$tmp" && sf_profile_resolve_args -p custom -m work --sandbox fence --sandbox ./other &&
   print -r -- "$REPLY") | read -r REPLY
-jq -e --arg path "$tmp/other" '.profile.sandbox == $path' \
+jq -e --arg path "$tmp/other" '.profile.sandbox == [$path]' \
   <<<"$REPLY" >/dev/null || fail 'sandbox option did not override the selected component'
+sf_profile_resolve_args -p custom -m work --sandbox '["fence","basic"]'
+jq -e --arg share "$SF_SHARE" '.profile.sandbox == [$share + "/sandboxes/fence", $share + "/sandboxes/basic"]' \
+  <<<"$REPLY" >/dev/null || fail 'sandbox option did not accept a list'
+sf_profile_resolve_args -p custom -m work --sandbox false
+jq -e '.profile.sandbox == false' <<<"$REPLY" >/dev/null || fail 'sandbox option did not turn it off'
 
 sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access":{"replace":true}}}}}'
 if sf_profile_resolve_args -p boxed -m work; then
@@ -346,7 +351,7 @@ for access in null '[]' '{"write":"/x"}' '{"read":null}' '{"domains":"example.co
     fail "profile accepted invalid sandbox access: $access"
   fi
 done
-for sandbox in null false 1 '{}' '[]'; do
+for sandbox in null true 1 '{}' '[]'; do
   sf_test_profile boxed "{\"sandbox\":$sandbox}"
   if sf_profile_resolve_args -p boxed -m work; then
     fail "profile accepted invalid sandbox selection: $sandbox"
@@ -435,14 +440,14 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
     jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" --arg today "$today" '
       (.tools | map(.name)) == $expected and (.system | contains($prompt)) and
       all(.tools[]; .name as $tool | (.input_schema.properties | has("request_sandbox_access")) ==
-        ($name == "default" and ($tool | IN("skill","git") | not))) and
+        ($tool | IN("skill","git","search_web","fetch_url") | not)) and
       (.messages | tostring |
         (contains("project-only marker") == ($name != "web_search")) and
         (contains("Date: " + $today) == ($name != "web_search")))
     ' "$tmp/request.json" >/dev/null || fail "$name sent the wrong tools, prompt, or project context"
     jq -es --arg name "$name" '
       .[0].profile as $profile |
-      $profile.sandbox == (if $name == "default" then "@sandboxes/auto" else null end) and
+      ($profile | has("sandbox") | not) and
       (any($profile.commands[]; endswith("/user_shell")) == ($name != "web_search")) and
       (any($profile.commands[]; endswith("/user_skill")) == ($name != "web_search")) and
       ($profile.hooks | any(endswith("/autocompact"))) and
@@ -542,7 +547,7 @@ sf_profile_components "$REPLY"
 jq -e --arg base "${tools:A}" '
   .tools | map(.name) == ["beta", "alpha", "gamma", "delta", "epsilon"] and
   .[0] == {name:"beta",command:($base + "/beta/run"),
-    manifest:{description:"beta tool",input_schema:{type:"object"},config:{}}}
+    manifest:{description:"beta tool",input_schema:{type:"object"},config:{},sandbox:{access:{}}}}
 ' <<<"$REPLY" >/dev/null
 cp "$tools/beta/manifest.jsonc" "$tools/beta/manifest.json"
 sf_profile_resolve_args -p tooled -m fixture
@@ -576,12 +581,13 @@ print -r -- '{"on":"stop"}' >"$catalog/hooks/stop/manifest.json"
 profile=$(jq -cn --arg root "$catalog" '
   {tools:["beta","alpha"],commands:["back","go"],hooks:["stop","start"]} |
   with_entries(.key as $kind | .value |= map($root + "/" + $kind + "/" + .)) |
-  . + {sandbox:($root + "/fence"), config:{go:{value:true}, start:{value:true},
+  . + {sandbox:[$root + "/fence"], config:{go:{value:true}, start:{value:true},
     fence:{value:true}, skills:["code-review"]}}
 ')
 sf_profile_components "$profile"
 jq -e --arg root "$catalog" '
-  keys == ["commands","hooks","shared_config","tools"] and
+  keys == ["commands","hooks","sandbox","shared_config","tools"] and
+  .sandbox == [$root + "/fence"] and
   .shared_config == {skills:["code-review"]} and
   (.tools | map(.name)) == ["beta","alpha"] and
   (.commands | map(.name)) == ["back","forward"] and
@@ -589,7 +595,7 @@ jq -e --arg root "$catalog" '
   (.hooks | map(.name)) == ["stop","start"] and
   .tools[0].command == $root + "/tools/beta/run" and
   .tools[0].manifest == {description:"literal \"text\"\nnext",
-    input_schema:{type:"object"},config:{}} and
+    input_schema:{type:"object"},sandbox:{access:{}},config:{}} and
   .commands[1].manifest.config == {value:true} and .commands[0].manifest.config == {} and
   .hooks[1].manifest.config == {value:true} and .hooks[0].manifest.config == {}
 ' <<<"$REPLY" >/dev/null || fail 'mixed catalog changed a manifest or its order'
@@ -631,7 +637,8 @@ chmod -x "$catalog/commands/go/run"
 sf_profile_components "$profile" && fail 'catalog accepted a nonexecutable command'
 [[ $SF_ERROR == "invalid commands reference: $catalog/commands/go" ]]
 sf_profile_components '{"tools":[],"commands":[],"hooks":[]}'
-jq -e '. == {tools:[],commands:[],hooks:[],shared_config:{}}' <<<"$REPLY" >/dev/null ||
+jq -e '. == {tools:[],commands:[],hooks:[],shared_config:{},
+  sandbox:["fence","basic" | $share + "/sandboxes/" + .]}' --arg share "$SF_SHARE" <<<"$REPLY" >/dev/null ||
   fail 'empty component lists left catalog entries'
 
 # Environment values load from the config directory's .env: selected names, or

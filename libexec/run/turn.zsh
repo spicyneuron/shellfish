@@ -11,6 +11,7 @@ source "$SF_ROOT/libexec/run/hooks.zsh"
 source "$SF_ROOT/libexec/run/tools.zsh"
 source "$SF_ROOT/libexec/run/permissions.zsh"
 source "$SF_ROOT/libexec/run/sandbox.zsh"
+source "$SF_ROOT/libexec/run/paths.zsh"
 source "$SF_ROOT/libexec/run/input.zsh"
 
 typeset -gA SF_RUN=(
@@ -102,18 +103,14 @@ sf_run_components() {
   sf_profile_components "$profile" || return
   sf_jq_fields -c --argjson components "$REPLY" '
     include "lib/fields";
-    . as $profile |
     ($components | to_entries[] | entry(.key; .value | tojson)),
-    entry("sandbox_directory"; $profile.sandbox // ""),
     entry("lifecycles"; $components |
       [.hooks[].manifest.on] |
       unique | join(" ")),
     ("ok" | field)
-  ' <<<"$profile" || { sf_fail 'cannot prepare components'; return; }
+  ' -n || { sf_fail 'cannot prepare components'; return; }
   SF_RUN+=( "${reply[@]}" )
-  if [[ -n $SF_RUN[sandbox_directory] ]]; then
-    sf_run_sandbox_load "$profile"
-  fi
+  sf_run_sandbox_load "$profile"
 }
 
 sf_run_inspect() {
@@ -233,12 +230,6 @@ sf_run_turn() {
               outcome=$REPLY
             elif [[ -z $SF_TOOL_PLAN[executable] ]]; then
               sf_run_tool_refused "tool is not allowed: $name" 127
-              outcome=$REPLY
-            elif [[ $SF_TOOL_PLAN[sandbox_required] == true && $SF_TOOL_PLAN[sandbox] == false ]]; then
-              sf_run_tool_refused "tool requires a sandbox: $name (no sandbox configured)" 126
-              outcome=$REPLY
-            elif [[ $SF_TOOL_PLAN[sandbox] == true ]] && ! sf_run_sandbox_check; then
-              sf_run_tool_refused "$SF_ERROR" 126
               outcome=$REPLY
             else
               sf_run_authorize "$session" "$turn_state" || { failure=$SF_ERROR; break; }

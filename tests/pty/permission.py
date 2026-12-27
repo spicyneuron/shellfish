@@ -75,7 +75,7 @@ def test_permission_decision_restores_draft():
         session.send(draft.encode() + b"\x0c")
         session.wait_after(draft_mark, draft, view=session.typed)
         release.touch()
-        session.wait_after(mark, "Allow shell outside of sandbox?")
+        session.wait_after(mark, "Allow shell to run with full permissions?")
         session.wait_after(mark, "[d]eny and continue (")
         session.send(b"d")
 
@@ -125,7 +125,7 @@ print -r -u3 -- '{"action":"approve","reason":"ok"}'
             }))
             mark = len(session.output)
             session.send(b"review access\r")
-            session.wait_after(mark, "Allow shell outside of sandbox?")
+            session.wait_after(mark, "Allow shell to run with full permissions?")
             if pending:
                 session.wait_after(mark, "Reviewer: checking")
                 session.send(b"a")
@@ -149,7 +149,7 @@ print -r -u3 -- '{"action":"approve","reason":"ok"}'
 
 
 def test_permission_grant_for_session():
-    granted = tempfile.mkdtemp()
+    granted = "/usr/share"
     grant = {"request_sandbox_access": {"read": [granted], "reason": "read the fixture"}}
     session = Session(
         explicit_session=True,
@@ -179,7 +179,6 @@ def test_permission_grant_for_session():
                               "value": {"read": [str(Path(granted).resolve())], "write": [], "domains": []}}
     finally:
         session.close()
-        os.rmdir(granted)
 
 
 def test_permission_stop_cancels_pending_tools():
@@ -196,7 +195,7 @@ def test_permission_stop_cancels_pending_tools():
         try:
             mark = len(session.output)
             session.send(b"cancel tools\r")
-            session.wait_after(mark, "Allow shell outside of sandbox?")
+            session.wait_after(mark, "Allow shell to run with full permissions?")
             session.send(key)
             _, records = session.wait_session_records(
                 7, path=session.explicit_session

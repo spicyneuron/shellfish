@@ -27,7 +27,7 @@ shellfish -p '{"tools": ["read_file"], "system": [{"text": "Review without editi
 
 | Field | Meaning | Command-line option |
 | --- | --- | --- |
-| `sandbox` | Sandbox component | `--sandbox REF` |
+| `sandbox` | Sandbox, list of sandboxes in order of preference, or `false` | `--sandbox REF\|JSON` |
 | `system` | Prompt files or inline `{"text": "..."}`, concatenated in order | `--system REF\|JSON` |
 | `tools` | Tools exposed to the model | `-t, --tool REF` |
 | `commands` | Commands the user runs as `/NAME` instead of submitting a prompt | `--command REF` |
@@ -60,14 +60,30 @@ Selected components must have distinct config keys. Shared settings such as `con
 
 ## Sandbox
 
-The bundled `default` profile selects the `auto` [sandbox component](COMPONENTS.md#sandboxes). It uses Fence when available. Otherwise it checks the file paths passed to supported tools against their sandbox rules, following symlinks. It trusts the tool code and does not contain processes. Tools it cannot check, such as `shell`, refuse to run unless they support an approved, one-call unrestricted request.
+Each tool has access rules. Shellfish runs a call that stays inside them, and asks you when a call goes outside them or cannot be checked. Protected files are refused without asking.
 
-To require [Fence](https://github.com/fencesandbox/fence) on `PATH`, set `"sandbox": "fence"` in your profile or run `shellfish --sandbox fence`. Without a selected sandbox, tools run with your permissions and do not ask for access. Tools that require a sandbox refuse calls instead.
+The sandbox decides which calls can be held to the rules:
+
+| Sandbox | What it can hold to the rules |
+| --- | --- |
+| `fence` | Any tool, using [Fence](https://github.com/fencesandbox/fence) on `PATH` |
+| `basic` | Only tools that name the paths they use, such as `read_file`. Every `shell` call asks to run with your full permissions |
+
+`basic` trusts a tool to use only the paths it names, and does not contain processes.
+
+Without a setting, Shellfish uses Fence when it is installed and `basic` otherwise. Set `sandbox` in a profile, or pass `--sandbox`, to choose:
+
+```jsonc
+"sandbox": ["fence", "basic"]  // the first one that works on this machine
+"sandbox": "fence"             // only Fence, refusing calls when it is missing
+"sandbox": false               // no protection: tools run with your permissions
+```
+
+A few bundled tools always run outside the sandbox without asking: `skill`, `subagent`, `git`, `fetch_url`, and `search_web`. A subagent's own tools follow its profile.
 
 A tool declares its baseline in its manifest. Override it under `config.NAME.sandbox.access`:
 
 ```jsonc
-"sandbox": "fence",
 "config": {
   "shell": {"sandbox": {"access": {
     "read": [".", "~/.cargo", "~/go/pkg"],
@@ -91,27 +107,27 @@ Access rules use the same fields in a tool manifest and a profile:
 
 Each supplied field replaces its default. Include `"."` to keep the session directory when setting a path list, or use `[]` to clear a list. Denies take precedence over access grants. Paths need not exist. Paths starting with `./` or `../` resolve against the profile file's directory, or the working directory in `--config` and inline profiles. Other relative paths and patterns are relative to the session directory. Use `~` for home paths and `@` for paths in the bundled Shellfish directory.
 
-If the selected sandbox is unavailable or cannot enforce a tool's rules, Shellfish refuses the call instead of running it unsandboxed. Requests for unsupported access are refused without prompting for approval.
+If no selected sandbox is available, Shellfish refuses sandboxed calls instead of running them unprotected.
 
-Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. A manifest or a profile can replace either deny list without changing the other. If you replace a deny list, include every protection you still want.
+Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories, `.git/config`, and `.git/hooks`, because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. A manifest or a profile can replace either deny list without changing the other. If you replace a deny list, include every protection you still want.
 
-`edit_file` and `write_file` refuse to change `.git` paths even without a sandbox. Git hooks configured elsewhere in the project are ordinary project files. With the path sandbox, `list_files` may show a protected filename. `grep_files` does not return matches or diagnostics from protected files.
+`list_files` may show a protected filename. `grep_files` skips protected files unless the sandbox is off.
 
 `/sandbox` lists profile adjustments and session grants by tool, and `/sandbox shell` shows them for one tool. `/sandbox shell +read ~/reference` adds a `read` grant, and `/sandbox shell +domain github.com` adds a `domains` grant. Use `-read` or `-domain` to remove a session addition. These commands cannot remove permissions from the frozen profile or the tool's baseline.
 
 ### Sandbox access approval
 
-Every sandboxed tool lets the model request specific access with `request_sandbox_access`, naming `read` or `write` directories or `domains` and a `reason`. Relative paths resolve against the session directory. Approved access keeps the call sandboxed. Calls that omit the request run sandboxed without approval.
+Every sandboxed tool lets the model request specific access with `request_sandbox_access`, naming `read` or `write` directories or `domains` and a `reason`. Relative paths resolve against the session directory. Approved access keeps the call sandboxed. Shellfish makes the request itself when a call names a path outside the rules, or when the sandbox cannot hold the call to them. For a new file, it asks for the nearest folder that exists.
 
-A tool whose manifest sets `sandbox.bypass` to `true` also permits `unrestricted: true` in that same object, with a reason and no listed access. Approval runs only that call outside the sandbox. Unrestricted access cannot be approved for the session. Approving listed access for the session appends a grant to the current session without switching files.
+The model can instead request `unrestricted: true`, with a reason and no listed access. Approval runs that one call with your full permissions, including access to protected files, and cannot be kept for the session. Approving listed access for the session appends a grant to the current session without switching files.
 
-The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full 120-second wait restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after 120 seconds. Without an interactive client, reviewer decisions apply immediately; without a decision, access is denied.
+The approval prompt appears immediately and shows the operation alongside the requested access, with paths resolved against the session directory. Permission review hooks run alongside it. Your answer takes priority and cancels an unfinished review. Otherwise, a reviewer's verdict applies ten seconds after it arrives. Pressing another key takes control, so no verdict applies and the full 120-second wait restarts. If reviewers defer or fail, the prompt waits for your decision. Unanswered prompts are denied after 120 seconds. Without an interactive client, such as in scripts and background subagents, reviewer decisions apply immediately; without a decision, access is denied.
 
 The user can approve specific access for the rest of the session, which adds it to the session's grants as `/sandbox` would and tells the model it can reuse that access. Later requests ask only for access beyond the tool's effective policy, including manifest access, profile overrides, and session grants. Unrestricted execution always requires a fresh approval, and reviewers approve only one call. Requests receive a pending, approved, denied, or cancelled badge independently of component display templates.
 
 ## Bundled profiles
 
-Select a profile with `shellfish -p NAME`. None requires `init` or Fence. Only `default` selects the `auto` sandbox. The model is selected separately. If you use a hosted model, it still receives the file contents you ask the agent to read.
+Select a profile with `shellfish -p NAME`. None requires `init` or Fence. Without Fence, `shell` asks before every command. The model is selected separately. If you use a hosted model, it still receives the file contents you ask the agent to read.
 
 | Profile | Use it for | Tools |
 | --- | --- | --- |
@@ -134,13 +150,13 @@ The bundled `web_search` profile puts today's date in the system prompt when a s
 | `skill` | Load an advertised Agent Skill |
 | `git` | Inspect status, dated history, differences, or earlier file contents. Commit named files, or pull or push the current branch's upstream |
 
-The `git` tool runs outside the sandbox so your Git configuration, identity, credentials, and hooks work normally. It does not take arbitrary Git arguments or force a push. For `commit`, supply a message and exact file paths. Other staged files are not included. `pull` requires Git 2.38 or newer. It fetches the upstream and checks the merge before changing the local branch, index, or working tree. If the trial merge finds conflicts, it reports the files without merging.
+The `git` tool runs outside the sandbox so your Git configuration, identity, and credentials work normally. It skips Git hooks, which could run project files as commands. Use `/shell git commit` when you want them. It does not take arbitrary Git arguments or force a push. For `commit`, supply a message and exact file paths. Other staged files are not included. `pull` requires Git 2.38 or newer. It fetches the upstream and checks the merge before changing the local branch, index, or working tree. If the trial merge finds conflicts, it reports the files without merging.
 
 For `log`, `diff`, and `show`, you can select a `revision` and narrow to one literal `file` path relative to the working directory. The revision defaults to HEAD. `log` lists up to 15 commits with dates. To look further back, start another page at an older commit, such as the parent of the last result. `diff` compares the revision with the working tree. `show` with a file returns its contents at the revision, not a diff.
 
 `read_file` defaults to WebP at quality 75 and at most 2000 pixels on the long edge. Set `"config": {"read_file": {"image_format": "jpeg", "image_quality": 60, "image_max_edge": 1024}}` to choose `webp`, `jpeg`, or `png`, quality 1 to 100, and a long edge of 1 to 8000 pixels. Smaller images can cost fewer tokens. Anthropic refuses images over 2000 pixels on a side once a request holds more than 20 images, so a larger limit can break long sessions. Without ImageMagick, images needing re-encoding become JPEG when `sips` cannot write the chosen format. An image already in the chosen format and within the size limit is sent unchanged.
 
-The `default` and `shell` profiles load project context, advertise available skills, and report grants when a sandbox is configured. Only `shell` loads Git context and reports Git identity changes. All three profiles compact automatically near a known context-window limit.
+The `default` and `shell` profiles load project context, advertise available skills, and report grants unless the sandbox is off. Only `shell` loads Git context and reports Git identity changes. All three profiles compact automatically near a known context-window limit.
 
 The startup hooks in `default` and `shell` record context once:
 
@@ -150,7 +166,7 @@ The startup hooks in `default` and `shell` record context once:
 | `git/environment` | Branch or commit, recent commits, and working-tree summary (`shell` only) |
 | `project/instructions` | `AGENTS.md`, falling back to `CLAUDE.md` |
 | `skills/list` | Skills the `skill` tool can load |
-| `sandbox/grants` | Initial per-tool read, write, and domain grants when a sandbox is configured |
+| `sandbox/grants` | Initial per-tool read, write, and domain grants, unless the sandbox is off |
 
 The bundled commands are selected by the profile:
 

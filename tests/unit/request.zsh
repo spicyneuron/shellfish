@@ -96,7 +96,7 @@ ZSH
   jq -cn --arg name "$name" '
     {description:("Describe " + $name),
      input_schema:{type:"object",properties:{path:{type:"string"}}}} +
-    if $name == "alpha" then {sandbox:{bypass:true}} else {} end
+    if $name == "alpha" then {} else {sandbox:false} end
   ' >"$tmp/tools/$name/manifest.json"
 done
 head -n 1 "$session" | jq -c --arg root "$tmp/tools/" '

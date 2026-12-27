@@ -12,7 +12,12 @@
       "description": "Overrides by component name, plus shared settings. Sandboxable tools accept overrides under sandbox.access."
     },
     "sandbox": {
-      "$ref": "#/$defs/reference"
+      "description": "A sandbox, a list to try in order, or false to turn protection off. Defaults to fence, then basic.",
+      "anyOf": [
+        {"$ref": "#/$defs/reference"},
+        {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/reference"}},
+        {"const": false}
+      ]
     },
     "system": {
       "type": "array",

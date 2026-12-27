@@ -27,17 +27,19 @@ assert_equal '(no entries)' \
 assert_equal 'list_files: invalid input' \
   "$(run_tool list_files '{"glob":"../*"}' || true)"
 
-# Search with extended expressions and skip binary files and .git directories.
+# Search the files Shellfish lists, with extended expressions, skipping binary
+# files and .git directories.
+typeset notes='["Notes folder/Plan.md","Notes folder/binary.dat","Notes folder/drafts/Next.md","Notes folder/drafts/.git/Hidden.md"]'
 assert_equal $'Notes folder/Plan.md:2:Budget [draft]\nNotes folder/drafts/Next.md:1:Budget [draft]' \
-  "$(run_tool grep_files '{"path":"Notes folder","pattern":"^budget|^bill","ignore_case":true}' | LC_ALL=C sort)"
-print -r -- '-draft' >"$tmp/-"
-assert_equal './-:1:-draft' "$(run_tool grep_files '{"path":"-","pattern":"-draft"}')"
-assert_equal '(no matches)' "$(run_tool grep_files '{"path":"Notes folder","pattern":"budget"}')"
-assert_equal 'grep_files: invalid input' "$(run_tool grep_files '{"pattern":"\n"}' || true)"
+  "$(run_tool grep_files '{"path":'"$notes"',"pattern":"^budget|^bill","ignore_case":true}')"
+print -r -- '-draft' >"$tmp/-draft"
+assert_equal '-draft:1:-draft' "$(run_tool grep_files '{"path":["-draft"],"pattern":"-draft"}')"
+assert_equal '(no matches)' "$(run_tool grep_files '{"path":'"$notes"',"pattern":"budget"}')"
+assert_equal 'grep_files: invalid input' "$(run_tool grep_files '{"path":[],"pattern":"\n"}' || true)"
 assert_equal 'grep_files: invalid input' \
-  "$(run_tool grep_files '{"pattern":"draft","ignore_case":"true"}' || true)"
+  "$(run_tool grep_files '{"path":[],"pattern":"draft","ignore_case":"true"}' || true)"
 integer regex_code=0
-run_tool grep_files '{"pattern":"["}' >/dev/null || regex_code=$?
+run_tool grep_files '{"path":[],"pattern":"["}' >/dev/null || regex_code=$?
 assert_equal 2 "$regex_code" 'invalid regular expression was not a search failure'
 
 # Oversized results reach the model with the shared capture marker and a tail.
@@ -64,7 +66,7 @@ chmod +x "$capture_provider/run"
 (
   cd -- "$tmp"
   SHELLFISH_MAX_CAPTURE_KB=32 CAPTURE_REQUEST="$capture_request" "$ROOT/bin/shellfish" run --json \
-    -p '{}' --sandbox auto -t list_files -t grep_files \
+    -p '{}' --sandbox basic -t list_files -t grep_files \
     -m '{"provider":"'"$capture_provider"'","endpoint":"https://example.invalid/test","request":{"model":"test"}}' \
     'scan files' >/dev/null
 )
@@ -82,21 +84,6 @@ assert_equal $'L1-1 of 1\n1\talpha' \
   "$(run_tool read_file '{"file_path":"file-tool.txt"}')"
 : >"$tmp/empty.txt"
 assert_equal '(empty)' "$(run_tool read_file '{"file_path":"empty.txt"}')"
-
-# Git metadata stays off limits to the write tools even without a sandbox.
-mkdir -p "$tmp/repo/.git" "$tmp/worktree"
-print -r -- 'gitdir: elsewhere' >"$tmp/worktree/.git"
-print -r -- 'original' >"$tmp/repo/.git/config"
-ln -s "$tmp/repo/.git/config" "$tmp/config-link"
-assert_equal 'write_file: cannot modify Git metadata: worktree/.git' \
-  "$(run_tool write_file '{"file_path":"worktree/.git","content":"changed"}' || true)"
-assert_equal 'write_file: cannot modify Git metadata: repo/.git/hooks/new' \
-  "$(run_tool write_file '{"file_path":"repo/.git/hooks/new","content":"changed"}' || true)"
-assert_equal 'edit_file: cannot modify Git metadata: config-link' \
-  "$(run_tool edit_file '{"file_path":"config-link","old_string":"original","new_string":"changed"}' || true)"
-[[ ! -e $tmp/repo/.git/hooks ]]
-assert_equal 'gitdir: elsewhere' "$(<"$tmp/worktree/.git")"
-assert_equal original "$(<"$tmp/repo/.git/config")"
 
 typeset long_line=${(l:10000::x:)''}
 printf 'first\n%s\nlast\n' "$long_line" >"$tmp/long.txt"
@@ -322,12 +309,10 @@ done
 for tool in "$tools"/*(/); do
   [[ -f $tool/run && -x $tool/run ]] || fail "${tool:t} has no executable run"
   jq -e --arg name "${tool:t}" '
-    .sandbox.access ==
-      (if $name == "fetch_url" then {domains:["r.jina.ai"]}
-       elif $name == "search_web" then {domains:["mcp.exa.ai"]}
-       elif $name | IN("read_file", "list_files", "grep_files") then {read:["."]}
+    (.sandbox | if . then .access else . end) ==
+      (if $name | IN("read_file", "list_files", "grep_files") then {read:["."]}
        elif $name | IN("edit_file", "write_file") then {read:["."],write:["."]}
        elif $name == "shell" then {read:["."],write:["."],execute:["."],pty:true}
-       else null end)
+       else false end)
   ' "$tool/manifest.json" >/dev/null || fail "${tool:t} has unexpected sandbox access"
 done

@@ -44,5 +44,6 @@ def sandbox_defaults:
      "**/.env", "**/.env.*", "**/.direnv/**", "**/.netrc",
      "**/.git-credentials", "**/.npmrc", "**/.pypirc",
      "**/*.key", "**/*.pem", "**/*.p12", "**/*.pfx",
-     "**/.shellfish", "**/.shellfish/**"
+     "**/.shellfish", "**/.shellfish/**",
+     "**/.git/config", "**/.git/hooks/**"
    ]};

@@ -1,6 +1,0 @@
-{
-  "capabilities": [
-    "read", "write", "execute", "deny_read", "deny_write",
-    "domains", "pty", "local_bind", "local_outbound", "local_ports"
-  ]
-}

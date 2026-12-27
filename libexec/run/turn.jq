@@ -13,7 +13,7 @@ include "libexec/run/sandbox-defaults";
 # Models that fill every schema field send empty requests, so null, false, "",
 # and an object listing nothing all mean none, whatever its reason. Domains are
 # case-insensitive.
-def requested_access($bypass_allowed):
+def requested_access:
   if . == null or . == false or . == "" then null
   elif type != "object" then {problem:"request_sandbox_access must be an object"}
   elif (keys - ["read", "write", "domains", "unrestricted", "reason"]) != [] then
@@ -32,7 +32,6 @@ def requested_access($bypass_allowed):
       {problem:"request_sandbox_access reason must be at most 1000 characters"}
     elif .unrestricted then
       if $listed then {problem:"request_sandbox_access unrestricted takes no read, write, or domains"}
-      elif $bypass_allowed | not then {problem:"sandbox bypass is not allowed"}
       else {access:{unrestricted:true},reason} end
     elif any(.domains[]?; sandbox_domain | not) then
       {problem:"request_sandbox_access domains must be hostnames or *.hostname"}
@@ -49,9 +48,9 @@ def add_sandbox_grants($grants):
   reduce ($grants // {} | to_entries[]) as {$key, $value} (.;
     if $value == [] then . else .[$key] |= (. // []) + ($value - (. // [])) end);
 
-def sandbox_view($profile; $tools; $grants; $capabilities):
-  if $profile.sandbox then {grants:$grants, capabilities:$capabilities, tools:(
-    reduce ($tools[] | select(.manifest.sandbox)) as $tool ({};
+def sandbox_view($profile; $tools; $grants; $sandbox):
+  if $profile.sandbox != false then $sandbox + {grants:$grants, tools:(
+    reduce ($tools[] | select(.manifest.sandbox != false)) as $tool ({};
       .[$tool.name] = ($profile.config[$tool.name].sandbox.access // {} |
         add_sandbox_grants($grants[$tool.name]))))}
   else null end;
@@ -65,10 +64,10 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
   ($tool.manifest // {}) as $manifest |
   # Hooks and the tool see the operation without the model's access request.
   ($input | del(.request_sandbox_access)) as $operation |
-  ($profile.sandbox and ($manifest.sandbox // false)) as $sandboxable |
+  ($profile.sandbox != false and $manifest.sandbox != false) as $sandboxable |
   (if $tool == null or ($sandboxable | not) then {status:"none"}
    else $input.request_sandbox_access |
-     requested_access($manifest.sandbox.bypass // false) |
+     requested_access |
      if . == null then {status:"none"}
      elif .problem then {status:"invalid",reason:.problem}
      else {status:"pending",reason,access} end
@@ -88,11 +87,12 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
    environment:(($tool.manifest.environment // []) | join(" ")),
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,
-   paths:($manifest.sandbox.paths // {} | map_values(. as $field |
-     if $operation | has($field) then $operation[$field]
-     else $manifest.input_schema.properties[$field].default end)),
-   sandbox:$sandboxable,
-   sandbox_required:($manifest.sandbox.required // false)};
+   # The paths a call names. A "/**" declaration takes a folder's files.
+   paths:($manifest.sandbox | objects // {} | .paths // {} | map_values(
+     rtrimstr("/**") as $field | {field:$field, tree:endswith("/**"),
+       path:(if $operation | has($field) then $operation[$field]
+         else $manifest.input_schema.properties[$field].default end)})),
+   sandbox:$sandboxable};
 
 def tool_refusal($reason; $exit_code):
   {output:{stdout:$reason,stderr:$reason,exit_code:$exit_code},ran:false};
@@ -162,7 +162,7 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
     (tool_plan($header.profile; $tool; $call; $turn; $max_capture) as $plan |
       ($grants[$plan.name] // {read:[],write:[],domains:[]}) as $kept |
       $plan | .grants = $kept |
-      .sandbox_rules = (sandbox_defaults + ($tool.manifest.sandbox.access // {}) |
+      .sandbox_rules = (sandbox_defaults + (($tool.manifest.sandbox | objects | .access) // {}) |
         add_sandbox_grants($kept) | add_sandbox_grants({read:[$share + "/lib"]})) |
       to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then

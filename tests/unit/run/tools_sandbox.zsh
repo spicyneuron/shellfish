@@ -24,8 +24,8 @@ ZDOTDIR=$no_fence PATH="$no_fence:/usr/bin:/bin" SF_TEST_PROVIDER_TOOL_CALL=1 \
   sf_test_run sandbox "$session" >"$stream" 2>/dev/null ||
   fail 'missing sandbox runner failed the turn'
 jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
-  .exit_code == 126 and (.user_text | contains("sandboxing requires fence")) and
-  (.model_content[0].text | contains("sandboxing requires fence"))
+  .exit_code == 126 and (.user_text | contains("fence sandbox requires fence")) and
+  (.model_content[0].text | contains("fence sandbox requires fence"))
 ' <"$stream" >/dev/null || fail 'missing sandbox runner was not skipped'
 
 # A tool's own stderr stays out of model content even for a launch-like status.

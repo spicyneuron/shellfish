@@ -26,6 +26,27 @@ sf_run_tool_line() {
   sf_run_component_content "$REPLY"
 }
 
+# Replace each folder a call names with the files it may read there. Clears
+# execution_input, with a refusal in REPLY, when there is nothing to read.
+sf_run_tool_files() {
+  local trees field target
+  trees=$(jq -r '.[] | select(.tree and (.path | type == "string" and . != "" and
+    (test("[[:cntrl:]]") | not))) | .field, .path' <<<"$SF_TOOL_PLAN[paths]") ||
+    { sf_fail 'cannot read tool paths'; return; }
+  for field target in ${(f)trees}; do
+    [[ $target == /* ]] || target=$cwd/$target
+    if [[ ! -f $target && ! -d $target || ! -r $target ]]; then
+      sf_run_tool_refused "cannot read file or folder: $target" 2
+      execution_input=''
+      return 0
+    fi
+    execution_input=$(sf_run_path_files "${target#$cwd/}" $sandbox |
+      jq -cRs --arg field "$field" --slurpfile input <(print -r -- "$execution_input") '
+        . as $files | $input[0] | .[$field] = ($files | split("\u0000") | map(select(. != "")))') ||
+      { sf_fail 'cannot list files'; return; }
+  done
+}
+
 sf_run_tool_execute() {
   setopt local_options no_err_exit
   local session=$1 command=$SF_TOOL_PLAN[executable]
@@ -46,6 +67,9 @@ sf_run_tool_execute() {
       return
     fi
   fi
+
+  sf_run_tool_files || return
+  [[ -n $execution_input ]] || return 0
 
   sf_environment_load "$selected" || return
   config_dir=$REPLY
@@ -82,8 +106,7 @@ sf_run_tool_execute() {
     # The component receives host paths separately from the tool's stdin and fd 3.
     spec=$(jq -c --arg cwd "$cwd" --arg executable "${command:A}" \
       --argjson config "$SF_TOOL_PLAN[config]" \
-      --argjson paths "$SF_TOOL_PLAN[paths]" \
-      '{cwd:$cwd,executable:$executable,rules:.,config:$config,paths:$paths}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
+      '{cwd:$cwd,executable:$executable,rules:.,config:$config}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
       { sf_fail 'cannot prepare sandbox request'; return; }
     # A successful exec replaces the launcher and never runs its exit trap.
     process_command=( /usr/bin/env -i "${arguments[@]}" "SHELLFISH_CONFIG=$SF_RUN[sandbox_config]" /bin/sh -c '

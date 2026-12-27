@@ -100,7 +100,7 @@ jq -e -s 'any(.[]; .type == "hook_result" and
     contains("- shell domains: [\"example.com\"]") and
     (contains("private") | not)))' "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup did not report initial sandbox grants by tool'
-startup shell --config "$sandbox_config"
+startup shell --config "$sandbox_config" --sandbox false
 jq -e -s 'all(.[]; (.model_content[0].text // "" | contains("<context script=\"sandbox/grants\">") | not))' \
   "$tmp/startup.jsonl" >/dev/null ||
   fail 'startup advertised inactive sandbox grants'
@@ -210,6 +210,7 @@ jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   call shell +domain GitHub.COM | jq -es '.[0].value.domains == ["github.com"]' >/dev/null
   call shell | jq -er .user_text | grep -F "$tmp/project/dir" >/dev/null
   call shell | jq -er .user_text | grep -F 'github.com' >/dev/null
+  call shell | jq -er .user_text | grep -Fx 'Sandbox: fence' >/dev/null
   call read_file | jq -er .user_text | grep -F '(none)' >/dev/null
   call shell -read "$tmp/project/dir" | jq -es '.[0].value == {read:[],write:[],domains:["github.com"]}' >/dev/null
   call shell -domain github.com | jq -es '.[0] == {type:"state_update",name:"sandbox/shell",value:null}' >/dev/null
@@ -217,10 +218,12 @@ jq -c --arg cwd "${tmp:A}/project" '.cwd=$cwd |
   [[ $(call shell | jq -er .user_text) != *github.com* ]] || fail 'cleared grant still listed'
   head -n 1 "$sandbox_session" | cmp -s "$tmp/sandbox-header" -
 
-  jq -c 'del(.profile.sandbox)' "$tmp/sandbox-header" >"$sandbox_session"
+  jq -c '.profile.sandbox=["@sandboxes/basic"]' "$tmp/sandbox-header" >"$sandbox_session"
+  [[ $(call | jq -er .user_text) == 'Sandbox: basic (asks before'* ]] || fail 'basic sandbox was not reported'
+  jq -c '.profile.sandbox=false' "$tmp/sandbox-header" >"$sandbox_session"
   for args in '' 'shell +read dir'; do
-    call ${=args} | jq -es 'map([.type,.user_text]) == [["_notice","Sandbox: not configured\n"]]' >/dev/null ||
-      fail 'sandbox command did not report the missing configuration'
+    call ${=args} | jq -es 'map([.type,.user_text]) == [["_notice","Sandbox: off\n"]]' >/dev/null ||
+      fail 'sandbox command did not report that it is off'
   done
 )
 

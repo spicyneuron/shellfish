@@ -38,14 +38,16 @@ def model_actions:
   [["identity", identity]];
 def commands_actions: [["commands"] + (.profile.commands // [])];
 
-# Component names drop their directory prefix. An unconfigured sandbox has no
+# Component names drop their directory prefix. A disabled sandbox has no
 # grant counts.
 def details_actions:
   def names(kind):
     [.profile[kind][]? | sub("^.*" + kind + "/"; "")] | join(", ");
   [["details", names("tools"), names("commands"), names("hooks")] +
     (.profile |
-      if .sandbox then [(.sandbox | split("/") | last)] +
+      if .sandbox != false then
+        [.sandbox // "default" | if type == "array" then . else [.] end |
+          map(split("/") | last) | join(" or ")] +
         [("read", "write", "domains") as $kind |
           [.config[]? | objects | .sandbox.access[$kind][]?] | length | tostring]
       else ["", "", "", ""] end)];
@@ -140,7 +142,7 @@ def event_actions($window; $drawn):
   elif .type == "_tool_permission_request" then
     (.access.unrestricted // false) as $bypass |
     (.tool.input | tojson | clip) as $operation |
-    (if $bypass then "Unrestricted (this call only)"
+    (if $bypass then "Full permissions (this call only)"
      else [.access | to_entries[] | .key as $kind | .value[] | $kind + " " + .] |
        join("\n") | clip
      end) as $preview |

@@ -165,14 +165,17 @@ sf_profile_components() {
   REPLY='{}'
   (( ! ${#files} )) || sf_profile_read_files 'invalid component manifest' "${(u)files[@]}" || return
   projection=$(sf_jq -c --argjson manifests "$REPLY" \
+    --argjson sandboxes "$(<"$SF_SHARE/sandboxes/default.json")" \
     --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" '
     include "lib/profile";
+    # A profile without a selection uses the bundled one.
+    if has("sandbox") then . else .sandbox = ($sandboxes | map(expand_path($share; $home))) end |
     def config_name($kind):
       if $kind == "hooks" and contains("/hooks/") then sub(".*/hooks/"; "")
       else split("/") | last end;
     . as $profile |
     [$profile | ("tools", "commands", "hooks", "sandbox") as $kind |
-      .[$kind] | if $kind == "sandbox" then strings else .[] end |
+      .[$kind] | if $kind == "sandbox" then arrays | .[] else .[] end |
       config_name($kind)] as $keys |
     ($keys | group_by(.) | map(select(length > 1))[0][0]) as $duplicate |
     if $duplicate == null then . else error("duplicate component config key: " + $duplicate) end |
@@ -191,13 +194,13 @@ sf_profile_components() {
         ($profile.config // {} | if has($key) then .[$key] else {} end) as $override |
         if ($override | type) != "object" then error("config." + $key + " must be an object")
         elif ($override | has("sandbox")) and
-            ($kind != "tools" or ($manifest.sandbox | not)) then
+            ($kind != "tools" or $manifest.sandbox == false) then
           error("sandbox access overrides require a sandboxable tool: " + $key)
         else
           {name:($manifest.name // $key), command:($directory + "/run"),
            manifest:($manifest |
              .config = ((.config // {}) * ($override | del(.sandbox))) |
-             if (.sandbox | has("access")) or ($override | has("sandbox")) then
+             if $kind == "tools" and .sandbox != false then
                .sandbox.access = (((.sandbox.access // {}) * ($override.sandbox.access // {})) |
                  sandbox_paths(expand_path($share; $home)))
              else . end)}
@@ -205,6 +208,7 @@ sf_profile_components() {
     ([.commands[] | .name, .manifest.aliases[]?] |
       group_by(.) | map(select(length > 1))[0][0]) as $name |
     if $name == null then . else error("duplicate command name: /" + $name) end |
+    .sandbox = ($profile.sandbox | if . == false then [] else . end) |
     .shared_config = ($profile.config // {} | delpaths($keys | map([.])))
   ' <<<"$profile" 2>&1) || {
     sf_profile_validation_error "$projection" 'cannot read components'
@@ -217,6 +221,7 @@ sf_profile_components() {
 # without preventing the rest of the turn from running.
 sf_profile_sandbox() {
   local directory=$1 config=$2 entry
+  local -A manifest
   [[ -f $directory/run && -x $directory/run ]] ||
     { sf_fail "sandbox component has no executable run: $directory"; return; }
   for entry in start end; do
@@ -232,8 +237,12 @@ sf_profile_sandbox() {
     ($config | if has($name) then .[$name] else {} end | objects) as $override |
     entry("sandbox_capabilities"; .capabilities | tojson),
     entry("sandbox_config"; (.config // {}) * $override | tojson),
+    entry("sandbox_requires"; .requires // ""),
     ("ok" | field)
-  ' <<<"$REPLY" || sf_fail "invalid sandbox manifest or config: $directory"
+  ' <<<"$REPLY" || { sf_fail "invalid sandbox manifest or config: $directory"; return; }
+  manifest=( "${reply[@]}" )
+  [[ -z $manifest[sandbox_requires] ]] || whence -p -- "$manifest[sandbox_requires]" >/dev/null ||
+    sf_fail "the ${directory:t} sandbox requires $manifest[sandbox_requires] on PATH"
 }
 
 # Resolve profile REFERENCE with the lists of options EXTRA appended to its own,
@@ -282,9 +291,9 @@ sf_profile_resolve() {
         ([]; if index([$item]) then . else . + [$item] end)) |
     entry("profile"; tojson),
     entry("models"; (if $extra.model == [] then ["default"] else $extra.model end) | tojson),
-    entry("sandbox"; .sandbox // ""),
-    entry("references"; [("tools", "commands", "hooks", "system") as $kind |
-      .[$kind][] | strings | $kind + " " + .] | join("\n")),
+    entry("references"; [(("tools", "commands", "hooks", "system") as $kind |
+      .[$kind][] | strings | $kind + " " + .),
+      (.sandbox | arrays | .[] | "sandboxes " + .)] | join("\n")),
     ("ok" | field)
   ' || { sf_profile_validation_error "$SF_ERROR" 'invalid configuration'; return; }
   decoded=( "${reply[@]}" )
@@ -296,19 +305,14 @@ sf_profile_resolve() {
   fi
   sf_profile_model "$config_dir" "$decoded[models]" run || return
   model=$REPLY
-  # Freeze the selected path even when its component is not installed.
-  local sandbox=''
-  if [[ -n $decoded[sandbox] ]]; then
-    sf_profile_lookup "$config_dir" sandboxes "$decoded[sandbox]" || [[ -n $REPLY ]] ||
-      { sf_fail "invalid sandbox reference: $decoded[sandbox]"; return; }
-    sandbox=$REPLY
-  fi
   references=( ${(f)decoded[references]} )
 
   {
     for reference in "${references[@]}"; do
       kind=${reference%% *}
+      # A sandbox freezes its path even when it is not installed.
       sf_profile_lookup "$config_dir" "$kind" "${reference#* }" ||
+        [[ $kind == sandboxes && -n $REPLY ]] ||
         sf_fail "cannot resolve $kind reference: ${reference#* }" || return
       resolved=$REPLY
       if [[ $kind == system ]]; then
@@ -331,7 +335,7 @@ sf_profile_resolve() {
     done
 
     # System sources are frozen as one text.
-    final=$(print -rn -- "$profile" | sf_jq -ce --argjson model "$model" --arg sandbox "$sandbox" \
+    final=$(print -rn -- "$profile" | sf_jq -ce --argjson model "$model" \
       --arg share "$SF_SHARE" --arg home "${HOME:+${HOME:A}}" "${system_files[@]}" '
         include "lib/profile";
         ($ARGS.positional | [range(0; length; 2) as $at | {key:.[$at], value:.[$at + 1]}] |
@@ -346,7 +350,8 @@ sf_profile_resolve() {
         .profile.tools |= map($paths["tools " + .]) |
         .profile.commands |= map($paths["commands " + .]) |
         .profile.hooks |= map($paths["hooks " + .]) |
-        if $sandbox != "" then .profile.sandbox = $sandbox else . end |
+        (if .profile | has("sandbox") then
+          .profile.sandbox |= sandbox_references($paths["sandboxes " + .]) else . end) |
         ([.profile | access_overrides.key] - [.profile.tools[] | split("/") | last]) as $unknown |
         if $unknown != [] then error("sandbox grants name an unselected tool: " + $unknown[0])
         else . end |
@@ -401,8 +406,10 @@ sf_profile_resolve_args() {
       [$flag, $field, $value] ({};
         (if $field == "config" then
           ($value | try fromjson catch null | objects) // error($flag + " requires a JSON object")
-        elif $field == "sandbox" and ($value | startswith("{") or startswith("[")) then
-          error($flag + " requires a reference")
+        elif $field == "sandbox" and ($value == "false" or ($value | startswith("["))) then
+          $value | try fromjson catch error($flag + " requires a reference, a list, or false")
+        elif $field == "sandbox" and ($value | startswith("{")) then
+          error($flag + " requires a reference, a list, or false")
         elif $value | startswith("{") then ($value | try fromjson catch null | objects) //
           error($flag + " requires a reference or JSON object")
         else $value end) as $item |

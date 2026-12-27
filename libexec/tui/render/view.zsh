@@ -365,7 +365,7 @@ sf_tui_repaint() {
     if [[ $SF_TUI_PERMISSION_KIND == listed ]]; then
       label="Grant $SF_TUI_PERMISSION_TOOL this sandbox access?"
     else
-      label="Allow $SF_TUI_PERMISSION_TOOL outside of sandbox?"
+      label="Allow $SF_TUI_PERMISSION_TOOL to run with full permissions?"
     fi
     sf_tui_divider $columns "$label"
     prompt_divider_top=$REPLY

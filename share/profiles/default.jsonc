@@ -48,8 +48,10 @@
     // "sandbox/approver",
   ],
 
-  // Use Fence when available, otherwise check paths. Use "fence" to require it.
-  "sandbox": "auto",
+  // Without this setting, the first sandbox that works here is used: Fence, then
+  // basic, which asks before running anything it cannot check. Set "fence" to
+  // require it, or false to turn protection off.
+  // "sandbox": ["fence", "basic"],
 
   // Override manifest defaults by component name. Lists replace defaults.
   // "config": {

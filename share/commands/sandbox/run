@@ -12,7 +12,7 @@ body=${body##[[:space:]]#}
 body=${body%%[[:space:]]#}
 view="$SHELLFISH_COMMAND_STATE/sandbox.json"
 if ! jq -e '.' "$view" >/dev/null; then
-  print -u2 -r -- 'Sandbox: not configured'
+  print -u2 -r -- 'Sandbox: off'
   exit 0
 fi
 tool=${body%%[[:space:]]*}
@@ -30,7 +30,9 @@ if [[ $body == "$tool" ]]; then
   jq -r --arg tool "$tool" '
     [.tools | to_entries[] | select(($tool == "" or .key == $tool) and .value != {}) |
       .key + ":", (.value | tojson | "  " + .)] as $lines |
-    "Sandbox: enabled",
+    (if .error != "" then "Sandbox: unavailable (" + .error + ")"
+     elif .capabilities | index("processes") then "Sandbox: " + .name
+     else "Sandbox: " + .name + " (asks before each call whose access it cannot check)" end),
     "Profile access and session grants:",
     (if $lines == [] then "  (none)" else $lines[] end)
   ' "$view" >&2

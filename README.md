@@ -18,7 +18,7 @@ This entire codebase fits comfortably within the context window of any modern LL
 ## Core promise
 
 - Your **harness** is just markdown and shell scripts, bound to lifecycle hooks.
-- Your **tools** are just shell scripts, optionally sandboxed with [`fence`](https://github.com/fencesandbox/fence).
+- Your **tools** are just shell scripts, confined by [`fence`](https://github.com/fencesandbox/fence) when it is installed.
 - Your **provider** is just a shell script that `curl`s out to APIs and returns JSON. Built-in support for OpenAI, Codex (ChatGPT subscription), Anthropic, OpenRouter, llama.cpp.
 
 ## Highlights
@@ -30,7 +30,7 @@ This entire codebase fits comfortably within the context window of any modern LL
 
 ## Installation
 
-Shellfish requires `zsh` 5+, `awk`, `curl`, `git`, and [`jq`](https://github.com/jqlang/jq). On Linux it also requires `setsid`. On macOS it uses the system `script` utility for process-group creation. Tools run with your permissions by default. To opt in, see [Sandbox setup](docs/PROFILE.md#sandbox).
+Shellfish requires `zsh` 5+, `awk`, `curl`, `git`, and [`jq`](https://github.com/jqlang/jq). On Linux it also requires `setsid`. On macOS it uses the system `script` utility for process-group creation. Tools stay inside their access rules and ask before anything else. With [`fence`](https://github.com/fencesandbox/fence) installed, shell commands can run confined instead of asking each time. See [Sandbox](docs/PROFILE.md#sandbox).
 
 ```sh
 # With `~/.local/bin` on `PATH`
