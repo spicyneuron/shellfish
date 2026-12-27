@@ -19,6 +19,7 @@
     "list_files",
     "grep_files",
     "skill",
+    "git",
     // Delegate tasks to subagents.
     // "subagent",
   ],

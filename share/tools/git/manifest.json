@@ -1,0 +1,14 @@
+{
+  "description": "Run one of a fixed set of git operations in the current repository. Use status, log, diff, or show to inspect it. Commit only the named files. Pull and push use the current branch's upstream.",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["operation"],
+    "properties": {
+      "operation": {"type": "string", "enum": ["status", "log", "diff", "show", "commit", "pull", "push"]},
+      "message": {"type": "string", "description": "Commit message, required for commit only"},
+      "files": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "Exact file paths, required for commit only"}
+    }
+  },
+  "user_text": "**Git** ${input.operation}\n${output.stdout}"
+}

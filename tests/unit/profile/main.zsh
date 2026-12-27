@@ -419,7 +419,7 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
     [[ $name == default ]] || args=(-p "$name")
     case $name in
       default)
-        expected='["read_file","edit_file","write_file","list_files","grep_files","skill"]'
+        expected='["read_file","edit_file","write_file","list_files","grep_files","skill","git"]'
         prompt='# Local file tasks' ;;
       shell)
         expected='["shell","read_file","skill"]'
@@ -435,7 +435,7 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
     jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" --arg today "$today" '
       (.tools | map(.name)) == $expected and (.system | contains($prompt)) and
       all(.tools[]; .name as $tool | (.input_schema.properties | has("request_sandbox_access")) ==
-        ($name == "default" and $tool != "skill")) and
+        ($name == "default" and ($tool | IN("skill","git") | not))) and
       (.messages | tostring |
         (contains("project-only marker") == ($name != "web_search")) and
         (contains("Date: " + $today) == ($name != "web_search")))

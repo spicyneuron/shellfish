@@ -1,0 +1,85 @@
+#!/usr/bin/env zsh
+
+emulate -R zsh
+setopt no_aliases no_multios
+
+refuse() { print -r -- "git: $1"; exit 2 }
+
+decoded=$(jq -jes '
+  def text: type == "string" and length > 0 and index("\u0000") == null;
+  select(length == 1) | .[0] | select(type == "object") |
+  if .operation == "commit" then
+    select(keys == ["files", "message", "operation"] and
+      (.message | text and test("\\S")) and
+      (.files | type == "array" and length > 0 and all(.[]; text))) |
+    .operation, .message, .files[]
+  else
+    select(keys == ["operation"] and (.operation | IN("status","log","diff","show","pull","push"))) |
+    .operation
+  end | ., "\u0000"
+') || refuse 'invalid input'
+fields=( "${(@0)${decoded%$'\0'}}" )
+operation=$fields[1]
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false SSH_ASKPASS_REQUIRE=force
+export GIT_EDITOR=false GIT_SEQUENCE_EDITOR=false
+exec </dev/null 3>&- 2>&1
+
+repo_git() { command git --no-pager --literal-pathspecs -c color.ui=false "$@" }
+[[ $(repo_git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] ||
+  refuse 'not in a Git working tree'
+
+upstream() {
+  local branch spec
+  branch=$(repo_git symbolic-ref --quiet HEAD) || refuse 'no current branch'
+  spec=$(repo_git for-each-ref --format='%(upstream:remotename)%00%(upstream:remoteref)' "$branch") ||
+    refuse 'cannot read the branch upstream'
+  remote=${spec%%$'\0'*}
+  ref=${spec#*$'\0'}
+  [[ -n $remote && $ref == refs/heads/* ]] || refuse 'the current branch has no upstream branch'
+}
+
+case $operation in
+  (status) repo_git status --short --branch ;;
+  (log) repo_git log -n 15 --oneline ;;
+  (diff)
+    if repo_git rev-parse --verify --quiet HEAD >/dev/null; then
+      repo_git diff --no-ext-diff --no-textconv HEAD --
+    else
+      repo_git diff --no-ext-diff --no-textconv --cached -- &&
+        repo_git diff --no-ext-diff --no-textconv --
+    fi ;;
+  (show) repo_git show --no-ext-diff --no-textconv HEAD -- ;;
+  (commit)
+    files=( "${(@)fields[3,-1]}" )
+    for file in "${files[@]}"; do
+      [[ ! -d $file || -L $file ]] || refuse "commit expects file paths, not a directory: $file"
+    done
+    repo_git add --intent-to-add -- "${files[@]}" &&
+      repo_git commit --only -m "$fields[2]" -- "${files[@]}" ;;
+  (pull)
+    version=$(repo_git version) || exit 2
+    [[ $version =~ '^git version ([0-9]+)\.([0-9]+)' ]] &&
+      (( match[1] > 2 || (match[1] == 2 && match[2] >= 38) )) ||
+      refuse 'pull requires Git 2.38 or newer'
+    upstream
+    base=$(repo_git rev-parse --verify HEAD) || exit 2
+    repo_git fetch --no-tags --no-prune --no-recurse-submodules -- "$remote" "$ref" || exit $?
+    target=$(repo_git rev-parse --verify '@{upstream}^{commit}') || exit 2
+    code=0
+    trial=$(repo_git merge-tree --write-tree --name-only --no-messages -z "$base" "$target") || code=$?
+    if (( code == 1 )); then
+      conflicts=( "${(@0)${trial%$'\0'}}" )
+      print -r -- 'Pull stopped before merging. Conflicting files:'
+      print -rl -- "${(@q)conflicts[2,-1]}"
+      exit 1
+    fi
+    (( code == 0 )) || { print -r -- "$trial"; exit $code; }
+    [[ $(repo_git rev-parse --verify HEAD) == "$base" ]] || refuse 'the current commit changed during fetch'
+    repo_git merge --no-edit --no-autostash -- "$target" ;;
+  (push)
+    upstream
+    if ! repo_git push --no-follow-tags --recurse-submodules=no -- "$remote" "HEAD:$ref"; then
+      print -r -- 'Push refused. Pull first if the upstream has changed, then retry.'
+      exit 1
+    fi ;;
+esac
