@@ -7,22 +7,27 @@ unsetopt bare_glob_qual extended_glob
 
 decoded=$(jq -jes '
   def text: type == "string" and length > 0 and index("\u0000") == null;
+  # zsh does not expand braces held in a variable.
+  def braces:
+    (capture("^(?<pre>.*)\\{(?<list>[^{}]*,[^{}]*)\\}(?<post>.*)$"; "p") |
+      .pre + (.list | split(",")[]) + .post | braces) // .;
   select(length == 1) | .[0] |
   select(type == "object" and (keys - ["glob", "path"] == []) and
     (if has("path") then .path | text else true end) and
-    (if has("glob") then .glob | text and (startswith("/") | not) and
-      (split("/") | index("..") == null) else true end)) |
-  (.path // "."), "\u0000", (.glob // ""), "\u0000"
+    (if has("glob") then .glob | text and all(braces;
+      (startswith("/") | not) and (split("/") | index("..") == null)) else true end)) |
+  (.path // "."), "\u0000", ((.glob // "") | braces + "\u0000")
 ') || { print -r -- 'list_files: invalid input'; exit 2; }
 fields=( "${(@0)${decoded%$'\0'}}" )
-folder=$fields[1] glob=$fields[2]
+folder=$fields[1] patterns=( $fields[2,-1] )
 [[ -d $folder && -r $folder && -x $folder ]] ||
   { print -r -- "list_files: cannot list $folder"; exit 2; }
 
-pattern=${glob:-'*'}
-integer found=0
-for entry in "${folder%/}"/${~pattern}; do
-  if [[ -z $glob && -d $entry ]]; then
+integer list_all=0 found=0
+(( $#patterns )) || { list_all=1; patterns=( '*' ); }
+typeset -U entries=( "${folder%/}"/${^~patterns} )
+for entry in $entries; do
+  if (( list_all )) && [[ -d $entry ]]; then
     entry+=/
   elif [[ ! -f $entry ]]; then
     continue

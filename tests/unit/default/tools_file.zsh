@@ -21,11 +21,15 @@ assert_equal $'Notes folder/Plan.md\nNotes folder/binary.dat\nNotes folder/draft
   "$(LC_ALL=C run_tool list_files '{"path":"Notes folder"}')"
 assert_equal $'Notes folder/Plan.md\nNotes folder/drafts/Next.md' \
   "$(LC_ALL=C run_tool list_files '{"path":"Notes folder","glob":"**/*.md"}')"
+assert_equal $'Notes folder/Plan.md\nNotes folder/binary.dat\nNotes folder/drafts/Next.md' \
+  "$(run_tool list_files '{"path":"Notes folder","glob":"{Plan,binary,*.md,drafts/N}*"}')"
 assert_equal '(no entries)' "$(run_tool list_files '{"path":"Notes folder/empty"}')"
 assert_equal '(no entries)' \
   "$(run_tool list_files '{"path":"Notes folder","glob":"*(e:print unexpected:)"}')"
 assert_equal 'list_files: invalid input' \
   "$(run_tool list_files '{"glob":"../*"}' || true)"
+assert_equal 'list_files: invalid input' \
+  "$(run_tool list_files '{"glob":"{.,x}./*"}' || true)"
 
 # Search the files Shellfish lists, with extended expressions, skipping binary
 # files and .git directories.
