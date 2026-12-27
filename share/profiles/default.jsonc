@@ -47,8 +47,8 @@
     // "sandbox/approver",
   ],
 
-  // Uncomment to sandbox tools with Fence.
-  // "sandbox": "fence",
+  // Use Fence when available, otherwise check paths. Use "fence" to require it.
+  "sandbox": "auto",
 
   // Override manifest defaults by component name. Lists replace defaults.
   // "config": {

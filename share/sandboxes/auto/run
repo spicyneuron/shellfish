@@ -1,0 +1,36 @@
+#!/usr/bin/env zsh
+
+emulate -R zsh
+setopt no_aliases
+(( ! $+commands[fence] )) || exec "$SHELLFISH_SHARE_DIR/sandboxes/fence/run" "$@"
+
+refuse() {
+  print -r -- "$1"
+  print -ru2 -- "$1"
+  exit 126
+}
+
+request=$2
+cwd=$(jq -er '.cwd' <<<"$request") &&
+  executable=$(jq -er '.executable' <<<"$request") &&
+  config=$(jq -ce '.config' <<<"$request") || refuse 'cannot read sandbox request'
+jq -e '(.paths | length > 0) and
+  (.rules | del(.read,.write,.deny_read,.deny_write) | all(.[]; . == [] or . == false))' \
+  <<<"$request" >/dev/null || refuse 'the path sandbox cannot check this tool call without Fence. If this tool permits it, retry with request_sandbox_access and unrestricted: true.'
+cd -- "$cwd" || refuse "sandbox working directory is unavailable: $cwd"
+source "$SHELLFISH_SHARE_DIR/lib/path-rules.zsh" || refuse 'cannot load sandbox path checks'
+SHELLFISH_PATH_RULES=$(jq -ce '.rules' <<<"$request") &&
+  sf_path_rules "$SHELLFISH_PATH_RULES" || refuse 'cannot load sandbox path rules'
+
+for kind in read write; do
+  jq -e --arg kind "$kind" '.paths | has($kind)' <<<"$request" >/dev/null || continue
+  path_input=$(jq -ejr --arg kind "$kind" '.paths[$kind] |
+    select(type == "string" and length > 0 and index("\u0000") == null) | . + "x"' <<<"$request") ||
+    refuse "the path sandbox needs a valid path to check for $kind access"
+  path_input=${path_input%x}
+  sf_path_allowed "$kind" "$path_input" ||
+    refuse "sandbox refused $kind access to $path_input. To request additional access, retry with request_sandbox_access. Explicit denies still apply."
+done
+
+export SHELLFISH_PATH_RULES SHELLFISH_CONFIG=$config
+exec "$executable"

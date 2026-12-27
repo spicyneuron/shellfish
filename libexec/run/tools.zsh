@@ -82,7 +82,8 @@ sf_run_tool_execute() {
     # The component receives host paths separately from the tool's stdin and fd 3.
     spec=$(jq -c --arg cwd "$cwd" --arg executable "${command:A}" \
       --argjson config "$SF_TOOL_PLAN[config]" \
-      '{cwd:$cwd,executable:$executable,rules:.,config:$config}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
+      --argjson paths "$SF_TOOL_PLAN[paths]" \
+      '{cwd:$cwd,executable:$executable,rules:.,config:$config,paths:$paths}' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
       { sf_fail 'cannot prepare sandbox request'; return; }
     # A successful exec replaces the launcher and never runs its exit trap.
     process_command=( /usr/bin/env -i "${arguments[@]}" "SHELLFISH_CONFIG=$SF_RUN[sandbox_config]" /bin/sh -c '

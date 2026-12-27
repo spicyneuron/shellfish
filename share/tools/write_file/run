@@ -15,6 +15,8 @@ fields=( "${(@0)${decoded%$'\0'}}" )
 }
 file_path=$fields[1]
 content=$fields[2]
+sf_file_target write_file "$file_path" || exit 2
+parent=${REPLY:h}
 if [[ -e $file_path || -L $file_path ]]; then
   [[ ! -d $file_path ]] || { printf 'write_file: %s is a directory\n' "$file_path"; exit 2; }
   [[ -f $file_path ]] || { printf 'write_file: not a regular file: %s\n' "$file_path"; exit 2; }
@@ -23,7 +25,7 @@ if [[ -e $file_path || -L $file_path ]]; then
   text_bytes=$(tr -d '\0' <"$file_path" | wc -c)
   ((probe_bytes == text_bytes)) || { printf 'write_file: %s is not a text file\n' "$file_path"; exit 2; }
 else
-  mkdir -p -- "$(dirname -- "$file_path")" || {
+  mkdir -p -- "$parent" || {
     printf 'write_file: cannot create the parent directory of %s\n' "$file_path"
     exit 2
   }

@@ -434,14 +434,15 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
     assert_canonical_session "$tmp/$name.jsonl" end
     jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" --arg today "$today" '
       (.tools | map(.name)) == $expected and (.system | contains($prompt)) and
-      all(.tools[]; .input_schema.properties | has("request_sandbox_access") | not) and
+      all(.tools[]; .name as $tool | (.input_schema.properties | has("request_sandbox_access")) ==
+        ($name == "default" and $tool != "skill")) and
       (.messages | tostring |
         (contains("project-only marker") == ($name != "web_search")) and
         (contains("Date: " + $today) == ($name != "web_search")))
     ' "$tmp/request.json" >/dev/null || fail "$name sent the wrong tools, prompt, or project context"
     jq -es --arg name "$name" '
       .[0].profile as $profile |
-      $profile.sandbox == null and
+      $profile.sandbox == (if $name == "default" then "@sandboxes/auto" else null end) and
       (any($profile.commands[]; endswith("/user_shell")) == ($name != "web_search")) and
       (any($profile.commands[]; endswith("/user_skill")) == ($name != "web_search")) and
       ($profile.hooks | any(endswith("/autocompact"))) and

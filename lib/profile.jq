@@ -97,6 +97,7 @@ def sandbox_rules:
     end);
 
 def tool_manifest:
+  (.input_schema.properties // {}) as $properties |
   component_manifest(["description", "environment", "input_schema", "sandbox"];
     .input_schema.properties // {} | keys | map("input." + .)) and
   (.description | nul_free_string and length > 0) and
@@ -109,9 +110,12 @@ def tool_manifest:
   ((.environment // []) | type == "array" and length == (unique | length) and
     all(.[]; type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$"))) and
   ((has("sandbox") | not) or (.sandbox |
-    type == "object" and (keys - ["access", "bypass", "required"]) == [] and
+    type == "object" and (keys - ["access", "bypass", "paths", "required"]) == [] and
     ((has("access") | not) or (.access | sandbox_rules)) and
-    all(to_entries[] | select(.key != "access"); .value | type == "boolean") and
+    ((has("paths") | not) or (.paths | type == "object" and length > 0 and
+      all(to_entries[]; (.key | IN("read", "write")) and
+        (.value | type == "string" and $properties[.].type == "string")))) and
+    all(to_entries[] | select(.key | IN("bypass", "required")); .value | type == "boolean") and
     ((.bypass and .required) | not)));
 
 # $path starts with a label, such as "profile work", followed by the field path.

@@ -88,6 +88,9 @@ def tool_plan($profile; $tool; $call; $turn; $max_capture):
    environment:(($tool.manifest.environment // []) | join(" ")),
    max_capture:(if $manifest.max_capture_kb then $manifest.max_capture_kb * 1024 else $max_capture end),
    execution_input:$operation,
+   paths:($manifest.sandbox.paths // {} | map_values(. as $field |
+     if $operation | has($field) then $operation[$field]
+     else $manifest.input_schema.properties[$field].default end)),
    sandbox:$sandboxable,
    sandbox_required:($manifest.sandbox.required // false)};
 

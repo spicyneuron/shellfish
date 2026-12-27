@@ -60,9 +60,9 @@ Selected components must have distinct config keys. Shared settings such as `con
 
 ## Sandbox
 
-Tool sandboxing is off by default. Without a selected [sandbox component](COMPONENTS.md#sandboxes), tools run with your permissions and do not ask for sandbox access. Tools that declare a sandbox as required refuse calls instead.
+The bundled `default` profile selects the `auto` [sandbox component](COMPONENTS.md#sandboxes). It uses Fence when available. Otherwise it checks the file paths passed to supported tools against their sandbox rules, following symlinks. It trusts the tool code and does not contain processes. Tools it cannot check, such as `shell`, refuse to run unless they support an approved, one-call unrestricted request.
 
-To opt in, install [`fence`](https://github.com/fencesandbox/fence) on `PATH` and set `"sandbox": "fence"` in your profile, or run `shellfish --sandbox fence` for one session. This applies to tools that declare sandboxing in their manifests. No tool changes are needed.
+To require [Fence](https://github.com/fencesandbox/fence) on `PATH`, set `"sandbox": "fence"` in your profile or run `shellfish --sandbox fence`. Without a selected sandbox, tools run with your permissions and do not ask for access. Tools that require a sandbox refuse calls instead.
 
 A tool declares its baseline in its manifest. Override it under `config.NAME.sandbox.access`:
 
@@ -95,6 +95,8 @@ If the selected sandbox is unavailable or cannot enforce a tool's rules, Shellfi
 
 Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. A manifest or a profile can replace either deny list without changing the other. If you replace a deny list, include every protection you still want.
 
+`edit_file` and `write_file` refuse to change `.git` paths even without a sandbox. Git hooks configured elsewhere in the project are ordinary project files. With the path sandbox, `list_files` may show a protected filename, but `grep_files` skips its contents.
+
 `/sandbox` lists profile adjustments and session grants by tool, and `/sandbox shell` shows them for one tool. `/sandbox shell +read ~/reference` adds a `read` grant, and `/sandbox shell +domain github.com` adds a `domains` grant. Use `-read` or `-domain` to remove a session addition. These commands cannot remove permissions from the frozen profile or the tool's baseline.
 
 ### Sandbox access approval
@@ -109,7 +111,7 @@ The user can approve specific access for the rest of the session, which adds it 
 
 ## Bundled profiles
 
-Select a profile with `shellfish -p NAME`. None requires `init` or Fence. The model is selected separately. If you use a hosted model, it still receives the file contents you ask the agent to read.
+Select a profile with `shellfish -p NAME`. None requires `init` or Fence. Only `default` selects the `auto` sandbox. The model is selected separately. If you use a hosted model, it still receives the file contents you ask the agent to read.
 
 | Profile | Use it for | Tools |
 | --- | --- | --- |

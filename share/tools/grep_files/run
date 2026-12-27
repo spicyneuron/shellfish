@@ -20,6 +20,27 @@ pattern=$fields[1] target=$fields[2]
 
 flags=()
 [[ $fields[3] != true ]] || flags=(-i)
+if [[ -n ${SHELLFISH_PATH_RULES-} && -d $target ]]; then
+  source "$SHELLFISH_SHARE_DIR/lib/path-rules.zsh" &&
+    sf_path_rules "$SHELLFISH_PATH_RULES" || { print -r -- 'cannot load sandbox path rules'; exit 126; }
+  files=()
+  if [[ ${target:P:t} != .git ]]; then
+    for entry in "${target%/}"/**/*(DN.); do
+      [[ ${entry#"${target%/}/"} != (*/|).git/* ]] || continue
+      sf_path_allowed read "$entry" && files+=( "$entry" )
+    done
+  fi
+  matched=0
+  for (( first=0; first < $#files; first+=32 )); do
+    if grep -InHE -D skip "${flags[@]}" -e "$pattern" -- "${files[@]:$first:32}" 2>&1; then
+      matched=1
+    elif (( $? != 1 )); then
+      exit 2
+    fi
+  done
+  (( matched )) || print -r -- '(no matches)'
+  exit 0
+fi
 grep -rInHE -D skip --exclude-dir=.git "${flags[@]}" -e "$pattern" -- "$target" 2>&1 || {
   code=$?
   (( code == 1 )) || exit $code

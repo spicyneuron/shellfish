@@ -42,6 +42,8 @@ A sandbox component requires an executable `run` and a manifest listing which [a
 
 Optional `start` and `end` scripts bracket a sandbox session within a turn. A sandbox starts only when an authorized call needs it. Calls in the turn can share sandbox state, which is cleaned up when the turn finishes or is cancelled. Fence needs no setup or teardown. Its built-in command blocklist is an extra protection specific to that component.
 
+The bundled `auto` sandbox delegates to Fence when it is on `PATH`. Otherwise it checks the launch request's `paths` object, which maps `read` and `write` to the paths supplied for that call. It refuses tools that do not declare paths or need capabilities other than path checks.
+
 ## Channels
 
 Tools, commands, and hooks use these channels. Providers use their own [response protocol](#providers).
@@ -91,6 +93,8 @@ A tool manifest describes its model-facing interface and execution policy:
 `description` and an object `input_schema` are required. A tool with no `sandbox` object runs with user permissions. With a `sandbox` object, it uses the selected sandbox if one is configured. Set `required: true` to refuse calls without a configured sandbox. The optional `access` object declares baseline [access rules](PROFILE.md#sandbox). Relative paths resolve from the session directory. Set `bypass: true` to let the tool request unrestricted execution for one call. Both flags default to `false` and cannot both be `true`. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
 
 Shellfish calls `run` without arguments, passing one input object on stdin with sandbox request fields removed. The tool validates input before using it. A nonzero exit is a normal tool result, not a failed turn. Tools cannot take lifecycle actions.
+
+A tool can declare `sandbox.paths`, for example `{"read":"file_path","write":"file_path"}`, to name the input property for each kind of access it needs. An omitted input uses the property's schema default. Only declare this for tools whose file accesses are covered by those paths. A tool that walks a directory must also check paths it opens against the fallback's rules.
 
 Tools and hooks can return images through `content` control lines, such as `{"content":[{"type":"image","url":"data:image/png;base64,..."}]}`. Parts can be text or base64 PNG, JPEG, GIF, or WebP images. Content follows stdout and is subject to `SHELLFISH_MAX_CONTENT_KB` rather than the capture limit.
 

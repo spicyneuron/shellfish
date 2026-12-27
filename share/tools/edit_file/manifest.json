@@ -14,6 +14,7 @@
   "user_text": "**Edit** ${input.file_path}\n${output.stdout}",
   "user_preview_lines": "full",
   "sandbox": {
+    "paths": {"read": "file_path", "write": "file_path"},
     "access": {"read": ["."], "write": ["."]},
     "bypass": true
   }

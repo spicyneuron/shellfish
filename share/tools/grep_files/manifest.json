@@ -11,5 +11,5 @@
     }
   },
   "user_text": "**Search** ${input.pattern}\n${output.stdout}",
-  "sandbox": {"access": {"read": ["."]}}
+  "sandbox": {"paths": {"read": "path"}, "access": {"read": ["."]}}
 }

@@ -1,3 +1,11 @@
+sf_file_target() {
+  REPLY=${2:P}
+  if [[ /${2:l}/ == */.git/* || /${REPLY:l}/ == */.git/* ]]; then
+    printf '%s: cannot modify Git metadata: %s\n' "$1" "$2"
+    return 2
+  fi
+}
+
 sf_file_write() {
   setopt local_options no_err_exit
   local tool=$1 file_path=$2 content=$3 scratch diff line

@@ -64,7 +64,7 @@ chmod +x "$capture_provider/run"
 (
   cd -- "$tmp"
   SHELLFISH_MAX_CAPTURE_KB=32 CAPTURE_REQUEST="$capture_request" "$ROOT/bin/shellfish" run --json \
-    -p '{}' -t list_files -t grep_files \
+    -p '{}' --sandbox auto -t list_files -t grep_files \
     -m '{"provider":"'"$capture_provider"'","endpoint":"https://example.invalid/test","request":{"model":"test"}}' \
     'scan files' >/dev/null
 )
@@ -82,6 +82,21 @@ assert_equal $'L1-1 of 1\n1\talpha' \
   "$(run_tool read_file '{"file_path":"file-tool.txt"}')"
 : >"$tmp/empty.txt"
 assert_equal '(empty)' "$(run_tool read_file '{"file_path":"empty.txt"}')"
+
+# Git metadata stays off limits to the write tools even without a sandbox.
+mkdir -p "$tmp/repo/.git" "$tmp/worktree"
+print -r -- 'gitdir: elsewhere' >"$tmp/worktree/.git"
+print -r -- 'original' >"$tmp/repo/.git/config"
+ln -s "$tmp/repo/.git/config" "$tmp/config-link"
+assert_equal 'write_file: cannot modify Git metadata: worktree/.git' \
+  "$(run_tool write_file '{"file_path":"worktree/.git","content":"changed"}' || true)"
+assert_equal 'write_file: cannot modify Git metadata: repo/.git/hooks/new' \
+  "$(run_tool write_file '{"file_path":"repo/.git/hooks/new","content":"changed"}' || true)"
+assert_equal 'edit_file: cannot modify Git metadata: config-link' \
+  "$(run_tool edit_file '{"file_path":"config-link","old_string":"original","new_string":"changed"}' || true)"
+[[ ! -e $tmp/repo/.git/hooks ]]
+assert_equal 'gitdir: elsewhere' "$(<"$tmp/worktree/.git")"
+assert_equal original "$(<"$tmp/repo/.git/config")"
 
 typeset long_line=${(l:10000::x:)''}
 printf 'first\n%s\nlast\n' "$long_line" >"$tmp/long.txt"
