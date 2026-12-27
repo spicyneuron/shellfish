@@ -9,9 +9,9 @@ git config --global user.email 'fixture@example.invalid'
 typeset remote="$tmp/remote" ours="$tmp/ours" theirs="$tmp/theirs" runner="$ROOT/share/tools/git/run"
 git init -q --bare -b published "$remote"
 git init -q -b published "$theirs"
-print -r -- base >"$theirs/shared file"
+print -rl -- base '' 'A paragraph to recover.' >"$theirs/shared file"
 git -C "$theirs" add -- 'shared file'
-git -C "$theirs" commit -qm initial
+GIT_COMMITTER_DATE='2026-12-20T12:00:00+00:00' git -C "$theirs" commit -qm initial
 git -C "$theirs" remote add origin "$remote"
 git -C "$theirs" push -qu origin published
 git clone -q "$remote" "$ours"
@@ -45,6 +45,25 @@ assert_equal ran "$(<"$GIT_TOOL_HOOK_LOG")"
 assert_equal $'--force\na note' "$(git -C "$ours" diff-tree --no-commit-id --name-only -r HEAD)"
 assert_equal unrelated "$(git -C "$ours" diff --cached --name-only)"
 git -C "$ours" restore --staged -- unrelated
+
+# Inspect older snapshots and filter by a literal file path.
+[[ $(tool '{"operation":"log","revision":"HEAD^","file":"shared file"}') == *'2026-12-20 initial' ]]
+assert_equal '' "$(tool '{"operation":"log","revision":"HEAD^","file":"a note"}')"
+[[ $(tool '{"operation":"show","revision":"HEAD^"}') == *initial* ]]
+print -r -- base >"$ours/shared file"
+output=$(tool '{"operation":"diff","revision":"HEAD^","file":"shared file"}')
+[[ $output == *'-A paragraph to recover.'* && $output != *'a note'* ]]
+assert_equal $'base\n\nA paragraph to recover.' \
+  "$(tool '{"operation":"show","revision":"HEAD^","file":"shared file"}')"
+assert_equal 'second addition' "$(tool '{"operation":"show","file":"--force"}')"
+git -C "$ours" restore -- 'shared file'
+for operation in log diff show; do
+  code=0
+  output=$(tool '{"operation":"'"$operation"'","revision":"--all"}') || code=$?
+  assert_equal 2 "$code"
+  assert_equal 'git: revision must not start with -' "$output"
+done
+assert_equal 'git: invalid input' "$(tool '{"operation":"push","revision":"HEAD"}' || true)"
 
 # An older Git refuses before fetching. The other operations are still available.
 mkdir "$tmp/old-git"

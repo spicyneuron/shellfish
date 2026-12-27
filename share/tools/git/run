@@ -13,8 +13,13 @@ decoded=$(jq -jes '
       (.message | text and test("\\S")) and
       (.files | type == "array" and length > 0 and all(.[]; text))) |
     .operation, .message, .files[]
+  elif (.operation | IN("log", "diff", "show")) then
+    select((keys - ["file", "operation", "revision"] == []) and
+      ((has("revision") | not) or (.revision | text)) and
+      ((has("file") | not) or (.file | text and (startswith("/") | not)))) |
+    .operation, (.revision // ""), (.file // "")
   else
-    select(keys == ["operation"] and (.operation | IN("status","log","diff","show","pull","push"))) |
+    select(keys == ["operation"] and (.operation | IN("status","pull","push"))) |
     .operation
   end | ., "\u0000"
 ') || refuse 'invalid input'
@@ -28,6 +33,17 @@ repo_git() { command git --no-pager --literal-pathspecs -c color.ui=false "$@" }
 [[ $(repo_git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] ||
   refuse 'not in a Git working tree'
 
+paths=()
+if [[ $operation == (log|diff|show) ]]; then
+  revision=$fields[2] file=$fields[3]
+  [[ -z $file ]] || paths=("$file")
+  if [[ -n $revision ]]; then
+    [[ $revision != -* ]] || refuse 'revision must not start with -'
+    revision=$(repo_git rev-parse --verify --quiet --end-of-options "$revision^{commit}") ||
+      refuse 'revision does not name a commit'
+  fi
+fi
+
 upstream() {
   local branch spec
   branch=$(repo_git symbolic-ref --quiet HEAD) || refuse 'no current branch'
@@ -40,15 +56,20 @@ upstream() {
 
 case $operation in
   (status) repo_git status --short --branch ;;
-  (log) repo_git log -n 15 --oneline ;;
+  (log) repo_git log -n 15 --date=short --format='%h %cd %s' "${revision:-HEAD}" -- "${paths[@]}" ;;
   (diff)
-    if repo_git rev-parse --verify --quiet HEAD >/dev/null; then
-      repo_git diff --no-ext-diff --no-textconv HEAD --
+    if [[ -n $revision ]] || repo_git rev-parse --verify --quiet HEAD >/dev/null; then
+      repo_git diff --no-ext-diff --no-textconv "${revision:-HEAD}" -- "${paths[@]}"
     else
-      repo_git diff --no-ext-diff --no-textconv --cached -- &&
-        repo_git diff --no-ext-diff --no-textconv --
+      repo_git diff --no-ext-diff --no-textconv --cached -- "${paths[@]}" &&
+        repo_git diff --no-ext-diff --no-textconv -- "${paths[@]}"
     fi ;;
-  (show) repo_git show --no-ext-diff --no-textconv HEAD -- ;;
+  (show)
+    if [[ -n $file ]]; then
+      repo_git cat-file blob "${revision:-HEAD}:./$file"
+    else
+      repo_git show --no-ext-diff --no-textconv "${revision:-HEAD}" --
+    fi ;;
   (commit)
     files=( "${(@)fields[3,-1]}" )
     for file in "${files[@]}"; do

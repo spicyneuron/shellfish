@@ -132,9 +132,11 @@ The bundled `web_search` profile puts today's date in the system prompt when a s
 | `search_web` | Search through Exa |
 | `fetch_url` | Fetch a page as Markdown through Jina Reader |
 | `skill` | Load an advertised Agent Skill |
-| `git` | Inspect status, recent log, diff from HEAD, or latest commit. Commit named files, or pull or push the current branch's upstream |
+| `git` | Inspect status, dated history, differences, or earlier file contents. Commit named files, or pull or push the current branch's upstream |
 
 The `git` tool runs outside the sandbox so your Git configuration, identity, credentials, and hooks work normally. It does not take arbitrary Git arguments or force a push. For `commit`, supply a message and exact file paths. Other staged files are not included. `pull` requires Git 2.38 or newer. It fetches the upstream and checks the merge before changing the local branch, index, or working tree. If the trial merge finds conflicts, it reports the files without merging.
+
+For `log`, `diff`, and `show`, you can select a `revision` and narrow to one literal `file` path relative to the working directory. The revision defaults to HEAD. `log` lists up to 15 commits with dates. To look further back, start another page at an older commit, such as the parent of the last result. `diff` compares the revision with the working tree. `show` with a file returns its contents at the revision, not a diff.
 
 `read_file` defaults to WebP at quality 75 and at most 2000 pixels on the long edge. Set `"config": {"read_file": {"image_format": "jpeg", "image_quality": 60, "image_max_edge": 1024}}` to choose `webp`, `jpeg`, or `png`, quality 1 to 100, and a long edge of 1 to 8000 pixels. Smaller images can cost fewer tokens. Anthropic refuses images over 2000 pixels on a side once a request holds more than 20 images, so a larger limit can break long sessions. Without ImageMagick, images needing re-encoding become JPEG when `sips` cannot write the chosen format. An image already in the chosen format and within the size limit is sent unchanged.
 
