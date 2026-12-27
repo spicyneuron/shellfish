@@ -18,31 +18,30 @@ pattern=$fields[1] target=$fields[2]
   { print -r -- "grep_files: not a file or folder: $target"; exit 2; }
 [[ $target != -* ]] || target=./$target
 
-flags=()
-[[ $fields[3] != true ]] || flags=(-i)
+flags=(-IE -D skip)
+[[ $fields[3] != true ]] || flags+=(-i)
+files=("$target")
 if [[ -n ${SHELLFISH_PATH_RULES-} && -d $target ]]; then
   source "$SHELLFISH_SHARE_DIR/lib/path-rules.zsh" &&
     sf_path_rules "$SHELLFISH_PATH_RULES" || { print -r -- 'cannot load sandbox path rules'; exit 126; }
+  grep -E -e "$pattern" </dev/null >/dev/null 2>&1
+  (( $? == 1 )) || { print -r -- 'grep_files: invalid regular expression'; exit 2; }
   files=()
   if [[ ${target:P:t} != .git ]]; then
-    for entry in "${target%/}"/**/*(DN.); do
-      [[ ${entry#"${target%/}/"} != (*/|).git/* ]] || continue
+    # The first pass must not expose filenames, even in diagnostics.
+    while IFS= read -r -d '' entry; do
       sf_path_allowed read "$entry" && files+=( "$entry" )
-    done
+    done < <(grep -rl --null --exclude-dir=.git "${flags[@]}" -e "$pattern" -- "$target" 2>/dev/null)
   fi
-  matched=0
-  for (( first=0; first < $#files; first+=32 )); do
-    if grep -InHE -D skip "${flags[@]}" -e "$pattern" -- "${files[@]:$first:32}" 2>&1; then
-      matched=1
-    elif (( $? != 1 )); then
-      exit 2
-    fi
-  done
-  (( matched )) || print -r -- '(no matches)'
-  exit 0
+else
+  flags+=(-r --exclude-dir=.git)
 fi
-grep -rInHE -D skip --exclude-dir=.git "${flags[@]}" -e "$pattern" -- "$target" 2>&1 || {
-  code=$?
-  (( code == 1 )) || exit $code
-  print -r -- '(no matches)'
-}
+matched=0
+for (( first=0; first < $#files; first+=32 )); do
+  if grep -nH "${flags[@]}" -e "$pattern" -- "${files[@]:$first:32}" 2>&1; then
+    matched=1
+  elif (( $? != 1 )); then
+    exit 2
+  fi
+done
+(( matched )) || print -r -- '(no matches)'

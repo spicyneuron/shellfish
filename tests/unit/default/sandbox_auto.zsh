@@ -37,6 +37,27 @@ assert_equal 'notes/keep:1:note public' \
   "$(sandbox_call grep_files '{"path":"notes","pattern":"note"}' '{"read":"notes"}' \
     "$(jq -c --arg outside "$tmp/outside" '.read += [$outside] | .deny_read += [$outside]' <<<"$rules")")"
 
+# A protected match or a probe diagnostic must not reveal its filename.
+export REAL_GREP=$commands[grep]
+rm -- "$bare/grep"
+cat >"$bare/grep" <<'SH'
+#!/bin/sh
+for arg do
+  if [ "$arg" = --null ]; then printf 'grep: notes/.env: Permission denied\n' >&2; fi
+done
+exec "$REAL_GREP" "$@"
+SH
+chmod +x "$bare/grep"
+assert_equal '(no matches)' \
+  "$(sandbox_call grep_files '{"path":"notes","pattern":"protected"}' '{"read":"notes"}' 2>&1)"
+print -r -- 'allowed match' >"$project/notes/"$'file\nname'
+assert_equal $'notes/file\nname:1:allowed match' \
+  "$(sandbox_call grep_files '{"path":"notes","pattern":"match"}' '{"read":"notes"}' 2>&1)"
+code=0
+output=$(sandbox_call grep_files '{"path":"notes","pattern":"["}' '{"read":"notes"}' 2>&1) || code=$?
+assert_equal 2 "$code"
+assert_equal 'grep_files: invalid regular expression' "$output"
+
 for target in notes/.env notes/alias .env sub/link/../secret dangling dangling/child; do
   code=0
   input=$(jq -cn --arg target "$target" '{file_path:$target}')

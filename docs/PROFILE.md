@@ -95,7 +95,7 @@ If the selected sandbox is unavailable or cannot enforce a tool's rules, Shellfi
 
 Without a baseline or an adjustment, Shellfish grants no project file or network access. Sandboxed tools retain platform temporary-directory access and read access to the installed `share/lib/` helpers, subject to deny rules. By default, Shellfish protects common secrets such as `.env`, SSH and cloud credentials, and shell history. It also blocks writes to `.shellfish` directories because their contents run outside the sandbox. A `SHELLFISH_DIR` with another name inside a writable path is not protected by that rule. A manifest or a profile can replace either deny list without changing the other. If you replace a deny list, include every protection you still want.
 
-`edit_file` and `write_file` refuse to change `.git` paths even without a sandbox. Git hooks configured elsewhere in the project are ordinary project files. With the path sandbox, `list_files` may show a protected filename, but `grep_files` skips its contents.
+`edit_file` and `write_file` refuse to change `.git` paths even without a sandbox. Git hooks configured elsewhere in the project are ordinary project files. With the path sandbox, `list_files` may show a protected filename. `grep_files` does not return matches or diagnostics from protected files.
 
 `/sandbox` lists profile adjustments and session grants by tool, and `/sandbox shell` shows them for one tool. `/sandbox shell +read ~/reference` adds a `read` grant, and `/sandbox shell +domain github.com` adds a `domains` grant. Use `-read` or `-domain` to remove a session addition. These commands cannot remove permissions from the frozen profile or the tool's baseline.
 
