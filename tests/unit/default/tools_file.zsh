@@ -34,6 +34,8 @@ assert_equal $'Notes folder/Plan.md:2:Budget [draft]\nNotes folder/drafts/Next.m
   "$(run_tool grep_files '{"path":'"$notes"',"pattern":"^budget|^bill","ignore_case":true}')"
 print -r -- '-draft' >"$tmp/-draft"
 assert_equal '-draft:1:-draft' "$(run_tool grep_files '{"path":["-draft"],"pattern":"-draft"}')"
+print -r -- dash >"$tmp/-"
+assert_equal './-:1:dash' "$(run_tool grep_files '{"path":["-"],"pattern":"dash"}')"
 assert_equal '(no matches)' "$(run_tool grep_files '{"path":'"$notes"',"pattern":"budget"}')"
 assert_equal 'grep_files: invalid input' "$(run_tool grep_files '{"path":[],"pattern":"\n"}' || true)"
 assert_equal 'grep_files: invalid input' \

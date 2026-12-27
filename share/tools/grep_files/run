@@ -16,6 +16,8 @@ decoded=$(jq -jes '
 fields=( "${(@0)${decoded%$'\0'}}" )
 pattern=$fields[1] files=( "${(@)fields[3,-1]}" )
 files=( "${(@)files:#(*/|).git/*}" )
+# grep reads a file named - as its input.
+files=( "${(@)files/#%-/./-}" )
 
 flags=(-nHIEs -D skip)
 [[ $fields[2] != true ]] || flags+=(-i)
