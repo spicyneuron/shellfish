@@ -1,0 +1,30 @@
+#!/usr/bin/env zsh
+
+emulate -R zsh
+setopt no_aliases
+
+# Shellfish replaces the path with the files the tool may search.
+decoded=$(jq -jes '
+  def text: type == "string" and length > 0 and index("\u0000") == null;
+  select(length == 1) | .[0] |
+  select(type == "object" and (keys - ["ignore_case", "path", "pattern"] == []) and
+    (.pattern | text and index("\n") == null) and
+    (if has("ignore_case") then .ignore_case | type == "boolean" else true end) and
+    (.path | type == "array" and all(.[]; text))) |
+  .pattern, "\u0000", ((.ignore_case // false) | tostring), "\u0000", (.path[] | ., "\u0000")
+') || { print -r -- 'grep_files: invalid input'; exit 2; }
+fields=( "${(@0)${decoded%$'\0'}}" )
+pattern=$fields[1] files=( "${(@)fields[3,-1]}" )
+files=( "${(@)files:#(*/|).git/*}" )
+# grep reads a file named - as its input.
+files=( "${(@)files/#%-/./-}" )
+
+flags=(-nHIEs -D skip)
+[[ $fields[2] != true ]] || flags+=(-i)
+grep -E -e "$pattern" </dev/null 2>&1
+(( $? == 1 )) || exit 2
+matched=0
+for (( first=0; first < $#files; first+=500 )); do
+  grep "${flags[@]}" -e "$pattern" -- "${(@)files:$first:500}" && matched=1
+done
+(( matched )) || print -r -- '(no matches)'

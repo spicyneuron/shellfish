@@ -200,7 +200,7 @@ sleep "${REVIEW_DELAY:-0}"
 jq -cn --arg action "$REVIEW_ACTION" '{action:$action,reason:"review verdict"}' >&3
 ZSH
 sf_test_bind_hooks permission_request "$review_hook"
-sf_test_shell_tool '.sandbox.bypass=true'
+sf_test_shell_tool .
 sf_test_session "$tmp/review-header.jsonl"
 python3 - "$ROOT" "$tmp" <<'PY'
 import json

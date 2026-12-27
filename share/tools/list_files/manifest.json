@@ -1,0 +1,13 @@
+{
+  "description": "List files and folders directly inside a folder. Supply a relative glob such as **/*.md to list only matching files, recursively if the glob uses **/. Output paths can be passed to the other file tools.",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {"type": "string", "minLength": 1, "default": ".", "description": "Folder to list, relative to the working directory or absolute"},
+      "glob": {"type": "string", "minLength": 1, "description": "Optional file glob relative to the folder"}
+    }
+  },
+  "user_text": "**List files**\n${output.stdout}",
+  "sandbox": {"paths": {"read": "path"}, "access": {"read": ["."]}}
+}

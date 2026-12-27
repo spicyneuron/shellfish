@@ -1,5 +1,5 @@
 {
-  "description": "Create or overwrite a text file in the project and return a unified diff of what changed. Creates missing parent directories. Prefer edit_file for partial changes to an existing file. Prefer this over shell commands such as tee or output redirection for writing files.",
+  "description": "Create or overwrite a text file and return a unified diff of what changed. Creates missing parent directories. Prefer edit_file for partial changes to an existing file.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -12,7 +12,17 @@
   "user_text": "**Write** ${input.file_path}\n${output.stdout}",
   "user_preview_lines": "full",
   "sandbox": {
-    "access": {"read": ["."], "write": ["."]},
-    "bypass": true
+    "paths": {"read": "file_path", "write": "file_path"},
+    "access": {
+      "read": ["."],
+      "write": ["."],
+      "deny_write": [
+        "**/.env", "**/.env.*", "**/.direnv/**", "**/.netrc",
+        "**/.git-credentials", "**/.npmrc", "**/.pypirc",
+        "**/*.key", "**/*.pem", "**/*.p12", "**/*.pfx",
+        "**/.shellfish", "**/.shellfish/**",
+        "**/.git/config", "**/.git/hooks/**", "**/.git"
+      ]
+    }
   }
 }

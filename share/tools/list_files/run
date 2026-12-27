@@ -1,0 +1,33 @@
+#!/usr/bin/env zsh
+
+emulate -R zsh
+setopt no_aliases null_glob
+# Model-supplied patterns cannot activate executable glob qualifiers.
+unsetopt bare_glob_qual extended_glob
+
+decoded=$(jq -jes '
+  def text: type == "string" and length > 0 and index("\u0000") == null;
+  select(length == 1) | .[0] |
+  select(type == "object" and (keys - ["glob", "path"] == []) and
+    (if has("path") then .path | text else true end) and
+    (if has("glob") then .glob | text and (startswith("/") | not) and
+      (split("/") | index("..") == null) else true end)) |
+  (.path // "."), "\u0000", (.glob // ""), "\u0000"
+') || { print -r -- 'list_files: invalid input'; exit 2; }
+fields=( "${(@0)${decoded%$'\0'}}" )
+folder=$fields[1] glob=$fields[2]
+[[ -d $folder && -r $folder && -x $folder ]] ||
+  { print -r -- "list_files: cannot list $folder"; exit 2; }
+
+pattern=${glob:-'*'}
+integer found=0
+for entry in "${folder%/}"/${~pattern}; do
+  if [[ -z $glob && -d $entry ]]; then
+    entry+=/
+  elif [[ ! -f $entry ]]; then
+    continue
+  fi
+  print -r -- "${entry#./}"
+  found=1
+done
+(( found )) || print -r -- '(no entries)'

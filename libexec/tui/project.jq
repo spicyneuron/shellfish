@@ -38,14 +38,16 @@ def model_actions:
   [["identity", identity]];
 def commands_actions: [["commands"] + (.profile.commands // [])];
 
-# Component names drop their directory prefix. An unconfigured sandbox has no
+# Component names drop their directory prefix. A disabled sandbox has no
 # grant counts.
 def details_actions:
   def names(kind):
     [.profile[kind][]? | sub("^.*" + kind + "/"; "")] | join(", ");
   [["details", names("tools"), names("commands"), names("hooks")] +
     (.profile |
-      if .sandbox then [(.sandbox | split("/") | last)] +
+      if .sandbox != false then
+        [.sandbox // "default" | if type == "array" then . else [.] end |
+          map(split("/") | last) | join(" or ")] +
         [("read", "write", "domains") as $kind |
           [.config[]? | objects | .sandbox.access[$kind][]?] | length | tostring]
       else ["", "", "", ""] end)];
@@ -136,13 +138,13 @@ def event_actions($window; $drawn):
   elif .type == "_execution_start" then
     [["execution_update", .id, (if has("name") then "tool" else "notice" end), result_text,
       preview, badge]]
-  # Bound operation and access separately so neither hides the other.
+  # Show everything being granted: the access, or the whole call when unrestricted.
   elif .type == "_tool_permission_request" then
     (.access.unrestricted // false) as $bypass |
-    (.tool.input | tojson | clip) as $operation |
-    (if $bypass then "Unrestricted (this call only)"
+    (.tool.input | tojson | if $bypass then . else clip end) as $operation |
+    (if $bypass then "Full permissions (this call only)"
      else [.access | to_entries[] | .key as $kind | .value[] | $kind + " " + .] |
-       join("\n") | clip
+       join("\n")
      end) as $preview |
     [["permission", .id, .tool.name,
       ("Operation:\n" + $operation + "\nAccess:\n" + $preview),

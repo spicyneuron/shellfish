@@ -11,6 +11,75 @@ run_tool() {
   ( cd -- "$tmp" && print -rn -- "$input" | "$tools/$tool/run" 3>>"$tmp/fd3" )
 }
 
+# List one folder or match files recursively, including files at its root.
+mkdir -p "$tmp/Notes folder"/{drafts/.git,empty}
+print -rl -- 'First line' 'Budget [draft]' >"$tmp/Notes folder/Plan.md"
+print -r -- 'Budget [draft]' >"$tmp/Notes folder/drafts/Next.md"
+print -r -- 'Budget [draft]' >"$tmp/Notes folder/drafts/.git/Hidden.md"
+printf 'Budget [draft]\0binary\n' >"$tmp/Notes folder/binary.dat"
+assert_equal $'Notes folder/Plan.md\nNotes folder/binary.dat\nNotes folder/drafts/\nNotes folder/empty/' \
+  "$(LC_ALL=C run_tool list_files '{"path":"Notes folder"}')"
+assert_equal $'Notes folder/Plan.md\nNotes folder/drafts/Next.md' \
+  "$(LC_ALL=C run_tool list_files '{"path":"Notes folder","glob":"**/*.md"}')"
+assert_equal '(no entries)' "$(run_tool list_files '{"path":"Notes folder/empty"}')"
+assert_equal '(no entries)' \
+  "$(run_tool list_files '{"path":"Notes folder","glob":"*(e:print unexpected:)"}')"
+assert_equal 'list_files: invalid input' \
+  "$(run_tool list_files '{"glob":"../*"}' || true)"
+
+# Search the files Shellfish lists, with extended expressions, skipping binary
+# files and .git directories.
+typeset notes='["Notes folder/Plan.md","Notes folder/binary.dat","Notes folder/drafts/Next.md","Notes folder/drafts/.git/Hidden.md"]'
+assert_equal $'Notes folder/Plan.md:2:Budget [draft]\nNotes folder/drafts/Next.md:1:Budget [draft]' \
+  "$(run_tool grep_files '{"path":'"$notes"',"pattern":"^budget|^bill","ignore_case":true}')"
+print -r -- '-draft' >"$tmp/-draft"
+assert_equal '-draft:1:-draft' "$(run_tool grep_files '{"path":["-draft"],"pattern":"-draft"}')"
+print -r -- dash >"$tmp/-"
+assert_equal './-:1:dash' "$(run_tool grep_files '{"path":["-"],"pattern":"dash"}')"
+assert_equal '(no matches)' "$(run_tool grep_files '{"path":'"$notes"',"pattern":"budget"}')"
+assert_equal 'grep_files: invalid input' "$(run_tool grep_files '{"path":[],"pattern":"\n"}' || true)"
+assert_equal 'grep_files: invalid input' \
+  "$(run_tool grep_files '{"path":[],"pattern":"draft","ignore_case":"true"}' || true)"
+integer regex_code=0
+run_tool grep_files '{"path":[],"pattern":"["}' >/dev/null || regex_code=$?
+assert_equal 2 "$regex_code" 'invalid regular expression was not a search failure'
+
+# Oversized results reach the model with the shared capture marker and a tail.
+typeset capture_provider="$tmp/capture-provider" capture_request="$tmp/capture-request.json"
+typeset padding=${(l:200::x:)''} i
+mkdir "$capture_provider" "$tmp/many"
+for i in {001..200}; do
+  : >"$tmp/many/$i-$padding"
+  print -r -- "match-$i $padding"
+done >"$tmp/matches.txt"
+cat >"$capture_provider/run" <<'ZSH'
+#!/usr/bin/env zsh
+cat >"$CAPTURE_REQUEST" || exit 1
+jq -c '
+  if any(.messages[]; .type == "tool_result") then
+    {stop:"end",content:[{type:"text",text:"done"}]}
+  else {stop:"tool_calls",content:[
+    {type:"tool_call",id:"list",name:"list_files",input:{path:"many"}},
+    {type:"tool_call",id:"grep",name:"grep_files",input:{path:"matches.txt",pattern:"^match"}}
+  ]} end | {type:"assistant"} + .
+' "$CAPTURE_REQUEST"
+ZSH
+chmod +x "$capture_provider/run"
+(
+  cd -- "$tmp"
+  SHELLFISH_MAX_CAPTURE_KB=32 CAPTURE_REQUEST="$capture_request" "$ROOT/bin/shellfish" run --json \
+    -p '{}' --sandbox basic -t list_files -t grep_files \
+    -m '{"provider":"'"$capture_provider"'","endpoint":"https://example.invalid/test","request":{"model":"test"}}' \
+    'scan files' >/dev/null
+)
+jq -e '[.messages[] | select(.type == "tool_result")] |
+  map(.name) == ["list_files","grep_files"] and
+  all(.[]; .exit_code == 0 and (.content[0].text |
+    startswith("[output truncated]\n") and utf8bytelength == 32768)) and
+  (.[0].content[0].text | contains("many/200-") and (contains("many/001-") | not)) and
+  (.[1].content[0].text | contains(":200:match-200") and (contains(":1:match-001") | not))
+' "$capture_request" >/dev/null || fail 'model did not receive marked, bounded file results'
+
 # Read populated and empty files.
 print -r -- alpha >"$tmp/file-tool.txt"
 assert_equal $'L1-1 of 1\n1\talpha' \
@@ -41,7 +110,7 @@ assert_equal $'L1-1 of 3, byte-limited\n1\tfirst' \
   integer read_code=0
   output=$(run_tool read_file '{"file_path":"utf8.txt","offset":2}') || read_code=$?
   assert_equal 2 "$read_code"
-  assert_equal 'read_file: line 2 of utf8.txt is 1200 bytes and does not fit the 504 byte read budget; use shell to slice it' \
+  assert_equal 'read_file: line 2 of utf8.txt is 1200 bytes and does not fit the 504 byte read budget' \
     "$output"
 )
 
@@ -241,14 +310,13 @@ done
 # Bundled baselines declare only the access their tools need.
 for tool in "$tools"/*(/); do
   [[ -f $tool/run && -x $tool/run ]] || fail "${tool:t} has no executable run"
-  jq -e --arg name "${tool:t}" '
-    .sandbox.access ==
-      (if $name == "fetch_url" then {domains:["r.jina.ai"]}
-       elif $name == "search_web" then {domains:["mcp.exa.ai"]}
-       elif $name == "read_file" then {read:["."]}
-       elif $name | IN("edit_file", "write_file") then {read:["."],write:["."]}
+  jq -e -L "$ROOT/libexec/run" --arg name "${tool:t}" '
+    include "sandbox-defaults";
+    (.sandbox | if . then .access else . end) ==
+      (if $name | IN("read_file", "list_files", "grep_files") then {read:["."]}
+       elif $name | IN("edit_file", "write_file") then {read:["."],write:["."],
+         deny_write:(sandbox_defaults.deny_write + ["**/.git"])}
        elif $name == "shell" then {read:["."],write:["."],execute:["."],pty:true}
-       elif $name == "shell_readonly" then {read:["."],execute:["."],deny_write:[".","**"],pty:true}
-       else null end)
+       else false end)
   ' "$tool/manifest.json" >/dev/null || fail "${tool:t} has unexpected sandbox access"
 done

@@ -47,8 +47,9 @@ sf_run_command() {
     # lock, so a submission hook can run a derivation.
     cat -- "$session" >"$source" && sf_run_inspect "$source" || { sf_die "cannot read session: $session"; return 1; }
     cwd=$SF_RUN[cwd]
-    sf_run_reduce 'input as $profile | sandbox_view($profile; $tools; ($log | session_records | session_grants); $capabilities) | tojson | field' \
-      --argjson capabilities "${SF_RUN[sandbox_capabilities]:-[]}" \
+    sf_run_reduce 'input as $profile | sandbox_view($profile; $tools; ($log | session_records | session_grants); {name:$sandbox,error:$error,capabilities:$capabilities}) | tojson | field' \
+      --argjson capabilities "$SF_RUN[sandbox_capabilities]" \
+      --arg sandbox "${SF_RUN[sandbox_directory]:t}" --arg error "$SF_RUN[sandbox_error]" \
       --rawfile log "$source" <<<"$SF_RUN[profile]" || { sf_die "$SF_ERROR"; return 1; }
     print -r -- "$reply[1]" >"$state/sandbox.json" || return 1
     sf_jq_fields -rn --arg name "$name" --argjson has_input "$has_input" --argjson list "$SF_RUN[commands]" \

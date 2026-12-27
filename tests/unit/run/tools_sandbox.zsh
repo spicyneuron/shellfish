@@ -24,8 +24,8 @@ ZDOTDIR=$no_fence PATH="$no_fence:/usr/bin:/bin" SF_TEST_PROVIDER_TOOL_CALL=1 \
   sf_test_run sandbox "$session" >"$stream" 2>/dev/null ||
   fail 'missing sandbox runner failed the turn'
 jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
-  .exit_code == 126 and (.user_text | contains("sandboxing requires fence")) and
-  (.model_content[0].text | contains("sandboxing requires fence"))
+  .exit_code == 126 and (.user_text | contains("fence sandbox requires fence")) and
+  (.model_content[0].text | contains("fence sandbox requires fence"))
 ' <"$stream" >/dev/null || fail 'missing sandbox runner was not skipped'
 
 # A tool's own stderr stays out of model content even for a launch-like status.
@@ -92,24 +92,6 @@ jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
 ' <"$stream" >/dev/null || fail 'sandbox proxy was unavailable or allowed an unlisted domain'
 assert_canonical_session "$session"
 
-# A readonly project must be outside Fence's writable temp directories.
-typeset readonly_project=$(mktemp -d "$ROOT/.readonly-project.XXXXXX")
-(
-  trap 'rm -rf -- "$readonly_project"' EXIT
-  cd -- "$readonly_project"
-  print -r -- readable >source
-  SF_TEST_PROFILE=$(jq -c --arg tool "$ROOT/share/tools/shell_readonly" '.tools=[$tool]' <<<"$SF_TEST_PROFILE")
-  session="$tmp/readonly.jsonl"
-  sf_test_session "$session"
-  SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_NAME=shell_readonly \
-    SF_TEST_PROVIDER_TOOL_COMMAND='cat source && touch marker' \
-    sf_test_run 'create marker' "$session" >"$stream"
-  jq -es 'any(.[]; .type == "tool_result" and .exit_code != 0 and
-    (.model_content[0].text | contains("readable")))' "$stream" >/dev/null ||
-    fail 'readonly shell did not read the project and report the denied write'
-  [[ ! -e marker ]] || fail 'readonly shell wrote to the project'
-)
-
 # A sandbox violation enters the same captured output seen by templates and hooks.
 mkdir "$tmp/bin"
 typeset fence="$tmp/bin/fence"
@@ -172,7 +154,7 @@ jq -e --arg library "$SF_SHARE/lib" '
   .network.allowLocalBinding == false and .network.allowLocalOutbound == false and
   .network.allowLocalOutboundPorts == [] and .command.useDefaults == true and
   .filesystem.defaultDenyRead == true and
-  (.filesystem.denyRead | index("**/.env") != null and index("~/.ssh/**") != null) and
+  (.filesystem.denyRead | index("**/.env") != null and index("**/.netrc") != null) and
   (.filesystem.denyWrite | index("**/.shellfish/**") != null)
 ' "$tmp/fence-policy.json" >/dev/null || fail 'profile lists did not replace their baseline or preserve other defaults'
 typeset policy_path

@@ -111,43 +111,75 @@ sf_run_permission() {
   reply=( "$permission_decision" "$permission_reason" )
 }
 
-# Resolve requested paths before review and ask only for access not already
-# granted to this tool. Unrestricted execution always needs a fresh decision.
+# Settle what a call must ask for. Its named paths and any requested access
+# are checked first. A call the sandbox cannot confine asks to run outside it.
 sf_run_access_prepare() {
   [[ $(jq -r '.unrestricted // false' <<<"$SF_TOOL_PLAN[access]") != true ]] || return 0
-  local access=$SF_TOOL_PLAN[access] kind entry
-  local -a paths
-  for kind in read write; do
-    paths=()
-    for entry in ${(f)"$(jq -r --arg kind $kind '.[$kind][]' <<<"$access")"}; do
+  local decoded kind origin entry
+  local -A needed=( read '' write '' )
+  integer code
+  sf_run_path_rules || return
+  decoded=$(jq -r --argjson access "$SF_TOOL_PLAN[access]" '
+    [($access // {} | {read,write} | to_entries[] | .key as $kind | .value[]? | [$kind, "asked", .]),
+     (to_entries[] | [.key, "named", .value.path])] |
+    if all(.[]; .[2] | type == "string" and . != "" and (test("[[:cntrl:]]") | not))
+    then .[][] else "invalid" end
+  ' <<<"$SF_TOOL_PLAN[paths]") || { sf_fail 'cannot read requested paths'; return; }
+  if [[ $decoded == invalid ]]; then
+    SF_TOOL_PLAN+=( access_status invalid permission_reason 'the call needs a valid path to check' )
+    return 0
+  fi
+  for kind origin entry in ${(f)decoded}; do
+    if [[ $origin == asked ]]; then
       case $entry in
         ('~') entry=$HOME ;;
         ('~/'*) entry=$HOME/${entry#\~/} ;;
-        (/*) ;;
-        (*) entry=$SF_RUN[cwd]/$entry ;;
       esac
-      paths+=( ${entry:A} )
-    done
-    access=$(jq -c --arg kind $kind '.[$kind] = $ARGS.positional' \
-      --args "${paths[@]}" <<<"$access") || { sf_fail 'cannot resolve sandbox access'; return; }
+    fi
+    sf_run_path_check $kind "$entry" && continue
+    code=$?
+    if (( code == 2 )); then
+      SF_TOOL_PLAN+=( access_status invalid
+        permission_reason "$kind access to $entry is protected by the sandbox rules" )
+      return 0
+    fi
+    # Sandboxes can only open a new file through a folder that exists.
+    if [[ $kind == write && $origin == named ]]; then
+      until [[ -e $REPLY ]]; do REPLY=${REPLY:h}; done
+    fi
+    needed[$kind]+=$REPLY$'\n'
   done
-  SF_TOOL_PLAN[access]=$(jq -c --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" \
-      --arg cwd "$SF_RUN[cwd]" '
-    def covered($paths):
-      . as $target | any($paths[];
-        (if startswith("/") then . else $cwd + "/" + . end |
-          reduce split("/")[] as $part ([];
-            if $part == "" or $part == "." then . elif $part == ".." then .[:-1]
-            else . + [$part] end) | "/" + join("/")) as $grant |
-        $grant == $target or ($target | startswith(($grant | rtrimstr("/")) + "/")));
-    .read |= map(select(covered($rules.read + $rules.write) | not)) |
-    .write |= map(select(covered($rules.write) | not)) |
-    .domains |= map(. as $target | select(any($rules.domains[]; . as $grant |
-      . == "*" or . == $target or (startswith("*.") and ($target | endswith($grant[1:])))) | not))
-  ' <<<"$access") || { sf_fail 'cannot inspect sandbox access'; return; }
-  if jq -e 'all(.[]; length == 0)' <<<"$SF_TOOL_PLAN[access]" >/dev/null; then
-    SF_TOOL_PLAN[access_status]=covered
+  sf_jq_fields -n --argjson access "$SF_TOOL_PLAN[access]" --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" \
+    --argjson paths "$SF_TOOL_PLAN[paths]" --argjson supports "$SF_RUN[sandbox_capabilities]" \
+    --arg read "$needed[read]" --arg write "$needed[write]" '
+    include "lib/fields";
+    def paths: split("\n") | map(select(. != "")) | unique;
+    ($write | paths) as $write |
+    {read:([$read | paths[] | select(. as $path | any($write[]; . as $grant |
+       $path == $grant or ($path | startswith(($grant | rtrimstr("/")) + "/"))) | not)]), $write,
+     domains:[$access.domains[]? | . as $target | select(any($rules.domains[]; . as $grant |
+       . == "*" or . == $target or (startswith("*.") and ($target | endswith($grant[1:])))) | not)]} |
+    ([($rules, .) | to_entries[] | select(.value != [] and .value != false) | .key] +
+      if $paths == {} then ["processes"] else [] end - $supports) as $missing |
+    entry("access"; if $missing != [] then {unrestricted:true} else . end | tojson),
+    entry("missing"; $missing | unique | join(", ")),
+    entry("empty"; all(.[]; . == []) | tostring),
+    ("ok" | field)
+  ' || { sf_fail 'cannot inspect sandbox access'; return; }
+  local -A settled=( "${reply[@]}" )
+  if [[ -z $settled[missing] && $settled[empty] == true ]]; then
+    [[ $SF_TOOL_PLAN[access_status] == none ]] || SF_TOOL_PLAN[access_status]=covered
+    return 0
   fi
+  if [[ -n $settled[missing] ]]; then
+    entry="The ${SF_RUN[sandbox_directory]:t} sandbox cannot confine this call."
+    SF_TOOL_PLAN[permission_reason]=$entry${SF_TOOL_PLAN[permission_reason]:+ $SF_TOOL_PLAN[permission_reason]}
+  elif [[ -z $SF_TOOL_PLAN[permission_reason] ]]; then
+    SF_TOOL_PLAN[permission_reason]="This path is outside the tool's access."
+  fi
+  SF_TOOL_PLAN+=( access "$settled[access]" access_status pending )
+  SF_TOOL_PLAN[component]=$(jq -c '.draft.sandbox_access = "requested"' <<<"$SF_TOOL_PLAN[component]") ||
+    { sf_fail 'cannot prepare sandbox access request'; return; }
 }
 
 # Extend this call and keep its access when approved for the session.
@@ -171,6 +203,12 @@ sf_run_access_grant() {
 # reply holds none or the settled access, followed by any refusal outcome.
 sf_run_authorize() {
   local session=$1 turn_state=$2 authorization outcome=''
+  [[ $SF_TOOL_PLAN[sandbox] == true ]] || { reply=( none ); return 0; }
+  if [[ -n $SF_RUN[sandbox_error] ]]; then
+    SF_TOOL_PLAN+=( access_status invalid permission_reason "$SF_RUN[sandbox_error]" )
+  elif [[ $SF_TOOL_PLAN[access_status] != invalid ]]; then
+    sf_run_access_prepare || return 1
+  fi
   case $SF_TOOL_PLAN[access_status] in
     (none) reply=( none ); return 0 ;;
     (invalid)
@@ -178,7 +216,6 @@ sf_run_authorize() {
       reply=( denied "$REPLY" )
       return 0 ;;
   esac
-  sf_run_access_prepare || return 1
   if [[ $SF_TOOL_PLAN[access_status] == covered ]]; then
     authorization=session
   else

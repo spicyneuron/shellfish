@@ -140,7 +140,7 @@ assert_equal $(( SECONDS + 30 )) "$SF_TUI_PERMISSION_DEADLINE"
 assert_equal permission "$SF_TUI_STATE"
 assert_equal permission_1 "$SF_TUI_PERMISSION_ID"
 assert_equal shell "$SF_TUI_PERMISSION_TOOL"
-assert_equal $'Operation:\n{"command":"pwd"}\nAccess:\nUnrestricted (this call only)\nReason: host access' "$SF_TUI_PERMISSION_TEXT"
+assert_equal $'Operation:\n{"command":"pwd"}\nAccess:\nFull permissions (this call only)\nReason: host access' "$SF_TUI_PERMISSION_TEXT"
 assert_equal bypass "$SF_TUI_PERMISSION_KIND"
 if sf_tui_answer_permission approve_session; then
   fail 'the TUI accepted unrestricted session approval'

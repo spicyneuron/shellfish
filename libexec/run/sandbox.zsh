@@ -1,23 +1,16 @@
-# Keep an unavailable sandbox in the catalog so only sandboxed calls fail.
+# Use the first selected sandbox that works here. Without one, the catalog
+# still loads and only sandboxed calls fail.
 sf_run_sandbox_load() {
-  SF_RUN[sandbox_error]=''
-  SF_RUN[sandbox_capabilities]='[]'
-  if sf_profile_sandbox "$SF_RUN[sandbox_directory]" "$(jq -c '.config // {}' <<<"$1")"; then
-    SF_RUN+=( "${reply[@]}" )
-  else
-    SF_RUN[sandbox_error]=$SF_ERROR
-  fi
-}
-
-sf_run_sandbox_check() {
-  [[ -z $SF_RUN[sandbox_error] ]] || { sf_fail "$SF_RUN[sandbox_error]"; return; }
-  local missing
-  missing=$(jq -rn --argjson rules "$SF_TOOL_PLAN[sandbox_rules]" \
-    --argjson requested "$SF_TOOL_PLAN[access]" --argjson supports "$SF_RUN[sandbox_capabilities]" '
-      [($rules, ($requested // {} | del(.unrestricted))) | to_entries[] |
-        select(.value != [] and .value != false) | .key] | unique - $supports | join(", ")
-    ') || { sf_fail 'cannot check sandbox capabilities'; return; }
-  [[ -z $missing ]] || { sf_fail "sandbox component cannot enforce: $missing"; return; }
+  local config directory
+  SF_RUN+=( sandbox_directory '' sandbox_error '' sandbox_capabilities '[]' )
+  config=$(jq -c '.config // {}' <<<"$1") || { sf_fail 'cannot read sandbox config'; return; }
+  for directory in ${(f)"$(jq -r '.[]' <<<"$SF_RUN[sandbox]")"}; do
+    if sf_profile_sandbox "$directory" "$config"; then
+      SF_RUN+=( "${reply[@]}" sandbox_directory "$directory" sandbox_error '' )
+      return 0
+    fi
+    [[ -n $SF_RUN[sandbox_error] ]] || SF_RUN[sandbox_error]=$SF_ERROR
+  done
 }
 
 # Lifecycle scripts share private state across calls in this turn, not across

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Shellfish has already checked the paths this call names, so it only runs here.
+set -e
+cwd=$(printf '%s\n' "$2" | jq -er '.cwd')
+executable=$(printf '%s\n' "$2" | jq -er '.executable')
+SHELLFISH_CONFIG=$(printf '%s\n' "$2" | jq -ce '.config')
+export SHELLFISH_CONFIG
+cd -- "$cwd"
+exec "$executable"

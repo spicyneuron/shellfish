@@ -92,6 +92,7 @@ class Session:
                       for tool in ("read_file", "write_file", "edit_file", "shell")],
             "commands": [f"@commands/{name}" for name in commands or []],
             "hooks": list(session_start or []),
+            "sandbox": False,
         }
         if hooks:
             config["hooks"] += [

@@ -217,7 +217,7 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
   else
     tool_command=${SF_TEST_PROVIDER_TOOL_COMMAND:-true}
     tool_name=${SF_TEST_PROVIDER_TOOL_NAME:-shell}
-    tool_input='{}'
+    tool_input=${SF_TEST_PROVIDER_TOOL_INPUT:-'{}'}
     tool_bypass=${SF_TEST_PROVIDER_TOOL_BYPASS:-false}
     if [[ -n $tool_mode ]]; then
       tool_bypass=${SF_TEST_PROVIDER_TOOL_BYPASS:-true}
@@ -266,6 +266,7 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
       --arg name "$tool_name" \
       --slurpfile tool_input <(print -rn -- "$tool_input") \
       --argjson native "$([[ -n $tool_mode ]] && print true || print false)" \
+      --argjson given "$([[ -n ${SF_TEST_PROVIDER_TOOL_INPUT-} ]] && print true || print false)" \
       --argjson bypass "$tool_bypass" \
       --slurpfile extra <(print -rn -- "${SF_TEST_PROVIDER_TOOL_EXTRA:-{\}}") \
       --argjson count "${SF_TEST_PROVIDER_TOOL_COUNT:-1}" \
@@ -279,7 +280,7 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
       --rawfile prompt <(print -rn -- "$prompt_text") \
       --argjson keyword_mode "$keyword_mode" '
       def call_input($call):
-        if $native then $tool_input[0]
+        if $native or $given then $tool_input[0]
         else
           {command:((if $delay > 0 then
               "sleep " + ($delay_seconds | @sh) + "; "

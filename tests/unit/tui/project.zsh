@@ -82,7 +82,7 @@ typeset briefed=$(jq -c '.profile.system = [{text:"be brief"}]' <<<"$header")
 project load "$briefed" '{"type":"user","content":[{"type":"text","text":"Hello"}]}'
 assert_equal 'cwd | /fixture
 commands
-details |  |  |  |  |  |  |
+details |  |  |  | default | 0 | 0 | 0
 identity | test/fake-model
 message_start | system
 message_delta | 0 | text | be brief |
@@ -94,7 +94,7 @@ prompt | Hello | load' "$REPLY"
 project live "$briefed" '{"type":"user","content":[{"type":"text","text":"Hello"}]}'
 assert_equal 'cwd | /fixture
 commands
-details |  |  |  |  |  |  |
+details |  |  |  | default | 0 | 0 | 0
 identity | test/fake-model
 message_start | user
 message_delta | 0 | text | Hello |
@@ -186,8 +186,16 @@ assert_equal \
   'permission | permission_1 | shell | Operation:
 {"command":"git status"}
 Access:
-Unrestricted (this call only) | writes outside the sandbox | 30 | bypass' \
+Full permissions (this call only) | writes outside the sandbox | 30 | bypass' \
   "$REPLY"
+
+# Long access lists and unrestricted commands are shown whole.
+typeset long=${(l:400::x:)}
+project live '{"type":"_tool_permission_request","id":"p1","tool":{"name":"shell","input":{"command":"'$long' end"}},"access":{"unrestricted":true},"timeout":30}'
+[[ $REPLY == *"$long end"* ]] || fail 'the prompt cut an unrestricted command'
+project live '{"type":"_tool_permission_request","id":"p1","tool":{"name":"write_file","input":{"content":"'$long' end"}},"access":{"read":["/'$long'"],"write":["/last"]},"timeout":30}'
+[[ $REPLY == *"read /$long"$'\n'"write /last"* && $REPLY != *"$long end"* ]] ||
+  fail 'the prompt cut the access list'
 
 # Review status and closure are transient actions for the matching prompt.
 project live \
@@ -206,7 +214,7 @@ assert_equal 'error | Cancelled. | stopped by the user' "$REPLY"
 project load "$header"
 assert_equal 'cwd | /fixture
 commands
-details |  |  |  |  |  |  |
+details |  |  |  | default | 0 | 0 | 0
 identity | test/fake-model' "$REPLY"
 project load "$(jq -c '.model.context_window=200' <<<"$header")"
 project live '{"type":"_assistant_start"}' \
@@ -217,14 +225,14 @@ usage | 75 ↑ 20% ⦿ 5 ↓ 38% of 200 ◔ |' "$REPLY"
 
 # The header also describes its components and sandbox by name.
 typeset equipped=$(jq -c '.profile += {tools:["@tools/read_file","/x/tools/shell"],
-  hooks:["@hooks/project/environment"],sandbox:"@sandboxes/example",config:{
+  hooks:["@hooks/project/environment"],sandbox:["@sandboxes/example","@sandboxes/other"],config:{
     read_file:{sandbox:{access:{read:["~/a"],write:[],domains:[]}}},
     shell:{sandbox:{access:{read:["~/b"],write:["~/c"],domains:["github.com"]}}}}}' \
   <<<"$header")
 project live "$equipped"
 assert_equal 'cwd | /fixture
 commands
-details | read_file, shell |  | project/environment | example | 2 | 1 | 1
+details | read_file, shell |  | project/environment | example or other | 2 | 1 | 1
 identity | test/fake-model' "$REPLY"
 
 # The loaded path event names the session the client now owns.

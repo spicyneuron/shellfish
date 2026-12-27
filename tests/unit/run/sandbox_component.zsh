@@ -8,7 +8,7 @@ sf_test_frozen_profile
 typeset backend="$tmp/backend" session="$tmp/session.jsonl" stream="$tmp/stream"
 typeset host_cwd="$tmp/project" marker="$tmp/unprotected" baseline
 mkdir "$backend" "$host_cwd"
-print -r -- '{"capabilities":["read","write","execute","deny_read","deny_write","pty"],
+print -r -- '{"capabilities":["processes","read","write","execute","deny_read","deny_write","pty"],
   "config":{"options":{"keep":true,"modes":["default"]}}}' >"$backend/manifest.json"
 cat >"$backend/start" <<'SH'
 #!/bin/sh
@@ -124,18 +124,44 @@ jq -es '
     (.model_content[0].text | contains("broken/run")))
 ' "$stream" >/dev/null || fail 'sandbox launch error was not reported'
 
-# Unsupported profile rules and requests are refused before starting the
-# sandbox, prompting for approval, or changing the session grants.
+# Rules or requests the sandbox cannot enforce ask for full permissions
+# instead of starting it, and denial leaves the call unrun.
 : >"$backend/trace"
+assert_asked() {
+  jq -es '
+    ([.[] | select(.type == "_tool_permission_request")] | length == 1 and
+      .[0].access == {unrestricted:true} and (.[0].reason | contains("backend sandbox cannot confine"))) and
+    all(.[]; .type != "state_update") and
+    any(.[]; .type == "tool_result" and .exit_code == 126 and .sandbox_access == "denied")
+  ' "$stream" >/dev/null || fail "$1 did not ask for full permissions"
+}
 SF_TEST_PROFILE=$(jq -c '.config.shell.sandbox.access={domains:["example.com"]}' <<<"$baseline")
 new_session
 run_turn
-assert_refused 'sandbox component cannot enforce: domains'
+assert_asked 'an unsupported rule'
 SF_TEST_PROFILE=$baseline
 new_session
 SF_TEST_PROVIDER_TOOL_EXTRA='{"request_sandbox_access":{"domains":["example.com"],"reason":"fixture"}}' run_turn
-assert_refused 'sandbox component cannot enforce: domains'
+assert_asked 'an unsupported request'
 [[ ! -s $backend/trace ]] || fail 'sandbox started for refused access'
+
+# The first sandbox that works here is used, whatever the reason others do not.
+typeset absent="$tmp/absent"
+mkdir "$absent"
+cp "$backend/run" "$absent/"
+print -r -- '{"requires":"shellfish-no-such-program","capabilities":["processes"]}' >"$absent/manifest.json"
+SF_TEST_PROFILE=$(jq -c --arg absent "$absent" --arg missing "$tmp/missing" \
+  '.sandbox=[$missing,$absent] + [.sandbox]' <<<"$baseline")
+new_session
+run_turn
+jq -es 'any(.[]; .type == "tool_result" and .model_content[0].text == "sandboxed result")' \
+  "$stream" >/dev/null || fail 'an unavailable sandbox did not fall through to the next'
+SF_TEST_PROFILE=$(jq -c --arg absent "$absent" '.sandbox=[$absent]' <<<"$baseline")
+new_session
+run_turn
+assert_refused 'absent sandbox requires shellfish-no-such-program on PATH'
+SF_TEST_PROFILE=$baseline
+: >"$backend/trace"
 
 # A partial start still gets teardown and does not retry for later calls.
 touch "$backend/fail-start"

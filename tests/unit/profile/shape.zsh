@@ -76,13 +76,17 @@ valid_header=$(jq -cn '
       tools: ["@tools/shell", "~/tools/jira"],
       commands: ["@commands/help"],
       hooks: ["/bin/hook", "@hooks/stop"],
-      sandbox: "@sandboxes/fence",
+      sandbox: ["@sandboxes/fence"],
       config: {example:["./literal", null, false],
         shell:{sandbox:{access:{read:["~/cache"],write:[],domains:["*.example.com"]}}}}
     }
   }
 ')
 print -r -- "$valid_header" | schema_eval 'canonical_session_header' >/dev/null
+for sandbox in false '"@sandboxes/fence"'; do
+  print -r -- "$valid_header" | jq -c --argjson sandbox "$sandbox" '.profile.sandbox=$sandbox' |
+    schema_eval 'canonical_session_header' >/dev/null || fail "valid sandbox selection was refused: $sandbox"
+done
 print -r -- "$valid_header" | jq -c 'del(.profile.sandbox)' |
   schema_eval 'canonical_session_header' >/dev/null
 print -r -- "$valid_header" | jq -c 'del(.profile.config)' |
@@ -101,7 +105,7 @@ for patch in '.extra=true' '.profile.extra=true' '.profile.env={}' \
     '.model.extra=true' 'del(.model.endpoint)' 'del(.model.request.model)' \
     '.model.context_window=0' 'del(.model)' '.profile.model=.model' '.profile.hooks={}' \
     '.profile.hooks=[{command:"/bin/hook"}]' '.profile.system=["@system/general.md"]' \
-    '.profile.system=[{text:1}]' '.profile.sandbox=true' '.profile.sandbox={}' \
+    '.profile.system=[{text:1}]' '.profile.sandbox=true' '.profile.sandbox={}' '.profile.sandbox=[]' \
     '.profile.sandbox="fence"' '.profile.sandbox=null' \
     '.profile.tools=["shell"]' '.profile.tools=["/a/shell","/b/shell"]' \
     '.model.provider="./openai_chat"' '.profile.system=[{text:""}]' '.profile.system+=[{text:"two"}]' \
@@ -127,7 +131,7 @@ jq -L "$ROOT" -e --arg share /opt/sf/share --arg home /home/me '
   {profile, model} as $stored |
   ($stored | header_expand($share; $home)) as $expanded |
   $expanded.profile.tools == ["/opt/sf/share/tools/shell", "/home/me/tools/jira"] and
-  $expanded.profile.sandbox == "/opt/sf/share/sandboxes/fence" and
+  $expanded.profile.sandbox == ["/opt/sf/share/sandboxes/fence"] and
   $expanded.profile.config.shell.sandbox.access.read == ["/home/me/cache"] and
   $expanded.profile.config.shell.sandbox.access.domains == ["*.example.com"] and
   $expanded.model.provider == "/opt/sf/share/providers/openai_chat" and
@@ -156,7 +160,7 @@ valid_manifest=$(jq -cn '
       required: ["command"]
     },
     user_text: "${input.command}\n${output.stdout}",
-    sandbox: {access:{read:["."],pty:true,local_ports:[8080]},bypass:true}
+    sandbox: {access:{read:["."],pty:true,local_ports:[8080]},paths:{read:"command/**"}}
   }
 ')
 print -r -- "$valid_manifest" | schema_eval 'tool_manifest' >/dev/null
@@ -177,8 +181,8 @@ done
 
 for manifest in '.render = {}' '.user_text = "${output.unknown}"' \
     '.user_text = "${input.missing}"' '.sandbox.access.pty=null' \
-    '.sandbox.access.replace=true' '.sandbox.required=true' \
-    '.sandbox.bypass=null' '.sandbox.required="yes"' '.sandbox.extra=true'; do
+    '.sandbox.access.replace=true' '.sandbox=true' \
+    '.sandbox.paths={read:"missing"}' '.sandbox.paths={}' '.sandbox.extra=true'; do
   if jq -c "$manifest" <<<"$valid_manifest" |
       schema_eval 'tool_manifest' >/dev/null 2>&1; then
     fail "tool manifest was accepted: $manifest"

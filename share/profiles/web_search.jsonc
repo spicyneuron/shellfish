@@ -1,0 +1,10 @@
+// Web research without local files or project context. Select with --profile web_search.
+{
+  "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
+  "system": ["web_search"],
+  "tools": ["search_web", "fetch_url"],
+  "commands": [
+    "help", "new", "fork", "rewind", "compact", "compact_tools", "copy"
+  ],
+  "hooks": ["autocompact"]
+}

@@ -24,7 +24,7 @@ New sessions:
   -p, --profile REF|JSON  Select a profile by name, path, or object
   -m, --model REF|JSON    Select a model file or object; repeats merge
   --config JSON           Merge an object over profile config; repeats merge
-  --sandbox REF           Select a sandbox component
+  --sandbox REF|JSON      Select a sandbox, a list to try in order, or false
   --system REF|JSON       Append a system file or {"text": "..."}
   -t, --tool REF          Append a tool
   --command REF           Append a command

@@ -20,7 +20,7 @@ Tools, commands, and hooks require an executable `run`. Providers supply `run` f
 
 Scripts normally run from the session working directory. The sandbox component controls the working directory and paths its tool sees. Shellfish isolates component process groups and cleans up ordinary descendants on completion or cancellation. Components must finish their own subprocesses, and daemonizing is unsupported.
 
-Missing or invalid active components fail session creation, except for sandboxes. An unavailable sandbox refuses sandboxed calls without preventing the session from opening. Manifests are read on each invocation, so edits apply to later runs. Profiles select tools, commands, hooks, and the sandbox. Models select providers.
+Missing or invalid active components fail session creation, except for sandboxes. When none of its sandboxes is available, a profile refuses sandboxed calls without preventing the session from opening. Manifests are read on each invocation, so edits apply to later runs. Profiles select tools, commands, hooks, and the sandbox. Models select providers.
 
 ## Environment and trust
 
@@ -38,9 +38,11 @@ Tools, commands, and hooks receive `SHELLFISH_SESSION`, `SHELLFISH_EXECUTABLE`, 
 
 ## Sandboxes
 
-A sandbox component requires an executable `run` and a manifest listing which [access rules](PROFILE.md#sandbox) it can enforce in `capabilities`. Omitted capabilities must be unavailable to the tool, not unrestricted. Shellfish handles approvals and passes resolved access to the sandbox. The sandbox handles enforcement, including how host paths map to the tool's working directory and filesystem. The sandbox gets its own `SHELLFISH_CONFIG` and passes the tool's settings from the launch request's `config` to the tool as its `SHELLFISH_CONFIG`.
+A sandbox component requires an executable `run` and a manifest listing which [access rules](PROFILE.md#sandbox) it can enforce in `capabilities`. Include `processes` if it confines everything a tool does, not just the paths a call names. When a call needs anything the sandbox omits, Shellfish asks to run it with full permissions instead. An optional `requires` names the program it needs on `PATH`, so a profile can fall back to another sandbox. Shellfish handles approvals and passes resolved access to the sandbox. The sandbox handles enforcement, including how host paths map to the tool's working directory and filesystem. The sandbox gets its own `SHELLFISH_CONFIG` and passes the tool's settings from the launch request's `config` to the tool as its `SHELLFISH_CONFIG`.
 
 Optional `start` and `end` scripts bracket a sandbox session within a turn. A sandbox starts only when an authorized call needs it. Calls in the turn can share sandbox state, which is cleaned up when the turn finishes or is cancelled. Fence needs no setup or teardown. Its built-in command blocklist is an extra protection specific to that component.
+
+The bundled `fence` sandbox confines whole processes. The bundled `basic` sandbox adds no confinement: Shellfish has already checked the paths a call names, so `basic` just runs it.
 
 ## Channels
 
@@ -80,17 +82,19 @@ A tool manifest describes its model-facing interface and execution policy:
     "properties": {"path": {"type": "string", "minLength": 1}}
   },
   "sandbox": {
-    "access": {"read": ["."], "write": ["."]},
-    "bypass": true
+    "access": {"read": ["."]},
+    "paths": {"read": "path"}
   },
   "environment": ["TOOL_SETTING"],
   "user_text": "**Read** ${input.path}\n${output.stdout}"
 }
 ```
 
-`description` and an object `input_schema` are required. A tool with no `sandbox` object runs with user permissions. With a `sandbox` object, it uses the selected sandbox if one is configured. Set `required: true` to refuse calls without a configured sandbox. The optional `access` object declares baseline [access rules](PROFILE.md#sandbox). Relative paths resolve from the session directory. Set `bypass: true` to let the tool request unrestricted execution for one call. Both flags default to `false` and cannot both be `true`. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
+`description` and an object `input_schema` are required. Every tool is sandboxed unless its manifest sets `"sandbox": false`, which runs it with user permissions and never asks. Use that only for a tool whose access the model cannot steer. The optional `access` object declares baseline [access rules](PROFILE.md#sandbox). Relative paths resolve from the session directory. Without it, the tool has no project file or network access until you approve some. `environment` lists the variable names the tool needs. Sandboxed tools receive the filtered environment described above, access to platform temporary storage, and read access to the installed `share/lib/` helpers. That directory contains distributable helper code, not credentials or runtime state. Loading a helper does not change the caller's permissions. Tools own their temporary-file cleanup. See [Sandbox](PROFILE.md#sandbox) for session grants and request approval.
 
 Shellfish calls `run` without arguments, passing one input object on stdin with sandbox request fields removed. The tool validates input before using it. A nonzero exit is a normal tool result, not a failed turn. Tools cannot take lifecycle actions.
+
+`sandbox.paths` names the input property holding the path for each kind of access, such as `{"read":"file_path","write":"file_path"}`. Shellfish checks those paths before every call. Declaring it promises that the tool touches no others. An omitted input uses the property's schema default. For a tool that reads a whole folder, end the name with `/**`, such as `{"read":"path/**"}`. The tool then receives a list of the files it may read there in place of the path.
 
 Tools and hooks can return images through `content` control lines, such as `{"content":[{"type":"image","url":"data:image/png;base64,..."}]}`. Parts can be text or base64 PNG, JPEG, GIF, or WebP images. Content follows stdout and is subject to `SHELLFISH_MAX_CONTENT_KB` rather than the capture limit.
 

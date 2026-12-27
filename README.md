@@ -18,7 +18,7 @@ This entire codebase fits comfortably within the context window of any modern LL
 ## Core promise
 
 - Your **harness** is just markdown and shell scripts, bound to lifecycle hooks.
-- Your **tools** are just shell scripts, optionally sandboxed with [`fence`](https://github.com/fencesandbox/fence).
+- Your **tools** are just shell scripts, confined by [`fence`](https://github.com/fencesandbox/fence) when it is installed.
 - Your **provider** is just a shell script that `curl`s out to APIs and returns JSON. Built-in support for OpenAI, Codex (ChatGPT subscription), Anthropic, OpenRouter, llama.cpp.
 
 ## Highlights
@@ -30,7 +30,7 @@ This entire codebase fits comfortably within the context window of any modern LL
 
 ## Installation
 
-Shellfish requires `zsh` 5+, `awk`, `curl`, `git`, and [`jq`](https://github.com/jqlang/jq). On Linux it also requires `setsid`. On macOS it uses the system `script` utility for process-group creation. Tools run with your permissions by default. To opt in, see [Sandbox setup](docs/PROFILE.md#sandbox).
+Shellfish requires `zsh` 5+, `awk`, `curl`, `git`, and [`jq`](https://github.com/jqlang/jq). On Linux it also requires `setsid`. On macOS it uses the system `script` utility for process-group creation. Tools stay inside their access rules and ask before anything else. With [`fence`](https://github.com/fencesandbox/fence) installed, shell commands can run confined instead of asking each time. See [Sandbox](docs/PROFILE.md#sandbox).
 
 ```sh
 # With `~/.local/bin` on `PATH`
@@ -52,7 +52,8 @@ shellfish command SESSION fork N  # Branch through record N without running a tu
 shellfish --session PATH          # Open one session directly
 
 shellfish --model MODEL           # Use models/MODEL.jsonc instead of the default
-shellfish --profile PROFILE       # Use another profile, such as readonly
+shellfish --profile shell         # Small tasks that need commands
+shellfish --profile web_search    # Web research without local file tools
 shellfish -m '{"provider": "openrouter", "request": {"model": "MODEL"}}'
                                   # Use the bundled agent without init, with credentials exported
 
@@ -73,7 +74,7 @@ shellfish run --json --session "$session" "Inspect the tests next"
 
 ## Configuration
 
-Shellfish includes a default agent with bundled prompts, tools, commands, and hooks. See [Setup](docs/CONFIG.md#setup) for editable starter configuration and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
+The bundled `default` profile handles notes, prose, and local files without giving the model shell or web tools. You can still type `/shell COMMAND` yourself. See [Bundled profiles](docs/PROFILE.md#bundled-profiles) for the other profiles, [Setup](docs/CONFIG.md#setup) for editable starter configuration, and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
 
 The Shellfish directory (typically `~/.shellfish/`) holds your editable configuration:
 
@@ -85,14 +86,13 @@ The Shellfish directory (typically `~/.shellfish/`) holds your editable configur
 // ~/.shellfish/profiles/review.jsonc
 {
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
-  "system": ["general.md", "review.md"],  // ~/.shellfish/system/review.md
-  "tools": ["read_file", "shell_readonly"],
-  "sandbox": "fence",
+  "system": ["review.md"],  // ~/.shellfish/system/review.md
+  "tools": ["read_file"],
   "hooks": ["project/instructions"]
 }
 ```
 
-Install [Fence](docs/PROFILE.md#sandbox) on your PATH and add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
+Add your instructions in `system/review.md`, then select this profile with `shellfish -p review`. New sessions freeze the resolved profile and model. See [Configuration](docs/CONFIG.md) for setup and lookup rules.
 
 ## Documentation
 

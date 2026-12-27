@@ -6,7 +6,7 @@ setopt no_aliases no_multios pipe_fail
 typeset header grants
 IFS= read -r header <"$SHELLFISH_SESSION" || exit 1
 grants=$(jq -r '
-  .profile | select(.sandbox) |
+  .profile | select(.sandbox != false) |
   [ (.config // {}) | to_entries[] | .key as $tool | .value | objects | .sandbox.access |
     ("read", "write", "domains") as $kind |
     .[$kind] |

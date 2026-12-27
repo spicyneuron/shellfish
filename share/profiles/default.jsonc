@@ -9,17 +9,17 @@
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
 
   // Files under system/ concatenated into the system prompt.
-  "system": ["general.md", "tools.md"],
+  "system": ["general.md", "default.md", "tools.md"],
 
   // Tools available to the model.
   "tools": [
     "read_file",
     "edit_file",
     "write_file",
-    "shell",
-    "search_web",
-    "fetch_url",
+    "list_files",
+    "grep_files",
     "skill",
+    "git",
     // Delegate tasks to subagents.
     // "subagent",
   ],
@@ -40,33 +40,27 @@
 
   // Hooks run in this order within the lifecycle their manifest names.
   "hooks": [
-    // Session start context.
     "project/environment",
-    "git/environment",
     "project/instructions",
     "skills/list",
     "sandbox/grants",
-
-    // Automatic functionality.
     "autocompact",
-    "git/identity",
     // "sandbox/approver",
   ],
 
-  // Uncomment to sandbox tools with Fence.
-  // "sandbox": "fence",
+  // Without this setting, the first sandbox that works here is used: Fence, then
+  // basic, which asks before running anything it cannot check. Set "fence" to
+  // require it, or false to turn protection off.
+  // "sandbox": ["fence", "basic"],
 
   // Override manifest defaults by component name. Lists replace defaults.
   // "config": {
   //   "skills": ["code-review"],
   //   "subagent": {
-  //     "profiles": {"readonly": "Investigate and answer questions without changing files"},
+  //     "profiles": {"shell": "Handle small tasks that need commands"},
   //     "max_active": 4
   //   },
   //   "sandbox/approver": {"model": "default"},
-  //   "shell": {"sandbox": {"access": {
-  //     "read": [".", "~/.cache/uv"], "write": [".", "~/.cache/uv"],
-  //     "domains": ["pypi.org", "files.pythonhosted.org"]
-  //   }}}
+  //   "read_file": {"sandbox": {"access": {"read": [".", "~/reference"]}}}
   // }
 }
