@@ -1,4 +1,4 @@
-// Small tasks that need commands. Select with --profile shell.
+// Shell, read_file, and skills. Select with --profile shell.
 {
   "$schema": "https://raw.githubusercontent.com/spicyneuron/shellfish/refs/heads/main/share/profile.schema.json",
   "system": ["general.md", "shell.md", "tools.md"],

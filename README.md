@@ -52,7 +52,7 @@ shellfish command SESSION fork N  # Branch through record N without running a tu
 shellfish --session PATH          # Open one session directly
 
 shellfish --model MODEL           # Use models/MODEL.jsonc instead of the default
-shellfish --profile shell         # Small tasks that need commands
+shellfish --profile shell         # Shell, read_file, and skills
 shellfish --profile web_search    # Web research without local file tools
 shellfish -m '{"provider": "openrouter", "request": {"model": "MODEL"}}'
                                   # Use the bundled agent without init, with credentials exported
@@ -74,7 +74,7 @@ shellfish run --json --session "$session" "Inspect the tests next"
 
 ## Configuration
 
-The bundled `default` profile handles notes, prose, and local files without giving the model shell or web tools. You can still type `/shell COMMAND` yourself. See [Bundled profiles](docs/PROFILE.md#bundled-profiles) for the other profiles, [Setup](docs/CONFIG.md#setup) for editable starter configuration, and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
+The bundled `default` profile gives the model local file tools, skills, and fixed Git operations, but no shell or web tools. You can still type `/shell COMMAND` yourself. See [Bundled profiles](docs/PROFILE.md#bundled-profiles) for the other profiles, [Setup](docs/CONFIG.md#setup) for editable starter configuration, and [Chat controls](docs/CONFIG.md#chat) for editor keys, queued prompts, and steering.
 
 The Shellfish directory (typically `~/.shellfish/`) holds your editable configuration:
 
