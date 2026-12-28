@@ -198,12 +198,12 @@ assert_canonical_session "$session"
 session="$tmp/baseline-request.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- output' SF_TEST_PROVIDER_TOOL_EXTRA='
-  {} {"request_sandbox_access":{"write":["."],"domains":["baseline.example.com"],"reason":"Use baseline access"}}' \
+  {"request_sandbox_access":{"write":["."],"domains":["baseline.example.com"],"reason":"Use baseline access"}} {}' \
   sf_test_run baseline "$session" >"$stream" || fail 'baseline request failed the turn'
 jq -es '
   all(.[]; .type != "_tool_permission_request" and .type != "state_update") and
   (map(select(.type == "tool_result")) | length == 2 and all(.[]; .exit_code == 0) and
-    .[0].model_content[0].text == "output\nexit 0")
+    .[1].model_content[0].text == "output\nexit 0")
 ' "$stream" >/dev/null || fail 'baseline access asked for approval, or a succeeding tool was annotated'
 jq -e --arg library "$SF_SHARE/lib" '
   .filesystem.allowRead == [".",$library] and .network.allowedDomains == ["baseline.example.com"]
@@ -233,7 +233,7 @@ SF_TEST_PROFILE=$native_profile
 typeset granted="$tmp/granted" grant_input
 mkdir "$granted"
 grant_input=$(jq -cn --arg dir "$granted" '{request_sandbox_access:{
-  write:[$dir],domains:["Grant.Example.com"],reason:"Write the fixture output"}}')
+  read:[$dir + "-read"],write:[$dir],domains:["Grant.Example.com"],reason:"Write the fixture output"}}')
 session="$tmp/grant-once.jsonl"
 sf_test_session "$session"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
@@ -248,7 +248,7 @@ jq -e '.tools[] | select(.name == "shell").input_schema.properties.request_sandb
 jq -eRn --arg dir "$granted" '
   [inputs | fromjson] as $events |
   ($events | map(select(.type == "_tool_permission_request"))[0].access ==
-    {read:[],write:[$dir],domains:["grant.example.com"]}) and
+    {read:[$dir + "-read"],write:[$dir],domains:["grant.example.com"]}) and
   ([$events[] | select(.type == "_execution_start") | .sandbox_access] == ["requested","approved"]) and
   ($events | map(select(.type == "tool_result"))[0] |
     .exit_code == 0 and .model_content[0].text == "granted\nexit 0" and .sandbox_access == "approved") and
@@ -257,7 +257,7 @@ jq -eRn --arg dir "$granted" '
 # Approved access belongs in the policy, not in overriding host-path mounts.
 jq -e --arg dir "$granted" --arg library "$SF_SHARE/lib" '
   .network.allowedDomains == ["baseline.example.com","grant.example.com"] and
-  .filesystem.allowRead == [".",$library] and .filesystem.allowWrite == [".",$dir]' "$tmp/fence-policy.json" >/dev/null ||
+  .filesystem.allowRead == [".",$library,$dir + "-read"] and .filesystem.allowWrite == [".",$dir]' "$tmp/fence-policy.json" >/dev/null ||
   fail 'grant did not reach the sandbox policy'
 head -1 "$session" | jq -e '.profile.config.shell.sandbox.access == null' >/dev/null ||
   fail 'a one-call grant changed the session profile'
@@ -284,7 +284,7 @@ jq -e '.profile.config.shell.sandbox.access == {deny_write:["**/protected"]}' \
   <(head -n 1 "$session") >/dev/null || fail 'session grant mutated the source'
 jq -es --arg dir "$granted" '
   any(.[]; . == {type:"state_update",name:"sandbox/shell",
-    value:{read:[],write:[$dir],domains:["grant.example.com"]}})
+    value:{read:[$dir + "-read"],write:[$dir],domains:["grant.example.com"]}})
 ' "$session" >/dev/null || fail 'session grant was not persisted on the original file'
 : >"$fence_arguments"
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- again' \

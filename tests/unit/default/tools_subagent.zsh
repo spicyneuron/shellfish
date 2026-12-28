@@ -43,6 +43,17 @@ sf_resume_find 0 || fail 'resume discovery failed'
 [[ ${#SF_RESUME_MATCHES} == 1 && $SF_RESUME_MATCHES[1] == "$resume_dir/parent.jsonl" ]] ||
   fail 'hidden child appeared in resume discovery'
 
+# A child turn that exits with a failure reports it to the parent.
+typeset failed="$tmp/failed-parent.jsonl"
+sf_test_session "$failed"
+sf_test_run 'parent failure' "$failed" >"$stream" || fail 'failure turn failed'
+assert_canonical_session "$failed"
+jq -e -s '
+  ([.[] | select(.type == "state_update" and (.name | startswith("subagents/"))) |
+    .value]) == [true] and
+  ([.[] | select(.type == "tool_result")] | last | .exit_code) != 0
+' "$failed" >/dev/null || fail 'failed child was not reported'
+
 typeset inspected
 inspected=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$id\"}" |
   SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \

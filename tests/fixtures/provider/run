@@ -169,7 +169,8 @@ stream_deltas() {
     (( delay == 0 )) || sleep "$delay"
     print -rn -- "$deltas[index]" | jq -cRs --arg type "$delta_type" '{type:$type,text:.}'
     if [[ -n ${SF_TEST_PROVIDER_RELEASE-} ]] && (( index == 1 )); then
-      until [[ -e $SF_TEST_PROVIDER_RELEASE ]]; do sleep 0.02; done
+      # A failed test removes its folder, which also releases a detached provider.
+      until [[ -e $SF_TEST_PROVIDER_RELEASE || ! -d ${SF_TEST_PROVIDER_RELEASE:h} ]]; do sleep 0.02; done
     fi
   done
 }

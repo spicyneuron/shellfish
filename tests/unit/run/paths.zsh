@@ -68,6 +68,8 @@ assert_equal "$(jq -cn --arg path "${outside:A}/secret" '{read:[$path],write:[],
   'a session grant asked again'
 assert_equal $'0\n0' "$code"
 [[ $output == *'note outside'*'granted for the rest of this session'* ]]
+jq -es --arg path "${outside:A}/secret" 'any(.[]; . == {type:"state_update",name:"sandbox/read_file",
+  value:{read:[$path],write:[],domains:[]}})' "$session" >/dev/null || fail 'a session grant was not saved'
 call write_file "$(jq -cn --arg target "$outside/made" '{file_path:$target,content:"made"}')" approve
 assert_equal "$(jq -cn --arg path "${outside:A}" '{read:[],write:[$path],domains:[]}')" "$asked"
 assert_equal made "$(<"$outside/made")"
@@ -87,8 +89,10 @@ assert_equal "|126" "$asked|$code" 'a protected folder was offered for approval'
 call grep_files '{"path":"notes","pattern":"note"} {"pattern":"note p"}
   {"path":"notes/keep","pattern":"note"} {"path":"notes/none","pattern":"note"}'
 assert_equal '|0 0 0 2' "$asked|${code//$'\n'/ }"
-assert_equal $'notes/a [b] c:1:note spaced\nnotes/keep:1:note public\nnotes/keep:1:note public\nnotes/keep:1:note public' \
-  "$(grep '^notes/' <<<"$output")"
+jq -es 'map(select(.type == "tool_result") | .model_content[0].text)[:3] == [
+  "notes/a [b] c:1:note spaced\nnotes/keep:1:note public\n",
+  "notes/keep:1:note public\n", "notes/keep:1:note public\n"]' "$stream" >/dev/null ||
+  fail "folder search returned the wrong files: $output"
 call grep_files "$(jq -cn --arg path "$outside" '{path:$path,pattern:"note"}')" approve
 assert_equal "$outside/secret:1:note outside" "$output"
 SANDBOX=false call grep_files '{"path":"notes","pattern":"protected"}'

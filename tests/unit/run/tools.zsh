@@ -203,9 +203,9 @@ assert_canonical_session "$session"
 typeset permission="$tmp/permission" permission_input="$tmp/permission-input"
 sf_test_hook "$permission" '{"user_text":"${output.stderr}"}' <<'ZSH'
 #!/usr/bin/env zsh
-[[ $# == 2 && $1 == shell && $2 == call_1 ]] || exit 2
 input=$(cat)
 print -rn -- "$input" >"$PERMISSION_INPUT"
+[[ $# == 2 && $1 == shell && $2 == call_1 ]] || exit 2
 print -rn -u3 -- '{"state_update":[{"name":"permission/state","value":true}],"action":"approve"}'
 print -rn -- 'review context'
 print -rn -u2 -- 'review display'
@@ -257,7 +257,8 @@ for gate in no-sandbox ineligible; do
   else
     sf_test_session "$session"
     SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn '
-      {unrestricted:true,reason:""}, {unrestricted:true,reason:("a" * 1001)} |
+      {unrestricted:true,reason:""}, {unrestricted:true,reason:("a" * 1001)},
+      {unrestricted:false,reason:" "} |
       {request_sandbox_access:.}')
   fi
   SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$SF_TEST_PROVIDER_TOOL_EXTRA \
@@ -270,7 +271,8 @@ for gate in no-sandbox ineligible; do
   jq -es --arg gate "$gate" 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
     if $gate == "no-sandbox" then [[0,"unreviewed\nexit 0"]] else [
       [126,"request_sandbox_access requires a reason"],
-      [126,"request_sandbox_access reason must be at most 1000 characters"]] end' "$session" >/dev/null ||
+      [126,"request_sandbox_access reason must be at most 1000 characters"],
+      [0,"unreviewed\nexit 0"]] end' "$session" >/dev/null ||
     fail "$gate requests settled wrongly" "$(jq -c 'select(.type == "tool_result")' "$session")"
   assert_canonical_session "$session"
 done

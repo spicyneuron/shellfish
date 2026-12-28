@@ -49,7 +49,7 @@ zmodload zsh/system || fail 'cannot load session locking'
 typeset lock_fd='' lock_error="$tmp/lock-error"
 zsystem flock -t 0 -f lock_fd "$json_session.lock" || fail 'finished turn kept its lock'
 zsystem flock -u "$lock_fd"
-"$entry" run --background --session "$json_session" delay >/dev/null ||
+SF_TEST_PROVIDER_RELEASE="$tmp/release" "$entry" run --background --session "$json_session" held >/dev/null ||
   fail 'background run failed'
 if "$entry" run --session "$json_session" competing >/dev/null 2>"$lock_error"; then
   fail 'concurrent turn was accepted'
@@ -59,6 +59,7 @@ grep -q 'session turn already active' "$lock_error" ||
 jq -e -s 'all(.[]; .type != "user" or .content[0].text != "competing")' \
   "$json_session" >/dev/null ||
   fail 'concurrent turn appended a prompt'
+: >"$tmp/release"
 integer lock_wait=0
 until zsystem flock -t 0 -f lock_fd "$json_session.lock" 2>/dev/null; do
   (( lock_wait++ < 100 )) || fail 'background turn kept its lock'
