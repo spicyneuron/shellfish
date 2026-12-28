@@ -57,7 +57,7 @@
   // "config": {
   //   "skills": ["code-review"],
   //   "subagent": {
-  //     "profiles": {"shell": "Handle small tasks that need commands"},
+  //     "profiles": {"shell": "Shell, read_file, and skills"},
   //     "max_active": 4
   //   },
   //   "sandbox/approver": {"model": "default"},

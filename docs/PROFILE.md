@@ -129,11 +129,11 @@ The user can approve specific access for the rest of the session, which adds it 
 
 Select a profile with `shellfish -p NAME`. None requires `init` or Fence. Without Fence, `shell` asks before every command. The model is selected separately. If you use a hosted model, it still receives the file contents you ask the agent to read.
 
-| Profile | Use it for | Tools |
-| --- | --- | --- |
-| [`default`](../share/profiles/default.jsonc) | Notes, prose, local files, and fixed Git operations without model access to shell or web tools | `read_file`, `edit_file`, `write_file`, `list_files`, `grep_files`, `skill`, `git` |
-| [`shell`](../share/profiles/shell.jsonc) | Small local tasks that need commands | `shell`, `read_file`, `skill` |
-| [`web_search`](../share/profiles/web_search.jsonc) | Web research without local file tools or injected project context | `search_web`, `fetch_url` |
+| Profile | Tools |
+| --- | --- |
+| [`default`](../share/profiles/default.jsonc) | `read_file`, `edit_file`, `write_file`, `list_files`, `grep_files`, `skill`, `git` |
+| [`shell`](../share/profiles/shell.jsonc) | `shell`, `read_file`, `skill` |
+| [`web_search`](../share/profiles/web_search.jsonc) | `search_web`, `fetch_url` |
 
 The bundled `web_search` profile puts today's date in the system prompt when a session starts.
 
@@ -217,7 +217,7 @@ Both modes use the parent's profile and model unless a fresh start selects alter
 
 ```jsonc
 "config": {"subagent": {
-  "profiles": {"shell": "Handle small tasks that need commands"},
+  "profiles": {"shell": "Shell, read_file, and skills"},
   "models": {"fast": "A cheaper model for simple lookups"},
   "max_active": 4
 }}
