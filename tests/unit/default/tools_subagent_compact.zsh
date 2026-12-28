@@ -1,10 +1,13 @@
 #!/usr/bin/env zsh
 
 source "${0:A:h:h:h}/_helpers.zsh"
+sf_test_source libexec/resume/discovery.zsh
 sf_test_tmp subagent-compact
 sf_test_frozen_profile
 
-typeset agent="$ROOT/share/tools/subagent" session="$tmp/parent.jsonl" provider="$tmp/provider"
+sf_session_directory
+mkdir -p -- "$REPLY"
+typeset agent="$ROOT/share/tools/subagent" session="$REPLY/parent.jsonl" provider="$tmp/provider"
 sf_test_hook "$provider" <<'ZSH'
 #!/usr/bin/env zsh
 request=$(cat)
@@ -88,4 +91,11 @@ if [[ $OSTYPE == darwin* || $OSTYPE == linux* && $+commands[setsid] -ne 0 ]]; th
   jq -e '.settled == true and .answer == "next answer"' <<<"$settled" >/dev/null ||
     fail 'inspect did not find the background answer after a second compaction'
 fi
+
+# Both resume modes must ignore newer subagent continuations.
+touch -t 200001010000 "$session"
+for limit in 1 0; do
+  sf_resume_find $limit
+  assert_equal "$session" "${(j: :)SF_RESUME_MATCHES}"
+done
 print -r -- ok

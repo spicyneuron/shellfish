@@ -1,7 +1,8 @@
 # Publish a complete child without ever opening a published file for writing.
 sf_run_derive() {
-  local origin=$1 line=$2 source=$3 child temp header created
-  child="$origin:h/$(date -u '+%Y%m%dT%H%M%SZ')-${sysparams[pid]}-$RANDOM$RANDOM.jsonl"
+  local origin=$1 line=$2 source=$3 prefix='' child temp header created
+  [[ $line != null && $origin:t == .* ]] && prefix=.
+  child="$origin:h/$prefix$(date -u '+%Y%m%dT%H%M%SZ')-${sysparams[pid]}-$RANDOM$RANDOM.jsonl"
   IFS= read -r header <"$source" && created=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
   temp=$(mktemp "$child:h/.derived.XXXXXX") || return 1
   {

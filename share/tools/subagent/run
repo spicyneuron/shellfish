@@ -25,7 +25,7 @@ find_turn() {
     # Check the old lock before looking for a handoff. The new lock is acquired
     # before the old one is released.
     running "$current" && busy=true
-    for file in $parent_dir/*.jsonl(N.om); do
+    for file in $parent_dir/*.jsonl(ND.om); do
       [[ -r $file && -f $file.lock && ! -L $file.lock ]] || continue
       IFS= read -r header <"$file" &&
         jq -e --arg path "$current" '.type == "session" and .parent.path == $path' \
