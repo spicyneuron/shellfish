@@ -148,6 +148,18 @@ def opened($records; $share; $home):
     ((max // 0) + 1) | tostring),
   entry("pending"; $state.next != "user" | tostring);
 
+# The plan's paths and rules as lines, for the shell to check against files.
+def path_lines:
+  def plain: type == "string" and . != "" and (test("[[:cntrl:]]") | not);
+  .unrestricted = (.access.unrestricted // false) |
+  .path_rules = (.sandbox_rules | {read:(.read + .write), write, deny_read, deny_write} |
+    [to_entries[] | .key as $kind | .value[] | $kind, .] | join("\n")) |
+  .path_checks = (
+    [(.access // {} | {read,write} | to_entries[] | .key as $kind | .value[]? | [$kind, "asked", .]),
+     (.paths | to_entries[] | [.key, "named", .value.path])] |
+    if all(.[]; .[2] | plain) then add // [] | join("\n") else "invalid" end) |
+  .path_trees = ([.paths[] | select(.tree and (.path | plain)) | .field, .path] | join("\n"));
+
 # The log's next effect: request, tool, or user once the latest response called
 # nothing.
 def step($records; $share; $home; $tools; $max_capture; $turn):
@@ -164,7 +176,7 @@ def step($records; $share; $home; $tools; $max_capture; $turn):
       $plan | .grants = $kept |
       .sandbox_rules = (sandbox_defaults + (($tool.manifest.sandbox | objects | .access) // {}) |
         add_sandbox_grants($kept) | add_sandbox_grants({read:[$share + "/lib"]})) |
-      to_entries[] | entry(.key; .value | value))
+      path_lines | to_entries[] | entry(.key; .value | value))
   elif $state.next == "assistant" then
     (provider_request($header.model; ($header.profile.system[0].text // "");
       ($state | state_messages); model_tools($header.profile; $tools)) //

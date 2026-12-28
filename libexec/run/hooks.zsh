@@ -38,15 +38,14 @@ sf_run_hook_project() {
 
 # The last action wins. It is validated when the hook settles.
 sf_run_hook_line() {
-  local line
+  local -a line
   sf_run_component_line "$1" action path reason content || return
   [[ -n $REPLY ]] || return 0
-  line=$REPLY
-  if [[ $(jq 'has("content")' <<<"$line") == true ]]; then
-    sf_run_component_content "$line" || return
+  line=( "${(@f)$(jq -c 'has("content"), del(.content)' <<<"$REPLY")}" ) || return
+  if [[ $line[1] == true ]]; then
+    sf_run_component_content "$REPLY" || return
   fi
-  line=$(jq -c 'del(.content)' <<<"$line") || return
-  [[ $line == '{}' ]] || control=$line
+  [[ $line[2] == '{}' ]] || control=$line[2]
 }
 
 sf_run_hook_complete() {

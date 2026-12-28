@@ -4,7 +4,7 @@ sf_run_sandbox_load() {
   local config directory
   SF_RUN+=( sandbox_directory '' sandbox_error '' sandbox_capabilities '[]' )
   config=$(jq -c '.config // {}' <<<"$1") || { sf_fail 'cannot read sandbox config'; return; }
-  for directory in ${(f)"$(jq -r '.[]' <<<"$SF_RUN[sandbox]")"}; do
+  for directory in ${(f)SF_RUN[sandbox]}; do
     if sf_profile_sandbox "$directory" "$config"; then
       SF_RUN+=( "${reply[@]}" sandbox_directory "$directory" sandbox_error '' )
       return 0

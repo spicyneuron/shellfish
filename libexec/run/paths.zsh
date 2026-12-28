@@ -5,15 +5,10 @@ typeset -gA SF_PATH_RULES=()
 # and every tool may use the temporary directory.
 sf_run_path_rules() {
   setopt local_options extended_glob
-  local decoded kind rule form cwd=${SF_RUN[cwd]:A}
+  local kind rule form cwd=${SF_RUN[cwd]:A} temp=${${TMPDIR:-/tmp}:A}
   local -A patterns
   local -a forms
-  decoded=$(jq -r --arg temp "${${TMPDIR:-/tmp}:A}" '.write += [$temp] |
-    {read:(.read + .write), write, deny_read, deny_write} |
-    to_entries[] | .key as $kind | .value[] | $kind, .' <<<"$SF_TOOL_PLAN[sandbox_rules]") ||
-    { sf_fail 'cannot read sandbox path rules'; return; }
-  for kind rule in "${(@f)decoded}"; do
-    [[ -n $kind ]] || continue
+  for kind rule in read "$temp" write "$temp" ${(f)SF_TOOL_PLAN[path_rules]}; do
     case $rule in
       (\~) rule=$HOME ;;
       (\~/*) rule=$HOME/${rule#\~/} ;;

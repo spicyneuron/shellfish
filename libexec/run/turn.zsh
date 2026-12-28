@@ -103,7 +103,8 @@ sf_run_components() {
   sf_profile_components "$profile" || return
   sf_jq_fields -c --argjson components "$REPLY" '
     include "lib/fields";
-    ($components | to_entries[] | entry(.key; .value | tojson)),
+    ($components | del(.sandbox) | to_entries[] | entry(.key; .value | tojson)),
+    entry("sandbox"; $components.sandbox | join("\n")),
     entry("lifecycles"; $components |
       [.hooks[].manifest.on] |
       unique | join(" ")),

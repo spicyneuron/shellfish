@@ -29,11 +29,8 @@ sf_run_tool_line() {
 # Replace each folder a call names with the files it may read there. Clears
 # execution_input, with a refusal in REPLY, when there is nothing to read.
 sf_run_tool_files() {
-  local trees field target
-  trees=$(jq -r '.[] | select(.tree and (.path | type == "string" and . != "" and
-    (test("[[:cntrl:]]") | not))) | .field, .path' <<<"$SF_TOOL_PLAN[paths]") ||
-    { sf_fail 'cannot read tool paths'; return; }
-  for field target in ${(f)trees}; do
+  local field target
+  for field target in ${(f)SF_TOOL_PLAN[path_trees]}; do
     [[ $target == /* ]] || target=$cwd/$target
     if [[ ! -f $target && ! -d $target || ! -r $target ]]; then
       sf_run_tool_refused "cannot read file or folder: $target" 2

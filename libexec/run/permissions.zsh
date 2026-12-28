@@ -114,22 +114,16 @@ sf_run_permission() {
 # Settle what a call must ask for. Its named paths and any requested access
 # are checked first. A call the sandbox cannot confine asks to run outside it.
 sf_run_access_prepare() {
-  [[ $(jq -r '.unrestricted // false' <<<"$SF_TOOL_PLAN[access]") != true ]] || return 0
-  local decoded kind origin entry
+  [[ $SF_TOOL_PLAN[unrestricted] != true ]] || return 0
+  local kind origin entry
   local -A needed=( read '' write '' )
   integer code
-  sf_run_path_rules || return
-  decoded=$(jq -r --argjson access "$SF_TOOL_PLAN[access]" '
-    [($access // {} | {read,write} | to_entries[] | .key as $kind | .value[]? | [$kind, "asked", .]),
-     (to_entries[] | [.key, "named", .value.path])] |
-    if all(.[]; .[2] | type == "string" and . != "" and (test("[[:cntrl:]]") | not))
-    then .[][] else "invalid" end
-  ' <<<"$SF_TOOL_PLAN[paths]") || { sf_fail 'cannot read requested paths'; return; }
-  if [[ $decoded == invalid ]]; then
+  sf_run_path_rules
+  if [[ $SF_TOOL_PLAN[path_checks] == invalid ]]; then
     SF_TOOL_PLAN+=( access_status invalid permission_reason 'the call needs a valid path to check' )
     return 0
   fi
-  for kind origin entry in ${(f)decoded}; do
+  for kind origin entry in ${(f)SF_TOOL_PLAN[path_checks]}; do
     if [[ $origin == asked ]]; then
       case $entry in
         ('~') entry=$HOME ;;
@@ -172,6 +166,7 @@ sf_run_access_prepare() {
     return 0
   fi
   if [[ -n $settled[missing] ]]; then
+    SF_TOOL_PLAN[unrestricted]=true
     entry="The ${SF_RUN[sandbox_directory]:t} sandbox cannot confine this call."
     SF_TOOL_PLAN[permission_reason]=$entry${SF_TOOL_PLAN[permission_reason]:+ $SF_TOOL_PLAN[permission_reason]}
   elif [[ -z $SF_TOOL_PLAN[permission_reason] ]]; then
@@ -232,7 +227,7 @@ sf_run_authorize() {
           { sf_fail 'cannot decode tool result'; return; } ;;
     esac
     if [[ $authorization != denied ]]; then
-      if [[ $(jq -r '.unrestricted // false' <<<"$SF_TOOL_PLAN[access]") == true ]]; then
+      if [[ $SF_TOOL_PLAN[unrestricted] == true ]]; then
         SF_TOOL_PLAN[sandbox]=false
       else
         sf_run_access_grant "$session" "$authorization" || return 1
