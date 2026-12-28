@@ -7,7 +7,9 @@ unsetopt bg_nice
 zmodload zsh/datetime
 zmodload zsh/zselect
 
-typeset test_dir=${0:A:h} project_dir=${test_dir:h}
+typeset test_dir=${0:A:h} project_dir=${0:A:h:h}
+# Some tests read project files from the working directory.
+builtin cd -q -- "$project_dir" || exit 1
 typeset suite
 typeset -a suites tests
 typeset -a pids names logs results
