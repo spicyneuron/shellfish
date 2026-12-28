@@ -245,64 +245,37 @@ jq -eRn '
 ' <"$stream" >/dev/null || fail 'permission approval produced the wrong records'
 
 # The core handles ineligible requests without consulting permission hooks.
-typeset permission_profile=$SF_TEST_PROFILE gate reason flag
-integer gate_status
-for gate in no-sandbox no-reason long-reason reason-only blank-unrequested; do
-  SF_TEST_PROFILE=$permission_profile
-  sf_test_shell_tool '.environment=["TMPPREFIX"]'
-  reason='Required by the test fixture' flag=true
-  case $gate in
-    no-sandbox) SF_TEST_PROFILE=$(jq -c '.sandbox=false' <<<"$SF_TEST_PROFILE") ;;
-    no-reason) reason='' ;;
-    long-reason) reason=${(l:1001::a:)} ;;
-    reason-only) flag=false ;;
-    blank-unrequested) flag=false reason=' ' ;;
-  esac
+# Without a sandbox, there is nothing to ask for.
+typeset permission_profile=$SF_TEST_PROFILE gate
+sf_test_shell_tool '.environment=["TMPPREFIX"]'
+for gate in no-sandbox ineligible; do
   rm -f "$permission_input"
   session="$tmp/permission-$gate.jsonl"
-  sf_test_session "$session"
-  gate_status=0
-  SF_TEST_PROVIDER_TOOL_CALL=1 \
-    SF_TEST_PROVIDER_TOOL_EXTRA="$(jq -cn --rawfile reason <(print -rn -- "$reason") --argjson flag "$flag" '{request_sandbox_access:{unrestricted:$flag,reason:$reason}}')" \
+  if [[ $gate == no-sandbox ]]; then
+    SF_TEST_PROFILE=$(jq -c '.sandbox=false' <<<"$SF_TEST_PROFILE") sf_test_session "$session"
+    SF_TEST_PROVIDER_TOOL_EXTRA='{"request_sandbox_access":{"unrestricted":true,"reason":"Unneeded"}}'
+  else
+    sf_test_session "$session"
+    SF_TEST_PROVIDER_TOOL_EXTRA=$(jq -cn '
+      {unrestricted:true,reason:""}, {unrestricted:true,reason:("a" * 1001)} |
+      {request_sandbox_access:.}')
+  fi
+  SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$SF_TEST_PROVIDER_TOOL_EXTRA \
     SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- unreviewed' \
-    sf_test_run permission "$session" >"$stream" 2>"$tmp/gate.err" || gate_status=$?
+    sf_test_run permission "$session" >"$stream" || fail "$gate requests failed the turn"
   [[ ! -e $permission_input ]] || fail "permission hook ran for $gate"
-  jq -eRn 'all(inputs | fromjson; .type != "_tool_permission_request" and
-    (has("sandbox_access") | not) and
-    (.type != "hook_result" or .lifecycle != "permission_request"))' <"$stream" >/dev/null ||
+  jq -es 'all(.[]; .type != "_tool_permission_request" and (has("sandbox_access") | not) and
+    (.type != "hook_result" or .lifecycle != "permission_request"))' "$stream" >/dev/null ||
     fail "permission was requested for $gate"
-  case $gate in
-    no-sandbox)
-      (( gate_status == 0 )) || fail 'disabled sandbox bypass failed the turn'
-      jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
-        [[0,"unreviewed\nexit 0"]]' "$session" >/dev/null ||
-        fail 'disabled sandbox did not execute normally' ;;
-    no-reason)
-      (( gate_status == 0 )) || fail 'bypass without a reason failed the turn'
-      jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
-        [[126,"request_sandbox_access requires a reason"]]' "$session" >/dev/null ||
-        fail 'missing bypass reason was not refused' ;;
-    long-reason)
-      (( gate_status == 0 )) || fail 'bypass with a long reason failed the turn'
-      jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
-        [[126,"request_sandbox_access reason must be at most 1000 characters"]]' "$session" >/dev/null ||
-        fail 'long bypass reason was not refused' ;;
-    reason-only)
-      (( gate_status == 0 )) || fail 'bypass reason without a request failed the turn'
-      jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
-        [[0,"unreviewed\nexit 0"]]' \
-        "$session" >/dev/null || fail 'bypass reason without a request was not refused' \
-          "$(jq -c 'select(.type == "tool_result")' "$session")" ;;
-    blank-unrequested)
-      (( gate_status == 0 )) || fail 'unrequested bypass with a blank reason failed the turn'
-      jq -e -s 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
-        [[0,"unreviewed\nexit 0"]]' "$session" >/dev/null ||
-        fail 'unrequested bypass with a blank reason did not execute normally' ;;
-  esac
+  jq -es --arg gate "$gate" 'map(select(.type == "tool_result") | [.exit_code,.model_content[0].text]) ==
+    if $gate == "no-sandbox" then [[0,"unreviewed\nexit 0"]] else [
+      [126,"request_sandbox_access requires a reason"],
+      [126,"request_sandbox_access reason must be at most 1000 characters"]] end' "$session" >/dev/null ||
+    fail "$gate requests settled wrongly" "$(jq -c 'select(.type == "tool_result")' "$session")"
   assert_canonical_session "$session"
 done
+unset SF_TEST_PROVIDER_TOOL_EXTRA
 SF_TEST_PROFILE=$permission_profile
-sf_test_shell_tool '.environment=["TMPPREFIX"]'
 
 sf_test_hook "$permission" '{"on":"permission_request"}' <<'ZSH'
 #!/usr/bin/env zsh

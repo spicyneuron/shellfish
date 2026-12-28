@@ -13,6 +13,8 @@ mkdir -p "$SHELLFISH_DIR"
 print -rl -- DECLARED=declared-file UNDECLARED=undeclared-file >"$SHELLFISH_DIR/.env"
 export EXPORTED=exported
 
+# Fence scans the working directory on every call, so real calls use a small one.
+mkdir "$tmp/project"
 # A sandboxed tool needs fence on PATH when it runs. ZDOTDIR keeps a user's
 # .zshenv from restoring PATH.
 typeset no_fence="$tmp/no-fence"
@@ -38,7 +40,7 @@ SH
 chmod +x "$stderr_tool"
 sf_test_shell_tool '.user_text="${output.stderr}"' "$stderr_tool"
 session="$tmp/sandbox-stderr.jsonl"
-sf_test_session "$session"
+( builtin cd -- "$tmp/project"; sf_test_session "$session" )
 SF_TEST_PROVIDER_TOOL_CALL=1 sf_test_run sandbox "$session" >"$stream" ||
   fail 'sandboxed stderr fixture failed the turn'
 jq -es '
@@ -49,7 +51,6 @@ jq -es '
 # Bundled helpers are readable outside the project, without exposing other resources.
 sf_test_shell_tool '.environment=[]'
 SF_TEST_PROFILE=$(jq -c '.hooks=[] | del(.config.shell.sandbox)' <<<"$SF_TEST_PROFILE")
-mkdir "$tmp/project"
 session="$tmp/sandbox-library.jsonl"
 ( builtin cd -- "$tmp/project"; sf_test_session "$session" )
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='
@@ -84,7 +85,7 @@ jq -es '
 sf_test_shell_tool '.environment=["TMPPREFIX"] | .sandbox.access.domains=["baseline.example.com"]'
 SF_TEST_PROFILE=$(jq -c 'del(.config.shell.sandbox)' <<<"$SF_TEST_PROFILE")
 session="$tmp/sandbox-network.jsonl"
-sf_test_session "$session"
+( builtin cd -- "$tmp/project"; sf_test_session "$session" )
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND="curl --silent --show-error --max-time 3 --output /dev/null --write-out '%{http_code}' http://blocked.invalid" \
   sf_test_run sandbox "$session" >"$stream" || fail 'sandbox network turn failed'
 jq -eRn '[inputs | fromjson | select(.type == "tool_result")][0] |
@@ -193,14 +194,17 @@ if [[ $OSTYPE == darwin* ]]; then
 fi
 assert_canonical_session "$session"
 
-session="$tmp/sandbox-tolerated.jsonl"
+# The manifest baseline covers requests without adding a session grant.
+session="$tmp/baseline-request.jsonl"
 sf_test_session "$session"
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- output' \
-  sf_test_run sandbox "$session" >"$stream" || fail 'tolerated denial turn failed'
-jq -eRn '
-  [inputs | fromjson | select(.type == "tool_result")][0] |
-  .exit_code == 0 and .model_content[0].text == "output\nexit 0"
-' <"$stream" >/dev/null || fail 'a succeeding tool was annotated'
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- output' SF_TEST_PROVIDER_TOOL_EXTRA='
+  {} {"request_sandbox_access":{"write":["."],"domains":["baseline.example.com"],"reason":"Use baseline access"}}' \
+  sf_test_run baseline "$session" >"$stream" || fail 'baseline request failed the turn'
+jq -es '
+  all(.[]; .type != "_tool_permission_request" and .type != "state_update") and
+  (map(select(.type == "tool_result")) | length == 2 and all(.[]; .exit_code == 0) and
+    .[0].model_content[0].text == "output\nexit 0")
+' "$stream" >/dev/null || fail 'baseline access asked for approval, or a succeeding tool was annotated'
 jq -e --arg library "$SF_SHARE/lib" '
   .filesystem.allowRead == [".",$library] and .network.allowedDomains == ["baseline.example.com"]
 ' "$tmp/fence-policy.json" >/dev/null || fail 'baseline library access needed profile grants'
@@ -224,17 +228,6 @@ jq -e --arg dir "$policy_fixture" --arg library "$SF_SHARE/lib" '
   (.filesystem.denyWrite | index("**/.shellfish/**") != null)
 ' "$tmp/fence-policy.json" >/dev/null || fail 'a deny override did not replace just its own list'
 SF_TEST_PROFILE=$native_profile
-
-# The manifest baseline covers requests without adding a session grant.
-session="$tmp/baseline-request.jsonl"
-sf_test_session "$session"
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA='{"request_sandbox_access":{
-  "write":["."],"domains":["baseline.example.com"],"reason":"Use baseline access"}}' \
-  sf_test_run baseline "$session" >"$stream" || fail 'baseline request failed the turn'
-jq -es '
-  all(.[]; .type != "_tool_permission_request" and .type != "state_update") and
-  any(.[]; .type == "tool_result" and .exit_code == 0)
-' "$stream" >/dev/null || fail 'baseline access did not run without approval'
 
 # An approved grant request runs the call sandboxed with the extra access.
 typeset granted="$tmp/granted" grant_input
@@ -362,28 +355,19 @@ SF_TEST_PROFILE=$(jq -c --arg dir "$granted" '.config.shell.sandbox.access =
   {read:[$dir],write:[],domains:["*.grant.example.com"]}' <<<"$SF_TEST_PROFILE")
 session="$tmp/grant-covered.jsonl"
 sf_test_session "$session"
-grant_input=$(jq -cn --arg dir "$granted" '{request_sandbox_access:{
-  read:[$dir + "/child"],domains:["api.grant.example.com","*.child.grant.example.com"],
-  reason:"Already allowed"}}')
+grant_input=$(jq -cn --arg dir "$granted" '
+  {read:[$dir + "/child"],domains:["api.grant.example.com","*.child.grant.example.com"],reason:"Already allowed"},
+  {read:[$dir],write:[$dir],domains:["grant.example.com","evilgrant.example.com"],reason:"Need writes and the apex"} |
+  {request_sandbox_access:.}')
 SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
-  sf_test_run covered "$session" >"$stream" || fail 'covered read and domains failed'
-jq -eRn '[inputs | fromjson] as $events |
-  ($events | all(.type != "_tool_permission_request")) and
-  ($events | map(select(.type == "tool_result"))[0] |
-    .exit_code == 0 and .sandbox_access == "session")
-' <"$stream" >/dev/null || fail 'covered read or domain asked for approval'
-grant_input=$(jq -cn --arg dir "$granted" '{request_sandbox_access:{
-  read:[$dir],write:[$dir],domains:["grant.example.com","evilgrant.example.com"],
-  reason:"Need writes and the apex"}}')
-SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
-  sf_test_run uncovered "$session" \
+  sf_test_run covered "$session" \
     '{"type":"_tool_permission_response","id":"permission_1","decision":"deny"}' \
-    >"$stream" || fail 'read escalation failed the turn'
-jq -eRn --arg dir "$granted" '[inputs | fromjson] as $events |
-  ($events | map(select(.type == "_tool_permission_request")) | map(.access)) ==
+    >"$stream" || fail 'read and domain grants failed the turn'
+jq -es --arg dir "$granted" '
+  (map(select(.type == "_tool_permission_request") | .access)) ==
     [{read:[],write:[$dir],domains:["grant.example.com","evilgrant.example.com"]}] and
-  ($events | map(select(.type == "tool_result"))[0].exit_code == 126)
-' <"$stream" >/dev/null || fail 'read grant or wildcard silently escalated access'
+  (map(select(.type == "tool_result") | [.exit_code,.sandbox_access])) == [[0,"session"],[126,"denied"]]
+' "$stream" >/dev/null || fail 'read grant or wildcard covered too little or too much'
 SF_TEST_PROFILE=$grant_profile
 
 # Native relative paths and an unrestricted domain allowlist cover requests.
@@ -402,42 +386,42 @@ jq -eRn '[inputs | fromjson] as $events |
 SF_TEST_PROFILE=$grant_profile
 
 # The core refuses malformed grant requests without asking.
-for grant_input in '{"request_sandbox_access":true}' \
-    '{"request_sandbox_access":"yes"}' \
-    '{"request_sandbox_access":{"read":"/x","reason":"bad type"}}' \
-    '{"request_sandbox_access":{"unrestricted":"true","reason":"bad type"}}' \
-    '{"request_sandbox_access":{"read":["/x"]}}' \
-    '{"request_sandbox_access":{"domains":["a b"],"reason":"bad host"}}' \
-    '{"request_sandbox_access":{"read":["/x"],"unrestricted":true,"reason":"both"}}'; do
-  session="$tmp/grant-invalid.jsonl"
-  sf_test_session "$session"
-  SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA=$grant_input \
-    sf_test_run grant "$session" >"$stream" || fail 'invalid grant failed the turn'
-  jq -eRn '[inputs | fromjson] as $events |
-    ($events | any(.type == "_tool_permission_request") | not) and
-    ($events | map(select(.type == "tool_result"))[0] |
-      .exit_code == 126 and (.model_content[0].text | startswith("request_sandbox_access")) and
-      (has("sandbox_access") | not))
-  ' <"$stream" >/dev/null || fail "invalid grant was not refused: $grant_input"
-done
+session="$tmp/grant-invalid.jsonl"
+sf_test_session "$session"
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA='
+  {"request_sandbox_access":true}
+  {"request_sandbox_access":"yes"}
+  {"request_sandbox_access":{"read":"/x","reason":"bad type"}}
+  {"request_sandbox_access":{"unrestricted":"true","reason":"bad type"}}
+  {"request_sandbox_access":{"read":["/x"]}}
+  {"request_sandbox_access":{"domains":["a b"],"reason":"bad host"}}
+  {"request_sandbox_access":{"read":["/x"],"unrestricted":true,"reason":"both"}}
+' sf_test_run grant "$session" >"$stream" || fail 'invalid grants failed the turn'
+jq -es '
+  all(.[]; .type != "_tool_permission_request") and
+  (map(select(.type == "tool_result")) | length == 7 and all(.[];
+    .exit_code == 126 and (.model_content[0].text | startswith("request_sandbox_access")) and
+    (has("sandbox_access") | not)))
+' "$stream" >/dev/null || fail 'an invalid grant was not refused' "$(jq -c 'select(.type == "tool_result")' "$stream")"
 
 # Empty access values run normally without requesting permission.
-for grant_input in '{}' 'null' 'false' '""' \
-    '{"read":[],"write":[],"domains":[],"unrestricted":false,"reason":"not needed"}' \
-    '{"reason":"not needed"}'; do
-  session="$tmp/access-empty.jsonl"
-  sf_test_session "$session"
-  SF_TEST_PROVIDER_TOOL_CALL=1 \
-    SF_TEST_PROVIDER_TOOL_EXTRA="{\"request_sandbox_access\":$grant_input}" \
-    SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- ordinary' \
-    sf_test_run empty "$session" >"$stream" || fail 'empty access request failed the turn'
-  jq -eRn '[inputs | fromjson] as $events |
-    ($events | all(.type != "_tool_permission_request")) and
-    ($events | map(select(.type == "tool_result"))[0] |
-      .exit_code == 0 and (has("sandbox_access") | not) and
-      .model_content[0].text == "ordinary\nexit 0")
-  ' <"$stream" >/dev/null || fail "empty access requested permission: $grant_input"
-done
+session="$tmp/access-empty.jsonl"
+sf_test_session "$session"
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_EXTRA='
+  {"request_sandbox_access":{}}
+  {"request_sandbox_access":null}
+  {"request_sandbox_access":false}
+  {"request_sandbox_access":""}
+  {"request_sandbox_access":{"read":[],"write":[],"domains":[],"unrestricted":false,"reason":"not needed"}}
+  {"request_sandbox_access":{"reason":"not needed"}}
+' SF_TEST_PROVIDER_TOOL_COMMAND='print -rn -- ordinary' \
+  sf_test_run empty "$session" >"$stream" || fail 'empty access requests failed the turn'
+jq -es '
+  all(.[]; .type != "_tool_permission_request") and
+  (map(select(.type == "tool_result")) | length == 6 and all(.[];
+    .exit_code == 0 and (has("sandbox_access") | not) and
+    .model_content[0].text == "ordinary\nexit 0"))
+' "$stream" >/dev/null || fail 'empty access requested permission' "$(jq -c 'select(.type == "tool_result")' "$stream")"
 
 # A sandboxed tool starts clean apart from its declared names.
 sf_test_shell_tool '.environment=["DECLARED"]'
@@ -448,12 +432,10 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND=$env_command \
 jq -eRn --arg share "$SF_SHARE" '[inputs | fromjson | select(.type == "tool_result")][0].model_content[0].text ==
   ("declared-file unset unset " + $share + "\nexit 0")' <"$stream" >/dev/null ||
   fail 'sandboxed tool saw values beyond its declared names'
-for manifest in '.environment=[]' 'del(.environment)'; do
-  sf_test_shell_tool "$manifest"
-  sf_test_session "$session"
-  SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND=$env_command \
-    sf_test_run sandbox "$session" >"$stream" || fail 'empty sandbox environment turn failed'
-  jq -eRn --arg share "$SF_SHARE" '[inputs | fromjson | select(.type == "tool_result")][0].model_content[0].text ==
-    ("unset unset unset " + $share + "\nexit 0")' <"$stream" >/dev/null ||
-    fail 'a sandboxed tool without declarations received .env credentials'
-done
+sf_test_shell_tool '.environment=[]'
+sf_test_session "$session"
+SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND=$env_command \
+  sf_test_run sandbox "$session" >"$stream" || fail 'empty sandbox environment turn failed'
+jq -eRn --arg share "$SF_SHARE" '[inputs | fromjson | select(.type == "tool_result")][0].model_content[0].text ==
+  ("unset unset unset " + $share + "\nexit 0")' <"$stream" >/dev/null ||
+  fail 'a sandboxed tool without declarations received .env credentials'

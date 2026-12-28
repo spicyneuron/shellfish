@@ -280,7 +280,8 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
       --rawfile prompt <(print -rn -- "$prompt_text") \
       --argjson keyword_mode "$keyword_mode" '
       def call_input($call):
-        if $native or $given then $tool_input[0]
+        # Several inputs or extras make one call each.
+        if $native or $given then $tool_input[$call.key] // $tool_input[0]
         else
           {command:((if $delay > 0 then
               "sleep " + ($delay_seconds | @sh) + "; "
@@ -291,11 +292,11 @@ if [[ ${SF_TEST_PROVIDER_TOOL_CALL:-0} == 1 || -n $tool_mode ]] || (( keyword_co
              else $command end))} +
           (if $call.value == "TOOL" then {
              request_sandbox_access:{unrestricted:true,reason:"Required by the test fixture"}
-           } else {} end) + $extra[0]
+           } else {} end) + ($extra[$call.key] // $extra[0])
         end;
       (if $native then ["tool"] elif $keyword_mode then
         [$prompt | scan("\\b(?:tool|TOOL)\\b")]
-      else [range(1; $count + 1) | if . == 1 and $bypass then "TOOL" else "tool" end]
+      else [range(1; ([$count, ($tool_input | length), ($extra | length)] | max) + 1) | if . == 1 and $bypass then "TOOL" else "tool" end]
       end) as $calls |
       {type:"assistant",stop:"tool_calls",
        content:((if $think == 1 then [{type:"reasoning",text:$text}] else [] end) +
