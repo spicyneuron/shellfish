@@ -115,33 +115,24 @@ sf_provider_stream '.error.message?' --arg control "$SF_PROVIDER_CONTROL_PATTERN
     (if (.output_tokens_details.thinking_tokens // null) == null then {}
      else {reasoning_tokens:.output_tokens_details.thinking_tokens} end);
 
-  def rebuilt:
-    [.order[] as $index |
-      .blocks[$index] |
-      if .type == "tool_use" then
-        {type:"tool_use", id:.id, name:.name,
-         input:(if .partial == "" then {} else (.partial | fromjson) end)}
-      elif .type == "thinking" then
-        {type:"thinking", thinking:.thinking, signature:.signature}
-      elif .type == "redacted_thinking" then {type:"redacted_thinking", data:.data}
-      else {type:"text", text:.text}
-      end];
   # The complete response, with thinking kept whole so it can be replayed. A
-  # response cut short by the output limit drops its calls.
-  def response($content):
+  # token limit can cut tool arguments short, so drop those calls before parsing.
+  def response:
     (if .stop_reason == "tool_use" then "tool_calls"
-     elif .stop_reason == "max_tokens" then "length"
+     elif .stop_reason | IN("max_tokens", "model_context_window_exceeded") then "length"
      elif .stop_reason == "end_turn" or .stop_reason == "stop_sequence" then "end"
      else error("unsupported stop reason") end) as $stop |
     {type:"assistant", stop:$stop,
-     content:[$content[] |
-       if .type == "text" then {type:"text",text:.text}
-       elif .type == "thinking" then {type:"reasoning",text:.thinking,opaque:.}
-       elif .type == "redacted_thinking" then {type:"reasoning",text:"",opaque:.}
-       elif .type == "tool_use" then
-         if $stop == "length" then empty
-         else {type:"tool_call",id:.id,name:.name,input:.input} end
-       else error("unsupported content block") end]} +
+     content:[.order[] as $index | .blocks[$index] |
+       if .type == "tool_use" then
+         select($stop != "length") |
+         {type:"tool_call",id:.id,name:.name,
+          input:(if .partial == "" then {} else (.partial | fromjson) end)}
+       elif .type == "thinking" then
+         {type:"reasoning",text:.thinking,opaque:{type,thinking,signature}}
+       elif .type == "redacted_thinking" then
+         {type:"reasoning",text:"",opaque:{type,data}}
+       else {type:"text",text:.text} end]} +
     (if .usage == null then {} else {usage:(.usage | usage)} end);
 
   foreach (inputs, null) as $line (
@@ -185,7 +176,7 @@ sf_provider_stream '.error.message?' --arg control "$SF_PROVIDER_CONTROL_PATTERN
          else .usage = ((.usage // {}) + $event.usage) end)
       elif $event.type == "message_stop" then
         .done = true |
-        .out += [response(rebuilt)]
+        .out += [response]
       else .
       end
     end;
