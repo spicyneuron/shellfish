@@ -53,10 +53,12 @@ read_outcome() {
         ({settled:false,answer:null};
          if $record.type == "error" then {settled:true,answer:null}
          elif $record.type == "assistant" then
-           {settled:($record.stop == "end"),
-            answer:(if $record.stop == "end" then
+           ($record.stop | IN("end", "length")) as $settled |
+           {settled:$settled,
+            answer:(if $settled then
               [$record.content[] | select(.type == "text") | .text] | join("\n")
-              else null end)}
+              else null end)} +
+           (if $record.stop == "length" then {stop:"length"} else {} end)
          elif $record.type == "hook_result" and
               $record.lifecycle == "stop" and $record.action == "deny" then
            {settled:false,answer:null}
@@ -150,7 +152,8 @@ if [[ $operation == inspect || $operation == continue ]]; then
   [[ -f $child.lock && ! -L $child.lock && -w $child.lock ]] ||
     fail 'subagent session lock is unavailable'
   output=$(read_outcome '
-    . + {working:$working,settled:(.settled and ($working | not))}
+    if $working then .settled = false | del(.stop) else . end |
+    .working = $working
   ' --argjson working "$working") || fail 'cannot inspect subagent session'
   if [[ $operation == inspect ]]; then
     print -r -- "$output"
@@ -240,7 +243,8 @@ fi
 result=$?
 find_turn "$child"
 child=$reply[1]
-output=$(read_outcome '{agent_id,exit_code:$exit_code,answer}' \
+output=$(read_outcome '{agent_id,exit_code:$exit_code,answer} +
+  (if has("stop") then {stop} else {} end)' \
   --argjson exit_code "$result") || fail 'cannot read subagent result'
 print -r -- "$output"
 exit "$result"
