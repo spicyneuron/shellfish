@@ -20,12 +20,13 @@ running() {
 
 # The ID names the root transcript. Follow the newest derived session at each step.
 find_turn() {
-  local current=$1 busy=false file header
+  local name=${1:t} current=$1 busy=false file header
+  local stem="$1:h/.${${name#.}%%.*}"
   while true; do
     # Check the old lock before looking for a handoff. The new lock is acquired
     # before the old one is released.
     running "$current" && busy=true
-    for file in $parent_dir/*.jsonl(ND.om); do
+    for file in "$stem".*.jsonl(N.om); do
       [[ -r $file && -f $file.lock && ! -L $file.lock ]] || continue
       IFS= read -r header <"$file" &&
         jq -e --arg path "$current" '.type == "session" and .parent.path == $path' \
