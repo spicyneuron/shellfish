@@ -20,8 +20,9 @@ decoded=$(jq -jes '
 ') || { print -r -- 'list_files: invalid input'; exit 2; }
 fields=( "${(@0)${decoded%$'\0'}}" )
 folder=$fields[1] patterns=( $fields[2,-1] )
-[[ -d $folder && -r $folder && -x $folder ]] ||
-  { print -r -- "list_files: cannot list $folder"; exit 2; }
+[[ -e $folder ]] || { print -r -- "list_files: no such directory: $folder"; exit 2; }
+[[ -d $folder ]] || { print -r -- "list_files: not a directory: $folder"; exit 2; }
+[[ -r $folder && -x $folder ]] || { print -r -- "list_files: permission denied: $folder"; exit 2; }
 
 integer list_all=0 found=0
 (( $#patterns )) || { list_all=1; patterns=( '*' ); }

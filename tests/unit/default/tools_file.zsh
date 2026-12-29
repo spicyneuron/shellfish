@@ -30,6 +30,14 @@ assert_equal 'list_files: invalid input' \
   "$(run_tool list_files '{"glob":"../*"}' || true)"
 assert_equal 'list_files: invalid input' \
   "$(run_tool list_files '{"glob":"{.,x}./*"}' || true)"
+assert_equal 'list_files: no such directory: missing' \
+  "$(run_tool list_files '{"path":"missing"}' || true)"
+assert_equal 'list_files: not a directory: Notes folder/Plan.md' \
+  "$(run_tool list_files '{"path":"Notes folder/Plan.md"}' || true)"
+mkdir -m 000 "$tmp/locked"
+assert_equal 'list_files: permission denied: locked' \
+  "$(run_tool list_files '{"path":"locked"}' || true)"
+rmdir "$tmp/locked"
 
 # Search the files Shellfish lists, with extended expressions, skipping binary
 # files and .git directories.
