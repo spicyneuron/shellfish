@@ -80,7 +80,6 @@ jq -e -s --arg id "$id" '
     .model_content[0].text | fromjson | select(.agent_id == $id and .answer == "child answer")] |
     length) == 2
 ' "$session" >/dev/null || fail 'continuation results were not durable'
-
 if print -r -- '{"operation":"continue","agent_id":"00000000000000000000000000000000","task":"bad"}' |
     SHELLFISH_SESSION="$session" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
     run_agent 3>"$tmp/refused-state" >/dev/null 2>&1; then

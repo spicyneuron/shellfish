@@ -152,8 +152,7 @@ if [[ $operation == inspect || $operation == continue ]]; then
   [[ -f $child.lock && ! -L $child.lock && -w $child.lock ]] ||
     fail 'subagent session lock is unavailable'
   output=$(read_outcome '
-    if $working then .settled = false | del(.stop) else . end |
-    .working = $working
+    . + {working:$working,settled:(.settled and ($working | not))}
   ' --argjson working "$working") || fail 'cannot inspect subagent session'
   if [[ $operation == inspect ]]; then
     print -r -- "$output"
