@@ -463,3 +463,23 @@ if print -r -- '{"operation":"start","fork":true,"task":"bad"}' |
     run_agent 3>/dev/null >/dev/null 2>&1; then
   fail 'malformed parent JSON was accepted'
 fi
+
+# A length stop returns usable text without claiming the answer is complete.
+typeset length_parent="$tmp/length-parent.jsonl" length_id
+sf_test_session "$length_parent"
+SF_AGENT_LENGTH=1 sf_test_run 'parent task' "$length_parent" >"$stream" ||
+  fail 'partial child start failed'
+length_id=$(jq -r -s '[.[] | select(.type == "state_update" and
+  (.name | startswith("subagents/"))) | .name] | last | sub("^subagents/"; "")' "$length_parent")
+print -r -- "$length_id" >"$SF_AGENT_ID_FILE"
+SF_AGENT_LENGTH=1 sf_test_run 'continue child' "$length_parent" >"$stream" ||
+  fail 'partial child continuation failed'
+sf_test_run 'inspect child' "$length_parent" >"$stream" || fail 'partial child inspection failed'
+jq -e -s --arg id "$length_id" '
+  [.[] | select(.type == "tool_result") | .model_content[0].text | fromjson |
+    del(.last_record)] == [
+      {agent_id:$id,exit_code:0,answer:"partial child task",stop:"length"},
+      {agent_id:$id,exit_code:0,answer:"partial next child task",stop:"length"},
+      {agent_id:$id,working:false,settled:true,answer:"partial next child task",stop:"length"}
+    ]
+' "$length_parent" >/dev/null || fail 'subagent did not report its partial outcomes'

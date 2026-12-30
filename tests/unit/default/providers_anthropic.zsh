@@ -81,6 +81,32 @@ jq -e '
 jq -e -s 'map(select(.type == "_assistant_reasoning_delta") | .text) == ["why"]' \
   "$res" >/dev/null || fail 'anthropic did not preview its reasoning'
 
+# A token limit drops unfinished calls, but an ordinary tool stop still rejects them.
+for reason in max_tokens model_context_window_exceeded tool_use; do
+  cat >"$PROVIDER_TEST_RESPONSE" <<EOF
+data: {"type":"message_start","message":{"usage":{"input_tokens":100}}}
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"partial reply"}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call_1","name":"shell","input":{}}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{"}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"message_delta","delta":{"stop_reason":"$reason"},"usage":{"output_tokens":48}}
+data: {"type":"message_stop"}
+EOF
+  if [[ $reason == tool_use ]]; then
+    if ANTHROPIC_API_KEY=test zsh -f "$run" <"$req" >"$res" 2>"$tmp/error"; then
+      fail 'anthropic accepted unfinished arguments on a tool stop'
+    fi
+  else
+    ANTHROPIC_API_KEY=test zsh -f "$run" <"$req" >"$res" ||
+      fail "anthropic rejected $reason with an unfinished call"
+    sf_test_provider_response "$res" || fail "anthropic emitted an invalid $reason stream"
+    jq -e '.stop == "length" and .content == [{type:"text",text:"partial reply"}] and
+      .usage == {input_tokens:100,output_tokens:48}' <<<"$REPLY" >/dev/null ||
+      fail "anthropic lost the partial reply or usage on $reason"
+  fi
+done
+
 # Read Anthropic model limits.
 cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
 {"data":[{"id":"other","max_input_tokens":1000},{"id":"claude-test","max_input_tokens":200000,"max_tokens":64000}]}

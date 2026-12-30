@@ -10,7 +10,10 @@ mkdir -p "$provider"
 print -r -- '{"endpoint":"https://example.invalid/test"}' >"$provider/manifest.json"
 cat >"$provider/run" <<'ZSH'
 #!/usr/bin/env zsh
-say() { print -rn -- "$1" | jq -cRs '{type:"assistant",stop:"end",content:[{type:"text",text:.}]}'; }
+say() {
+  print -rn -- "$1" | jq -cRs --arg stop "${2:-end}" \
+    '{type:"assistant",stop:$stop,content:[{type:"text",text:.}]}'
+}
 call() {
   print -rn -- "$1" | jq -c \
     '{type:"assistant",stop:"tool_calls",content:[{type:"tool_call",id:"call_1",name:"subagent",input:.}]}'
@@ -65,7 +68,11 @@ else
       last == "child error"' <<<"$request" >/dev/null; then
     exit 7
   fi
-  say 'child answer'
+  if [[ ${SF_AGENT_LENGTH-} == 1 ]]; then
+    say "partial $task" length
+  else
+    say 'child answer'
+  fi
 fi
 ZSH
 chmod +x "$provider/run"

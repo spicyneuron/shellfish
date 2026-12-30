@@ -1,5 +1,5 @@
 {
-  "description": "Delegate a task to a subagent and return its final answer. list returns the profiles and models available to start, with when to use each. start needs task and begins a fresh subagent with this conversation's profile and model, or with a listed profile and model when given. With fork=true it instead inherits this conversation up to the current user message, keeping its profile and model. continue sends a new task to an idle subagent by agent_id. inspect reports a subagent's working, settled (finished), and answer. With background=true, start and continue return the agent_id at once.",
+  "description": "Delegate a task to a subagent and return its answer. list returns the profiles and models available to start, with when to use each. start needs task and begins a fresh subagent with this conversation's profile and model, or with a listed profile and model when given. With fork=true it instead inherits this conversation up to the current user message, keeping its profile and model. continue sends a new task to an idle subagent by agent_id. inspect reports a subagent's working, settled (finished), and answer. A finished turn with stop=length returned a partial answer. With background=true, start and continue return the agent_id at once.",
   "input_schema": {
     "type": "object",
     "additionalProperties": false,
