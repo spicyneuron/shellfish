@@ -20,12 +20,13 @@ running() {
 
 # The ID names the root transcript. Follow the newest derived session at each step.
 find_turn() {
-  local current=$1 busy=false file header
+  local stem="$parent_dir/.subagent-$1" busy=false file header
+  local current=$stem.jsonl
   while true; do
     # Check the old lock before looking for a handoff. The new lock is acquired
     # before the old one is released.
     running "$current" && busy=true
-    for file in $parent_dir/*.jsonl(N.om); do
+    for file in "$stem".*.jsonl(N.om); do
       [[ -r $file && -f $file.lock && ! -L $file.lock ]] || continue
       IFS= read -r header <"$file" &&
         jq -e --arg path "$current" '.type == "session" and .parent.path == $path' \
@@ -144,7 +145,7 @@ if [[ $operation == inspect || $operation == continue ]]; then
     '[.[] | select(.type == "state_update" and .name == $name) | .value] | last == true' \
     "$SHELLFISH_SESSION" >/dev/null || fail 'unknown agent_id' 2
   [[ -f $child && ! -L $child ]] || fail 'subagent session is unavailable'
-  find_turn "$child"
+  find_turn "$agent_id"
   child=$reply[1]
   working=$reply[2]
   [[ -f $child.lock && ! -L $child.lock && -w $child.lock ]] ||
@@ -168,7 +169,7 @@ owned=$(jq -r -s '
   select(.value == true) | .key | ltrimstr("subagents/")
 ' "$SHELLFISH_SESSION") || fail 'cannot read parent state'
 for id in ${(f)owned}; do
-  find_turn "$parent_dir/.subagent-$id.jsonl"
+  find_turn "$id"
   [[ $reply[2] == true ]] && (( ++count ))
 done
 (( count < limit )) || fail "active subagent limit reached ($limit)"
@@ -238,7 +239,7 @@ fi
 
 "$SHELLFISH_EXECUTABLE" run --session "$child" -- "$task" >/dev/null 2>&1
 result=$?
-find_turn "$child"
+find_turn "$agent_id"
 child=$reply[1]
 output=$(read_outcome '{agent_id,exit_code:$exit_code,answer}' \
   --argjson exit_code "$result") || fail 'cannot read subagent result'

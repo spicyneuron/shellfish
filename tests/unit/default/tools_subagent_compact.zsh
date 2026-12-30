@@ -1,10 +1,13 @@
 #!/usr/bin/env zsh
 
 source "${0:A:h:h:h}/_helpers.zsh"
+sf_test_source libexec/resume/discovery.zsh
 sf_test_tmp subagent-compact
 sf_test_frozen_profile
 
-typeset agent="$ROOT/share/tools/subagent" session="$tmp/parent.jsonl" provider="$tmp/provider"
+sf_session_directory
+mkdir -p -- "$REPLY"
+typeset agent="$ROOT/share/tools/subagent" session="$REPLY/parent.jsonl" provider="$tmp/provider"
 sf_test_hook "$provider" <<'ZSH'
 #!/usr/bin/env zsh
 request=$(cat)
@@ -51,6 +54,9 @@ jq -e '.exit_code == 0 and .answer == "first answer"' <<<"$started" >/dev/null |
   fail 'foreground fork did not return the compacted transcript answer'
 jq -c '.state_update[] | . + {type:"state_update"}' "$tmp/events" >>"$session"
 id=$(jq -er '.agent_id' <<<"$started")
+typeset stem="$session:h/.subagent-$id" file
+typeset -a continuations=( "$stem".*.jsonl(N.) )
+assert_equal 1 "${#continuations}"
 inspect=$(jq -cn --arg id "$id" '{operation:"inspect",agent_id:$id}')
 settled=$(call_agent "$inspect" 3>/dev/null)
 jq -e '.working == false and .settled == true and .answer == "first answer"' <<<"$settled" >/dev/null ||
@@ -87,5 +93,18 @@ if [[ $OSTYPE == darwin* || $OSTYPE == linux* && $+commands[setsid] -ne 0 ]]; th
   done
   jq -e '.settled == true and .answer == "next answer"' <<<"$settled" >/dev/null ||
     fail 'inspect did not find the background answer after a second compaction'
+  continuations=( "$stem".*.jsonl(N.) )
+  assert_equal 2 "${#continuations}"
 fi
+for file in "${continuations[@]}"; do
+  [[ ${file#$stem.} =~ '^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9]+[.]jsonl$' ]] ||
+    fail "invalid subagent continuation name: $file"
+done
+
+# Both resume modes must ignore newer subagent continuations.
+touch -t 200001010000 "$session"
+for limit in 1 0; do
+  sf_resume_find $limit
+  assert_equal "$session" "${(j: :)SF_RESUME_MATCHES}"
+done
 print -r -- ok
