@@ -331,12 +331,13 @@ done
 # folders and showing hidden files only after a typed dot. A bare name also
 # matches deeper file names that Git does not ignore.
 sf_test_tmp editor
-mkdir -p "$tmp/project/"{lib,libexec/tui,build} "$tmp/plain/sub"
+mkdir -p "$tmp/project/"{lib,libexec/tui,build,docs} "$tmp/plain/sub"
 touch "$tmp/project/"{README.md,.hidden} "$tmp/project/lib/"{cli.zsh,session.zsh} \
   "$tmp/project/libexec/tui/"{controller.zsh,editor.zsh} "$tmp/project/build/ignored.txt" \
-  "$tmp/plain/sub/editor.zsh"
+  "$tmp/project/docs/café.md" "$tmp/plain/sub/editor.zsh"
 print -r -- 'build/' >"$tmp/project/.gitignore"
 git -C "$tmp/project" init -q
+git -C "$tmp/project" config core.quotePath true
 SF_TUI_CWD=$tmp/project
 WIDGET=sf_tui_complete
 for before after matches in \
@@ -344,10 +345,12 @@ for before after matches in \
   'Read @lib/' 'Read @lib/' '@lib/cli.zsh,@lib/session.zsh' \
   'Read @lib/c' 'Read @lib/cli.zsh' '' \
   '@R' '@README.md' '' \
-  '@' '@' '@README.md,@build/,@lib/,@libexec/' \
+  '@' '@' '@README.md,@build/,@docs/,@lib/,@libexec/' \
   '@.h' '@.hidden' '' \
   '@edi' '@libexec/tui/editor.zsh' '' \
-  '@c' '@c' '@lib/cli.zsh,@libexec/tui/controller.zsh' \
+  '@caf' '@docs/café.md' '' \
+  '@café' '@docs/café.md' '' \
+  '@c' '@c' '@docs/café.md,@lib/cli.zsh,@libexec/tui/controller.zsh' \
   '@ign' '@ign' '' \
   '@missing' '@missing' '' \
   'a@li' 'a@li' '' \

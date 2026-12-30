@@ -472,8 +472,8 @@ sf_tui_complete_files() {
   local -a paths=( "$cwd/$query"*(NM) )
   paths=( "${(@)paths#"$cwd/"}" )
   if [[ -n $query && $query != */* ]] &&
-      listed=$(git -C "$cwd" ls-files -co --exclude-standard 2>/dev/null); then
-    paths+=( ${(M)${(f)listed}:#*/${(b)query}[^/]#} )
+      listed=$(git -C "$cwd" ls-files -z -co --exclude-standard 2>/dev/null); then
+    paths+=( ${(M)${(0)listed}:#*/${(b)query}[^/]#} )
   fi
   sf_tui_complete_range $(( CURSOR - ${#word} )) $CURSOR "${(@u)paths/#/@}"
 }
