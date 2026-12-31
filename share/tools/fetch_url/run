@@ -13,6 +13,7 @@ url=$(jq -ejr '
 
 exec curl \
   --disable \
+  --globoff \
   --silent \
   --show-error \
   --fail-with-body \

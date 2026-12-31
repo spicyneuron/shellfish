@@ -14,12 +14,12 @@ ZSH
 chmod +x "$tmp/jina-bin/curl"
 typeset jina_args="$tmp/jina.args" jina_output
 jina_output=$(PATH="$tmp/jina-bin:$PATH" JINA_TEST_ARGS="$jina_args" \
-  "$ROOT/share/tools/fetch_url/run" <<<'{"url":"https://example.com/docs?q=reader"}')
+  "$ROOT/share/tools/fetch_url/run" <<<'{"url":"https://example.com/issues?filter[state]=open&tag={draft,final}"}')
 assert_equal '# fetched markdown' "$jina_output"
 typeset -a expected_jina_args=(
-  --disable --silent --show-error --fail-with-body --connect-timeout 10 --max-time 60
+  --disable --globoff --silent --show-error --fail-with-body --connect-timeout 10 --max-time 60
   --header 'X-Return-Format: markdown' --
-  'https://r.jina.ai/https://example.com/docs?q=reader'
+  'https://r.jina.ai/https://example.com/issues?filter[state]=open&tag={draft,final}'
 )
 assert_equal "${(F)expected_jina_args}" "$(<"$jina_args")"
 if PATH="$tmp/jina-bin:$PATH" JINA_TEST_ARGS="$jina_args" \
