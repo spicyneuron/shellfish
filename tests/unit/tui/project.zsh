@@ -76,6 +76,28 @@ message_delta | 1 | reasoning | weighing | 40
 message_end
 usage | 2 ↑ 1 ↓ | 40' "$REPLY"
 
+# A cutoff shows one inline notice after the reply, live and on replay.
+typeset partial='{"type":"assistant","stop":"length","content":[{"type":"text","text":"So far"}],"usage":{"input_tokens":2,"output_tokens":1}}'
+project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"So far"}'
+project live "$partial"
+assert_equal 'message_end
+execution_end | length | notice | Response incomplete. | full |  |  |
+usage | 2 ↑ 1 ↓ |' "$REPLY"
+project load "$partial"
+assert_equal 'message_start | agent
+message_delta | 0 | text | So far |
+message_end
+execution_end | length | notice | Response incomplete. | full |  |  |
+usage | 2 ↑ 1 ↓ |' "$REPLY"
+
+# An empty reply still explains why nothing was shown.
+for mode in live load; do
+  project "$mode" '{"type":"assistant","stop":"length","content":[]}'
+  assert_equal 'message_start | agent
+message_end
+execution_end | length | notice | Response incomplete. | full |  |  |' "$REPLY"
+done
+
 # User records render in both modes; the header's system text and prompt
 # history only on replay.
 typeset briefed=$(jq -c '.profile.system = [{text:"be brief"}]' <<<"$header")

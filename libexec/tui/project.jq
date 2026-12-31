@@ -106,7 +106,10 @@ def response_actions($drawn):
 
 def record_actions($mode; $window; $drawn; $calls):
   if .type == "assistant" then
-    response_actions($drawn) + usage_actions($window)
+    response_actions($drawn) +
+    (if .stop == "length" then
+       [["execution_end", "length", "notice", "Response incomplete.", "full", "", "", ""] + line]
+     else [] end) + usage_actions($window)
   elif .type == "user" then
     .content[0].text as $text |
     message_actions("user"; $text) +
