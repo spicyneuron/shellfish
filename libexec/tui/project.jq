@@ -85,12 +85,16 @@ def draw($delta):
 # null when no live message is open.
 def response_actions($drawn):
   . as $response |
-  [.content | to_entries[] | select(.value.type | IN("text", "reasoning")) | .key] as $readable |
+  # Final-only empty reasoning does not take a slot when aligning live blocks.
+  (reduce (.content | to_entries[] | select(.value.type | IN("text", "reasoning"))) as $block
+    ([]; if ($drawn | length) > 0 and $block.value.type == "reasoning" and $block.value.text == "" and
+            ($drawn[length] | .type != "reasoning" or .text != "")
+         then . else . + [$block.key] end)) as $readable |
   ([.content[] | select(.type == "reasoning" and (.text | test("[^\n]")))] | length) as $thoughts |
   (if $drawn == null then [["message_start", "agent"] + line] else [] end) +
   [.content | to_entries[] | . as $block |
     if (.value.type | IN("text", "reasoning")) then
-      ($readable | index($block.key)) as $n |
+      ($readable | index($block.key) | select(. != null)) as $n |
       (($drawn // [])[$n].text // "") as $shown |
       (if .value.text | startswith($shown) then .value.text[($shown | length):] else "" end) as $rest |
       # A block its deltas drew completely is already on screen.

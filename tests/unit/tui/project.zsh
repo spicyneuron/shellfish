@@ -39,6 +39,15 @@ project live \
 assert_equal 'message_delta | 0 | text |  look. |
 message_delta | 1 | reasoning | weighing |
 message_end' "$REPLY"
+# Hidden reasoning in the final record does not displace streamed text.
+typeset hidden='{"type":"assistant","stop":"end","content":[{"type":"reasoning","text":"","opaque":"fixture"},{"type":"text","text":"Here it is."}]}'
+project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"Here it is."}'
+project live "$hidden"
+assert_equal 'message_end' "$REPLY"
+project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"Here"}'
+project live "$hidden"
+assert_equal 'message_delta | 0 | text |  it is. |
+message_end' "$REPLY"
 # A long response carries across batches without exceeding the argument limit.
 typeset long=${(l:140000::x:)}
 project live '{"type":"_assistant_start"}' \
