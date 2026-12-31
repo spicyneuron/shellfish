@@ -32,34 +32,23 @@ message_delta | 1 | reasoning | weighing |
 message_end
 usage | 2 ↑ 1 ↓ |' "$REPLY"
 
-# A response draws what its deltas have not, even across batches.
-project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"I will"}'
-project live \
-  '{"type":"assistant","stop":"end","content":[{"type":"text","text":"I will look."},{"type":"reasoning","text":"weighing"}]}'
-assert_equal 'message_delta | 0 | text |  look. |
-message_delta | 1 | reasoning | weighing |
+# Streamed text is never drawn again, however the response divides it, even
+# across batches.
+typeset first='{"type":"text","text":"First. "}' second='{"type":"text","text":"Second."}'
+typeset hidden='{"type":"reasoning","text":"","opaque":"fixture"}'
+typeset thought='{"type":"reasoning","text":"Compare both paths."}'
+for content in "$first,$second" "$hidden,$first,$second" "$first,$hidden,$second" "$thought,$first,$second"; do
+  project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"First. "}' \
+    '{"type":"_assistant_message_delta","text":"Second."}'
+  project live "{\"type\":\"assistant\",\"stop\":\"end\",\"content\":[$content]}"
+  assert_equal 'message_end' "$REPLY"
+done
+# When only reasoning streamed, the response still draws its text.
+project live '{"type":"_assistant_start"}' '{"type":"_assistant_reasoning_delta","text":"Compare both paths."}'
+project live "{\"type\":\"assistant\",\"stop\":\"end\",\"content\":[$thought,$first]}"
+assert_equal 'message_delta | 2 | text | First.  |
 message_end' "$REPLY"
-# Hidden reasoning in the final record does not displace streamed text.
-typeset hidden='{"type":"assistant","stop":"end","content":[{"type":"reasoning","text":"","opaque":"fixture"},{"type":"text","text":"Here it is."}]}'
-project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"Here it is."}'
-project live "$hidden"
-assert_equal 'message_end' "$REPLY"
-project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"Here"}'
-project live "$hidden"
-assert_equal 'message_delta | 0 | text |  it is. |
-message_end' "$REPLY"
-# A long response carries across batches without exceeding the argument limit.
-typeset long=${(l:140000::x:)}
-project live '{"type":"_assistant_start"}' \
-  "{\"type\":\"_assistant_message_delta\",\"text\":\"$long\"}"
-project live "{\"type\":\"assistant\",\"stop\":\"end\",\"content\":[{\"type\":\"text\",\"text\":\"$long tail\"}]}"
-assert_equal 'message_delta | 0 | text |  tail |
-message_end' "$REPLY"
-# A final block that does not match the live prefix must not emit a sliced tail.
-project live '{"type":"_assistant_start"}' '{"type":"_assistant_message_delta","text":"Yes."}'
-project live '{"type":"assistant","stop":"end","content":[{"type":"reasoning","text":"Compare both paths."},{"type":"text","text":"Yes."}]}'
-[[ $REPLY != *'are both paths.'* ]] || fail 'the projector drew a suffix from the wrong block'
-# Deltas join the way a cancelled response saves them, so it draws nothing more.
+# A cancelled response saves what streamed, so it draws nothing more.
 project live '{"type":"_assistant_start"}' \
   '{"type":"_assistant_message_delta","text":"a"}' \
   '{"type":"_assistant_reasoning_delta","text":""}' \

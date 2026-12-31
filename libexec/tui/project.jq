@@ -73,39 +73,25 @@ def message_actions($role; $text):
      ["message_end"]]
   else [] end;
 
-# Deltas join into readable blocks the way the core joins a cancelled response:
-# a delta of another kind starts the next block.
+# The kinds of block drawn so far, in order. A delta of another kind starts the
+# next block.
 def delta_kind: if .type == "_assistant_reasoning_delta" then "reasoning" else "text" end;
-def draw($delta):
-  ($delta | delta_kind) as $kind |
-  if .[-1].type? == $kind then .[-1].text += $delta.text
-  else . + [{type:$kind, text:$delta.text}] end;
+def draw($kind): if .[-1] == $kind then . else . + [$kind] end;
 
-# A response draws its blocks after whatever its deltas already drew. $drawn is
-# null when no live message is open.
+# Streamed text is complete, so a response never redraws it. It draws everything
+# when nothing streamed, or just its text when only reasoning did. $drawn is null
+# when no live message is open.
 def response_actions($drawn):
-  . as $response |
-  # Final-only empty reasoning does not take a slot when aligning live blocks.
-  (reduce (.content | to_entries[] | select(.value.type | IN("text", "reasoning"))) as $block
-    ([]; if ($drawn | length) > 0 and $block.value.type == "reasoning" and $block.value.text == "" and
-            ($drawn[length] | .type != "reasoning" or .text != "")
-         then . else . + [$block.key] end)) as $readable |
+  .usage.reasoning_tokens? as $tokens |
   ([.content[] | select(.type == "reasoning" and (.text | test("[^\n]")))] | length) as $thoughts |
   (if $drawn == null then [["message_start", "agent"] + line] else [] end) +
-  [.content | to_entries[] | . as $block |
-    if (.value.type | IN("text", "reasoning")) then
-      ($readable | index($block.key) | select(. != null)) as $n |
-      (($drawn // [])[$n].text // "") as $shown |
-      (if .value.text | startswith($shown) then .value.text[($shown | length):] else "" end) as $rest |
-      # A block its deltas drew completely is already on screen.
-      if $n < ($drawn // [] | length) and $rest == "" then empty else
-        ["message_delta", ($n | tostring), .value.type, $rest,
-         (if .value.type == "reasoning" and $thoughts == 1 and (.value.text | test("[^\n]")) and
-             ($response.usage.reasoning_tokens? != null)
-          then ($response.usage.reasoning_tokens | tostring) else "" end)]
-      end
-    else ["message_delta", (.key | tostring), "inert", "", ""]
-    end] +
+  [.content | to_entries[] | ($drawn | length) + .key as $n | .value |
+    if .type | IN("text", "reasoning") | not then ["message_delta", ($n | tostring), "inert", "", ""]
+    elif ($drawn | length) == 0 or (.type == "text" and all($drawn[]; . != "text")) then
+      ["message_delta", ($n | tostring), .type, .text,
+       (if .type == "reasoning" and $thoughts == 1 and (.text | test("[^\n]")) and $tokens != null
+        then ($tokens | tostring) else "" end)]
+    else empty end] +
   [["message_end"]];
 
 def record_actions($mode; $window; $drawn; $calls):
@@ -170,7 +156,6 @@ def event_actions($window; $drawn):
 
 def nul_safe: gsub("\u0000"; "�");
 
-(input | fromjson) as $drawn |
 [inputs | fromjson] |
 reduce .[] as $line (
   {mode: $mode, window: (if $window == "" then null else ($window | tonumber) end),
@@ -182,7 +167,7 @@ reduce .[] as $line (
   ($line |
     if .type == "_assistant_start" then []
     elif .type | IN("_assistant_message_delta", "_assistant_reasoning_delta") then
-      $state.drawn // [] | draw($line)
+      $state.drawn // [] | draw($line | delta_kind)
     elif (.type // "" | startswith("_")) and .type != "_session_load" then $state.drawn
     else null end) as $drawn |
   ($line |

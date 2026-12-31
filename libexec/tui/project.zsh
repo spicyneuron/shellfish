@@ -16,9 +16,10 @@ sf_tui_project() {
   shift
   SF_TUI_ACTIONS=()
   (( $# )) || return 0
-  projected=$(printf '%s\n' "$SF_TUI_PROJECT_DRAWN" "$@" | jq -jRn --arg mode "$mode" \
+  projected=$(printf '%s\n' "$@" | jq -jRn --arg mode "$mode" \
     --arg window "$SF_TUI_CONTEXT_WINDOW" --argjson line_no "$SF_TUI_PROJECT_LINE" \
-    --argjson calls "$SF_TUI_PROJECT_CALLS" --argjson target "${SF_TUI_PROJECT_TARGET:-null}" \
+    --argjson drawn "$SF_TUI_PROJECT_DRAWN" --argjson calls "$SF_TUI_PROJECT_CALLS" \
+    --argjson target "${SF_TUI_PROJECT_TARGET:-null}" \
     -f "$SF_ROOT/libexec/tui/project.jq" 2>/dev/null) || return 1
   # The batch's final state leads: record policy, context window, live drawing.
   records=( "${(@ps:\x1e:)${projected%$'\x1e'}}" )
