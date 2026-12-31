@@ -123,6 +123,31 @@ sf_test_provider_response "$res" || fail 'openai_chat emitted an invalid length 
 jq -e '. == {type:"assistant",stop:"length",content:[]}' <<<"$REPLY" >/dev/null ||
   fail 'openai_chat kept calls stopped by length'
 
+# A content filter is a failure even if text or a tool call already streamed.
+for reply in empty partial buffered; do
+  {
+    if [[ $reply == partial ]]; then
+      print -rl -- 'data: {"choices":[{"delta":{"content":"partial reply"},"finish_reason":null}]}' \
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"shell","arguments":"{}"}}]},"finish_reason":null}]}'
+    fi
+    if [[ $reply == buffered ]]; then
+      print -r -- '{"choices":[{"message":{"content":null},"finish_reason":"content_filter"}]}'
+    else
+      print -rl -- 'data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}' 'data: [DONE]' ''
+    fi
+  } >"$PROVIDER_TEST_RESPONSE"
+  if OPENAI_API_KEY=test-key zsh -f "$run" <"$req" >"$res" 2>"$tmp/error"; then
+    fail "openai_chat accepted a filtered $reply reply"
+  fi
+  assert_equal 'openai_chat: The provider blocked the reply with its content filter.' "$(<"$tmp/error")"
+  if [[ $reply == partial ]]; then
+    jq -es '. == [{type:"_assistant_message_delta",text:"partial reply"}]' \
+      "$res" >/dev/null || fail 'openai_chat lost partial text or completed a filtered reply'
+  else
+    [[ ! -s $res ]] || fail "openai_chat emitted assistant events for a filtered $reply reply"
+  fi
+done
+
 # Supply missing call identifiers.
 printf "%s\n" \
   'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"shell","arguments":"{}"}}]},"finish_reason":"stop"}]}' \

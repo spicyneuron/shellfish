@@ -107,6 +107,35 @@ EOF
   fi
 done
 
+# A refusal reports the explanation and leaves only the text already streamed.
+cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
+data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial reply"}}
+data: {"type":"content_block_stop","index":0}
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call_1","name":"shell","input":{}}}
+data: {"type":"content_block_stop","index":1}
+data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","explanation":"This request was declined.\nPlease ask another question."}},"usage":{"output_tokens":5}}
+data: {"type":"message_stop"}
+EOF
+if ANTHROPIC_API_KEY=test zsh -f "$run" <"$req" >"$res" 2>"$tmp/error"; then
+  fail 'anthropic accepted a refused reply'
+fi
+assert_equal 'anthropic: The provider refused the reply: This request was declined. Please ask another question.' "$(<"$tmp/error")"
+jq -es '. == [{type:"_assistant_message_delta",text:"partial reply"}]' \
+  "$res" >/dev/null || fail 'anthropic lost partial text or completed a refused reply'
+
+cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
+data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}
+data: {"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":1}}
+data: {"type":"message_stop"}
+EOF
+if ANTHROPIC_API_KEY=test zsh -f "$run" <"$req" >"$res" 2>"$tmp/error"; then
+  fail 'anthropic accepted a refused reply without an explanation'
+fi
+assert_equal 'anthropic: The provider refused the reply.' "$(<"$tmp/error")"
+[[ ! -s $res ]] || fail 'anthropic emitted assistant events for an empty refusal'
+
 # Read Anthropic model limits.
 cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
 {"data":[{"id":"other","max_input_tokens":1000},{"id":"claude-test","max_input_tokens":200000,"max_tokens":64000}]}

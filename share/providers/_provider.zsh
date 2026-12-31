@@ -6,6 +6,7 @@ typeset -g SF_PROVIDER_MODEL SF_PROVIDER_ENDPOINT SF_PROVIDER_INSECURE_TLS
 typeset -g SF_PROVIDER_HTTP_TIMEOUT SF_PROVIDER_HTTP_STALL
 typeset -ga SF_PROVIDER_CURL_ARGS
 typeset -gr SF_PROVIDER_CONTROL_PATTERN='[\x{0000}-\x{001f}\x{007f}-\x{009f}]'
+typeset -gri SF_PROVIDER_REPLY_FAILURE=42
 typeset -gr SF_PROVIDER_JQ='
   def output_limit($default):
     if has("max_output_tokens") then .max_output_tokens
@@ -18,6 +19,9 @@ typeset -gr SF_PROVIDER_JQ='
       del(.reasoning_effort)
     else . end;
   def delta($type;$text): {type:$type,text:$text};
+  # Drain the stream so curl can finish and report its HTTP status.
+  def fail_reply($message): (inputs | empty), ($message | halt_error('"$SF_PROVIDER_REPLY_FAILURE"'));
+  def filtered_reply: fail_reply("The provider blocked the reply with its content filter.");
   def openai_usage:
     {input_tokens,output_tokens} +
     (if (.input_tokens_details.cached_tokens // null) == null then {}
@@ -202,6 +206,9 @@ sf_provider_finish() {
     sf_provider_die "HTTP $http_status${message:+: $message}"
   elif (( statuses[3] != 0 )); then
     message=$(LC_ALL=C tr -s '[:cntrl:]' ' ' <$SF_PROVIDER_NORMALIZER_ERROR_FILE)
+    if (( statuses[3] == SF_PROVIDER_REPLY_FAILURE )); then
+      sf_provider_die "${message[1,1000]}"
+    fi
     sf_provider_die "cannot normalize API response${message:+: ${message[1,1000]}}"
   fi
 }

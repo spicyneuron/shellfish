@@ -112,12 +112,33 @@ grep -Fq -- 'empty completed response' "$tmp/error" ||
 
 # Discard incomplete call arguments.
 cat >"$PROVIDER_TEST_RESPONSE" <<'EOF'
-data: {"type":"response.incomplete","response":{"status":"incomplete","output":[{"type":"function_call","call_id":"call_cut","name":"shell","arguments":"{\"command\":"}],"usage":{"input_tokens":10,"output_tokens":5}}}
+data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"function_call","call_id":"call_cut","name":"shell","arguments":"{\"command\":"}],"usage":{"input_tokens":10,"output_tokens":5}}}
 EOF
 OPENAI_API_KEY=test zsh -f "$run" <"$req" >"$res"
 sf_test_provider_response "$res" || fail 'responses emitted an invalid incomplete stream'
 jq -e '. == {type:"assistant",stop:"length",content:[],usage:{input_tokens:10,output_tokens:5}}' \
   <<<"$REPLY" >/dev/null || fail 'responses kept incomplete call arguments'
+
+# An incomplete reply stopped by filters is a failure, not a token limit.
+for reply in empty partial; do
+  {
+    if [[ $reply == partial ]]; then
+      print -rl -- 'data: {"type":"response.output_text.delta","delta":"partial reply"}' \
+        'data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_1","name":"shell","arguments":"{}"}}'
+    fi
+    print -rl -- 'data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}}' ''
+  } >"$PROVIDER_TEST_RESPONSE"
+  if OPENAI_API_KEY=test zsh -f "$run" <"$req" >"$res" 2>"$tmp/error"; then
+    fail "responses accepted a filtered $reply reply"
+  fi
+  assert_equal 'openai_responses: The provider blocked the reply with its content filter.' "$(<"$tmp/error")"
+  if [[ $reply == partial ]]; then
+    jq -es '. == [{type:"_assistant_message_delta",text:"partial reply"}]' \
+      "$res" >/dev/null || fail 'responses lost partial text or completed a filtered reply'
+  else
+    [[ ! -s $res ]] || fail 'responses emitted assistant events for an empty filtered reply'
+  fi
+done
 
 # Read Codex model limits.
 cat >"$tmp/codex" <<'EOF'

@@ -121,6 +121,11 @@ sf_provider_stream '.error.message?' --arg control "$SF_PROVIDER_CONTROL_PATTERN
     (if .stop_reason == "tool_use" then "tool_calls"
      elif .stop_reason | IN("max_tokens", "model_context_window_exceeded") then "length"
      elif .stop_reason == "end_turn" or .stop_reason == "stop_sequence" then "end"
+     elif .stop_reason == "refusal" then
+       fail_reply(.explanation |
+         if type == "string" and length > 0 then
+           "The provider refused the reply: " + gsub($control; " ")
+         else "The provider refused the reply." end)
      else error("unsupported stop reason") end) as $stop |
     {type:"assistant", stop:$stop,
      content:[.order[] as $index | .blocks[$index] |
@@ -169,6 +174,7 @@ sf_provider_stream '.error.message?' --arg control "$SF_PROVIDER_CONTROL_PATTERN
         end
       elif $event.type == "message_delta" then
         .stop_reason = ($event.delta.stop_reason // .stop_reason) |
+        .explanation = ($event.delta.stop_details.explanation // .explanation) |
         # Merged rather than assigned, since the input count arrived at the start
         # and only the output count is settled here. Absent entirely, usage stays
         # unset so the turn reports nothing rather than reporting zero.

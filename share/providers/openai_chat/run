@@ -99,7 +99,8 @@ sf_provider_stream '.error.message?' "$SF_PROVIDER_JQ"'
   # The complete response: reasoning, then text, then calls in index order. A
   # response cut short by the output limit drops its calls.
   def response_end:
-    (if .finish_reason == "length" or .finish_reason == "max_tokens" then "length"
+    (if .finish_reason == "content_filter" then filtered_reply
+     elif .finish_reason == "length" or .finish_reason == "max_tokens" then "length"
      elif (.calls | length) > 0 then "tool_calls"
      else "end" end) as $stop |
     {type:"assistant", stop:$stop,

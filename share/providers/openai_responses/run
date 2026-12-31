@@ -123,6 +123,8 @@ sf_provider_stream '(.error.message? // .detail?)' "$SF_PROVIDER_JQ"'
     # like. Require the response envelope too, so another failure shape cannot
     # normalize into an empty completed turn.
     if .error? != null then error("API error")
+    elif .status == "incomplete" and .incomplete_details.reason? == "content_filter" then
+      filtered_reply
     elif ((.status | IN("completed", "incomplete")) and
           (.output | type == "array")) then .
     else error("unsupported response") end |
