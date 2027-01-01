@@ -132,7 +132,7 @@ Chat dispatches `/NAME` to `shellfish command SESSION NAME [ARGUMENTS]`, outside
  "user_text": "${output.stderr}"}
 ```
 
-Shellfish calls the command's `run` with argument text on stdin. Stdout becomes model context for the next prompt. The core appends it under the session lock and emits the durable `command_context` record. Stderr supplies display text, optionally through the manifest's `user_text` template. Display text without context is a transient `_notice`. A nonzero exit fails the command, not a turn.
+Shellfish calls the command's `run` with argument text on stdin. Stdout becomes model context for the next prompt. The core appends it under the session lock and emits the durable `command_context` record. Stderr supplies display text, optionally through the manifest's `user_text` template. Display text without context is a transient `_notice`. A nonzero exit fails the command, not a turn. Shellfish reports the command's stderr as the error detail when present, without updating the transcript.
 
 Commands can also send `state_update` control lines. The core appends the updates under the session lock only after successful command execution. A command can send one JSON session result on fd 3 instead. `{"line":N}` continues from a prefix through line N and can include a `draft`. `{"fork":N}` copies through line N into a separate conversation. `{"path":…}` names an existing session in the same directory. `{"transcript":true}` asks the core to publish the transcript prepared at `$SHELLFISH_COMMAND_STATE/derived`. The core emits `_session_switch` with the child path and optional draft. Commands that derive from history read the snapshot at `$SHELLFISH_COMMAND_STATE/source`.
 

@@ -86,7 +86,11 @@ sf_run_command() {
       "SHELLFISH_MAX_CONTENT_KB=$(( SF_RUN[max_content] / 1024 ))" \
       "$plan[command]" || { sf_die "$SF_ERROR"; return 1; }
     [[ $reply[1] == ok && $reply[2] == 0 ]] || {
-      sf_die "command failed: $name ($reply[1], $reply[2])"
+      local detail=''
+      if [[ $reply[1] == ok ]]; then
+        detail=$(jq -r '.output.stderr' <<<"$REPLY")
+      fi
+      sf_die "${detail:-command failed: $name ($reply[1], $reply[2])}"
       return 1
     }
     record=$(sf_jq -ce --rawfile template <(print -rn -- "$plan[template]") \

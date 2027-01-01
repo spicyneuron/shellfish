@@ -117,22 +117,26 @@ EXPECTED_INPUT="$tmp/large-input" "$entry" command "$large_session" echo-command
 
 # Run treats slash text like any other prompt.
 sf_test_run /fork "$session" | jq -es 'any(.[]; .type == "user" and .content[0].text == "/fork")' >/dev/null
-# A failed command must not publish its staged state updates.
+# A failed command reports stderr without publishing context or staged state.
 typeset updater="$tmp/update"
 sf_test_hook "$updater" '{"description":"Write state"}' <<'ZSH'
 #!/usr/bin/env zsh
 print -r -u3 -- '{"state_update":[{"name":"test/first","value":1}]}'
 print -r -u3 -- '{"state_update":[{"name":"test/second","value":2}]}'
+print -r -- 'unpublished context'
+print -r -u2 -- 'settings directory is read-only'
 exit 1
 ZSH
 SF_TEST_PROFILE=$(jq -c --arg command "$updater" '.commands=[$command]' <<<"$SF_TEST_PROFILE")
 session="$tmp/state.jsonl"
 sf_test_session "$session"
-if "$entry" command "$session" update >"$tmp/state-output" 2>/dev/null; then
-  fail 'command with nonzero exit succeeded'
-fi
-[[ ! -s $tmp/state-output ]] || fail 'failed command emitted state'
-assert_equal 1 "$(wc -l <"$session" | tr -d ' ')"
+cp "$session" "$tmp/before"
+integer command_status=0
+"$entry" command "$session" update >"$tmp/state-output" 2>"$tmp/state-error" || command_status=$?
+assert_equal 1 "$command_status"
+assert_equal 'shellfish: settings directory is read-only' "$(cat "$tmp/state-error")"
+[[ ! -s $tmp/state-output ]] || fail 'failed command emitted output'
+cmp -s "$session" "$tmp/before" || fail 'failed command changed the transcript'
 
 # Rewind drops prompt context and contiguous records from rejected submissions.
 typeset context="$tmp/context" state="$tmp/hook-state" request="$tmp/rewind-request"
