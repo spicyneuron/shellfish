@@ -52,7 +52,7 @@ read_outcome() {
       .[$turn:] as $records |
       reduce $records[] as $record
         ({settled:false,answer:null};
-         if $record.type == "error" then {settled:true,answer:null}
+         if $record.type == "error" then {settled:true,answer:null,diagnostic:$record.user_text}
          elif $record.type == "assistant" then
            ($record.stop | IN("end", "length")) as $settled |
            {settled:$settled,
@@ -152,13 +152,15 @@ if [[ $operation == inspect || $operation == continue ]]; then
   working=$reply[2]
   [[ -f $child.lock && ! -L $child.lock && -w $child.lock ]] ||
     fail 'subagent session lock is unavailable'
-  output=$(read_outcome '
-    . + {working:$working,settled:(.settled and ($working | not))}
-  ' --argjson working "$working") || fail 'cannot inspect subagent session'
   if [[ $operation == inspect ]]; then
-    print -r -- "$output"
+    read_outcome '
+      . + {working:$working,settled:(.settled and ($working | not))} |
+      (select(.settled and .diagnostic) | .diagnostic + "\n" | stderr | empty),
+      del(.diagnostic)
+    ' --argjson working "$working" || fail 'cannot inspect subagent session'
     exit 0
   fi
+  read_outcome 'empty' || fail 'cannot inspect subagent session'
   [[ $working == false ]] || fail 'subagent prior turn is still running' 2
   background=$(jq -r '.background // false' <<<"$input")
   task=$(jq -r '.task' <<<"$input")
@@ -239,7 +241,7 @@ if [[ $background == true ]]; then
   exit 0
 fi
 
-"$SHELLFISH_EXECUTABLE" run --session "$child" -- "$task" >/dev/null 2>&1
+"$SHELLFISH_EXECUTABLE" run --session "$child" -- "$task" >/dev/null
 result=$?
 find_turn "$agent_id"
 child=$reply[1]

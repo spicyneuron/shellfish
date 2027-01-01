@@ -35,8 +35,9 @@ jq -e -s --arg id "$background_id" '
   typeset pending
   pending=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$background_id\"}" |
     SHELLFISH_SESSION="$background_parent" SHELLFISH_CONFIG="$(sf_test_component_config tools/subagent "$background_parent")" \
-    SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>/dev/null) ||
+    SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" run_agent 3>/dev/null 2>"$tmp/pending-error") ||
     fail 'inspect at background cap failed'
+  [[ ! -s "$tmp/pending-error" ]] || fail 'running inspection showed a diagnostic'
   jq -e '.working == true and .settled == false and .answer == null' \
     <<<$pending >/dev/null || fail 'pending inspection misreported completion'
   : >"$SF_AGENT_RELEASE"
@@ -125,6 +126,29 @@ uncertain_result=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$uncer
   run_agent 3>"$tmp/uncertain-state") || fail 'finished child inspection failed'
 jq -e '.working == false and .settled == true' \
   <<<"$uncertain_result" >/dev/null || fail 'finished child was reported running'
+
+# Inspect a background failure through the parent chat's tool result.
+typeset failed_parent="$tmp/failed-background.jsonl" failed_id failed_child failed_fd
+sf_test_session "$failed_parent"
+sf_test_run 'background failure' "$failed_parent" >"$stream" || fail 'failed child did not launch'
+failed_id=$(jq -r -s '[.[] | select(.type == "tool_result") | .model_content[0].text |
+  fromjson | .agent_id] | last' "$failed_parent")
+failed_child="$tmp/.subagent-$failed_id.jsonl"
+integer fail_waited=0
+until jq -e -s '.[-1].type == "error"' "$failed_child" >/dev/null 2>&1 &&
+    zsystem flock -t 0 -f failed_fd "$failed_child.lock" 2>/dev/null; do
+  (( fail_waited++ < 100 )) || fail 'failed background child did not stop'
+  sleep 0.1
+done
+zsystem flock -u "$failed_fd"
+print -r -- "$failed_id" >"$SF_AGENT_ID_FILE"
+sf_test_run 'inspect child' "$failed_parent" >"$stream" || fail 'failed child could not be inspected'
+jq -e -s --arg id "$failed_id" '
+  [.[] | select(.type == "tool_result")] | last |
+  .exit_code == 0 and .user_text == "**Subagent** inspect\nChild provider unavailable\n" and
+  (.model_content[0].text | fromjson) ==
+    {agent_id:$id,working:false,settled:true,last_record:"error",answer:null}
+' "$failed_parent" >/dev/null || fail 'background diagnostic or model result is wrong'
 
 typeset cancel_parent="$tmp/cancel-parent.jsonl" cancel_id cancel_child
 sf_test_session "$cancel_parent"

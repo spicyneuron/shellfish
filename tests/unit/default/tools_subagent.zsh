@@ -43,16 +43,20 @@ sf_resume_find 0 || fail 'resume discovery failed'
 [[ ${#SF_RESUME_MATCHES} == 1 && $SF_RESUME_MATCHES[1] == "$resume_dir/parent.jsonl" ]] ||
   fail 'hidden child appeared in resume discovery'
 
-# A child turn that exits with a failure reports it to the parent.
+# A child failure is displayed without changing the parent model's result.
 typeset failed="$tmp/failed-parent.jsonl"
 sf_test_session "$failed"
 sf_test_run 'parent failure' "$failed" >"$stream" || fail 'failure turn failed'
 assert_canonical_session "$failed"
 jq -e -s '
-  ([.[] | select(.type == "state_update" and (.name | startswith("subagents/"))) |
-    .value]) == [true] and
-  ([.[] | select(.type == "tool_result")] | last | .exit_code) != 0
-' "$failed" >/dev/null || fail 'failed child was not reported'
+  [.[] | select(.type == "state_update" and (.name | startswith("subagents/")) and .value == true) |
+    .name | ltrimstr("subagents/")] as $ids |
+  ([.[] | select(.type == "tool_result")] | last) as $result |
+  ($ids | length) == 1 and $result.exit_code == 1 and
+  $result.user_text == "**Subagent** start\nChild provider unavailable\n" and
+  ($result.model_content[0].text | fromjson) ==
+    {agent_id:$ids[0],exit_code:1,answer:null}
+' "$failed" >/dev/null || fail 'failed child diagnostic or model result is wrong'
 
 typeset inspected
 inspected=$(print -r -- "{\"operation\":\"inspect\",\"agent_id\":\"$id\"}" |
@@ -240,9 +244,11 @@ integer failed_code=0
 failed_result=$(jq -cn --arg id "$stop_id" \
   '{operation:"continue",agent_id:$id,task:"child error"}' |
   SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-  run_agent 3>"$tmp/refused-state") || failed_code=$?
-(( failed_code != 0 )) || fail 'failed continuation succeeded'
-jq -e --argjson code "$failed_code" '.exit_code == $code and .answer == null' \
+  run_agent 3>"$tmp/refused-state" 2>"$tmp/continuation-error") || failed_code=$?
+(( failed_code == 1 )) || fail 'failed continuation exit code is wrong'
+[[ $(<"$tmp/continuation-error") == 'Child provider unavailable' ]] ||
+  fail 'failed continuation diagnostic is wrong'
+jq -e --arg id "$stop_id" '. == {agent_id:$id,exit_code:1,answer:null}' \
   <<<$failed_result >/dev/null || fail 'failed continuation returned an old answer'
 stop_inspection=$(jq -cn --arg id "$stop_id" '{operation:"inspect",agent_id:$id}' |
   SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
@@ -285,7 +291,12 @@ for phase in pending denied finished failed; do
   assert_canonical_session "$outcome_child"
   outcome_result=$(jq -cn --arg id "$outcome_id" '{operation:"inspect",agent_id:$id}' |
     SHELLFISH_SESSION="$stop_parent" SHELLFISH_EXECUTABLE="$ROOT/bin/shellfish" \
-    run_agent 3>"$tmp/refused-state") || fail "$phase inspection failed"
+    run_agent 3>"$tmp/refused-state" 2>"$tmp/outcome-error") || fail "$phase inspection failed"
+  if [[ $phase == failed ]]; then
+    [[ $(<"$tmp/outcome-error") == 'Stop failed' ]] || fail 'inspection lost the diagnostic'
+  else
+    [[ ! -s "$tmp/outcome-error" ]] || fail "$phase inspection showed a diagnostic"
+  fi
   jq -e --arg phase "$phase" --slurpfile result <(print -rn -- "$retry_result") '
     .working == false and .last_record == "state_update" and
     .settled == ($phase == "finished" or $phase == "failed") and

@@ -47,6 +47,8 @@ if jq -e '.tools | any(.name == "subagent")' <<<"$request" >/dev/null; then
     say 'parent done'
   elif [[ $task == 'background parent' ]]; then
     call '{"operation":"start","profile":"child","task":"slow child","background":true}'
+  elif [[ $task == 'background failure' ]]; then
+    call '{"operation":"start","profile":"child","task":"child error","background":true}'
   elif [[ $task == 'stop-hook parent' ]]; then
     call '{"operation":"start","profile":"child-stop","task":"child task"}'
   elif [[ $task == 'fork parent' || $task == 'fork header' ]]; then
@@ -64,8 +66,8 @@ else
       sleep 0.02
     done
   fi
-  if jq -e '[.messages[] | select(.type == "user") | .content[0].text] |
-      last == "child error"' <<<"$request" >/dev/null; then
+  if [[ $task == 'child error' ]]; then
+    print -rn -u2 -- 'Child provider unavailable'
     exit 7
   fi
   if [[ ${SF_AGENT_LENGTH-} == 1 ]]; then
