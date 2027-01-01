@@ -124,7 +124,7 @@ sf_test_hook "$updater" '{"description":"Write state"}' <<'ZSH'
 print -r -u3 -- '{"state_update":[{"name":"test/first","value":1}]}'
 print -r -u3 -- '{"state_update":[{"name":"test/second","value":2}]}'
 print -r -- 'unpublished context'
-print -r -u2 -- 'settings directory is read-only'
+print -r -u2 -- 'shellfish: settings directory is read-only'
 exit 1
 ZSH
 SF_TEST_PROFILE=$(jq -c --arg command "$updater" '.commands=[$command]' <<<"$SF_TEST_PROFILE")
@@ -134,7 +134,8 @@ cp "$session" "$tmp/before"
 integer command_status=0
 "$entry" command "$session" update >"$tmp/state-output" 2>"$tmp/state-error" || command_status=$?
 assert_equal 1 "$command_status"
-assert_equal 'shellfish: settings directory is read-only' "$(cat "$tmp/state-error")"
+print -r -- 'shellfish: settings directory is read-only' | cmp -s - "$tmp/state-error" ||
+  fail "failed command changed stderr: $(cat "$tmp/state-error")"
 [[ ! -s $tmp/state-output ]] || fail 'failed command emitted output'
 cmp -s "$session" "$tmp/before" || fail 'failed command changed the transcript'
 
