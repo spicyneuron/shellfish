@@ -154,7 +154,7 @@ def event_actions($window; $drawn):
   else error("unsupported event: " + (.type | tostring))
   end;
 
-def nul_safe: gsub("\u0000"; "�");
+def nul_safe: split("\u0000") | join("�");
 
 [inputs | fromjson] |
 reduce .[] as $line (
