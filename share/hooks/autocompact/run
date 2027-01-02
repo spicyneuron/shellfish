@@ -3,11 +3,14 @@
 emulate -R zsh
 setopt no_aliases no_multios pipe_fail
 
-jq -es '
+# Context is the last reported usage plus about one token per 4 bytes added since.
+jq -es --rawfile prompt /dev/stdin "$(<"$SHELLFISH_SHARE_DIR/lib/text-bytes.jq")"'
   .[0].model.context_window as $window |
-  ([.[] | select(.type == "assistant" and .usage != null)] | last) as $measured |
-  $window != null and $measured != null and
-  (($measured.usage.input_tokens + $measured.usage.output_tokens) / $window) >= 0.8
+  ([to_entries[] | select(.value.type == "assistant" and .value.usage != null)] | last) as $measured |
+  ($measured.value.usage | .input_tokens + .output_tokens) as $reported |
+  ([.[($measured.key // -1) + 1:][] | text_bytes] | add // 0) as $added |
+  $window != null and
+  (($reported // 0) + ($added + ($prompt | utf8bytelength)) / 4) / $window >= 0.8
 ' "$SHELLFISH_SESSION" >/dev/null || exit 0
 
 "$SHELLFISH_EXECUTABLE" command "$SHELLFISH_SESSION" compact |

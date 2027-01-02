@@ -108,6 +108,22 @@ for order in after before; do
   [[ $order == before ]] || SF_TEST_PROFILE=$(jq -c '.hooks |= reverse' <<<"$SF_TEST_PROFILE")
 done
 
+# Context is the last reported usage, here 60 of 100, plus an estimate of text since.
+SF_TEST_PROFILE=$(jq -c '.hooks=["@hooks/autocompact"]' <<<"$SF_TEST_PROFILE")
+compacts() {
+  sf_test_session "$tmp/$1.jsonl"
+  tail -n +2 "$tmp/before" | jq -c "$2" >>"$tmp/$1.jsonl"
+  sf_test_run "$3" "$tmp/$1.jsonl" >"$stream" || fail "$1 turn failed"
+  jq -es 'any(.[]; .type == "_session_switch")' "$stream" >/dev/null
+}
+typeset reported='if has("usage") then .usage.input_tokens = 58 else . end'
+typeset staged="$reported"', (if has("usage") then {type:"command_context",user_text:"",
+  model_content:[{type:"text",text:("x" * 80)}]} else empty end)'
+! compacts short "$reported" 'Hi.' || fail 'compacted below the threshold'
+compacts prompt "$reported" "${(l:80::x:)}" || fail 'the submitted prompt was not counted'
+compacts staged "$staged" 'Hi.' || fail 'text since the last response was not counted'
+compacts unreported 'del(.usage)' 'Hi.' || fail 'unreported usage was not estimated'
+
 # Insufficient history produces a notice, not a child.
 sf_test_session "$tmp/empty.jsonl"
 "$entry" command "$tmp/empty.jsonl" compact | jq -e '.type == "_notice"' >/dev/null

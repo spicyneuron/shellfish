@@ -215,7 +215,7 @@ sf_tui_format_summary() {
   integer columns=$1
   (( SF_TUI_LIVE_HIDDEN )) || return 0
   sf_tui_token_count $SF_TUI_LIVE_TOTAL
-  sf_tui_format_styled $columns "… ~$REPLY tokens" message clamp
+  sf_tui_format_styled $columns "… $REPLY" message clamp
 }
 
 # The status below an open block: its opening until text commits, then the
@@ -323,7 +323,7 @@ sf_tui_format_execution() {
     hidden=1
     (( ! live )) && [[ -z $suffix ]] || break
     sf_tui_token_count ${#rest} "$SF_TUI_LIVE_TOKENS"
-    suffix=" · ~$REPLY tokens"
+    suffix=" · $REPLY"
   done
   limit=$total
   (( ! hidden )) || limit=$(( heading + preview ))

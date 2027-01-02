@@ -16,12 +16,13 @@ sf_tui_rows_config() {
   SF_TUI_PREVIEW=$limits[2]
 }
 
+# A reported count, or an estimate marked with ~.
 sf_tui_token_count() {
   integer characters=${1:-0}
   if [[ -n ${2-} ]]; then
-    REPLY=$2
+    REPLY="$2 tokens"
   else
-    REPLY=$(( (characters + 3) / 4 ))
+    REPLY="~$(( (characters + 3) / 4 )) tokens"
   fi
 }
 

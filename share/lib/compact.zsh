@@ -7,15 +7,9 @@ sf_compact_fail() {
 
 # {start, cut}: the first user message and the first recent turn.
 sf_compact_split() {
-  jq -ces "$(<"$SHELLFISH_SHARE_DIR/lib/submission.jq")"'
+  jq -ces "$(<"$SHELLFISH_SHARE_DIR/lib/submission.jq")
+    $(<"$SHELLFISH_SHARE_DIR/lib/text-bytes.jq")"'
     . as $records |
-    def text_bytes:
-      (if .type == "user" or .type == "assistant" then
-         [.content[] | if .type == "tool_call" then (.input | tojson)
-           else .text // empty end]
-       elif .type | IN("tool_result", "hook_result", "command_context") then
-         [.model_content[]? | .text // empty]
-       else [] end) | map(utf8bytelength) | add // 0;
     [to_entries[] | select(.value.type == "user") | .key] as $users |
     ($users | map(. as $index | $records | prompt_start($index;
       .type == "state_update" or .type == "command_context" or .type == "error" or

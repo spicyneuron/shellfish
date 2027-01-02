@@ -20,7 +20,7 @@ def usage_text($window):
    else "" end) +
   " " + (.output_tokens | compact_tokens) + " ↓" +
   (if $window == null then ""
-   else " " + ((.input_tokens * 100 / $window) | round | tostring) +
+   else " " + (((.input_tokens + .output_tokens) * 100 / $window) | round | tostring) +
      "% of " + ($window | compact_tokens) + " ◔"
    end);
 

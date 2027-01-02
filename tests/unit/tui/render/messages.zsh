@@ -266,7 +266,7 @@ typeset icon_tail=${REPLY#*✎}
   fail "settled streamed reasoning: $REPLY"
 width 79
 
-# Clamped reasoning holds its rows until it settles; usage refines the
+# Clamped reasoning holds its rows until it settles; usage replaces the
 # settled estimate.
 sf_tui_reset
 sf_tui_terminal_reset
@@ -280,7 +280,7 @@ assert_equal 0 "$SF_TUI_SAFE_ROWS"
 sf_tui_action usage '3 ↑ 1 ↓' 4
 sf_tui_action message_end
 view 79 20
-[[ $REPLY == $'─ agent '*$' 1 ─\n\n✎ Reasoning · ~4 tokens\n┆ first' ]] ||
+[[ $REPLY == $'─ agent '*$' 1 ─\n\n✎ Reasoning · 4 tokens\n┆ first' ]] ||
   fail "settled clamped reasoning: $REPLY"
 sf_tui_transcript 79 20
 sf_tui_terminal_commit
