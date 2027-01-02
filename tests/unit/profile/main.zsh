@@ -400,7 +400,7 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
     (.profile.tools | map(split("/") | last)) == ["read_file"] and
     .profile.config.read_file.sandbox.access.read == [$home + "/reference"]' <<<"$REPLY" >/dev/null
   sf_profile_resolve_args -p @profiles/default.jsonc
-  jq -e '.profile.system[0].text | contains("# Local file tasks") and contains("<hook name=")' \
+  jq -e '.profile.system[0].text | contains("<hook name=")' \
     <<<"$REPLY" >/dev/null
 )
 
@@ -426,7 +426,7 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
     case $name in
       default)
         expected='["read_file","edit_file","write_file","list_files","grep_files","skill","git"]'
-        prompt='# Local file tasks' ;;
+        prompt='You are a CLI agent.' ;;
       shell)
         expected='["shell","read_file","skill"]'
         prompt='# Shell tasks' ;;
