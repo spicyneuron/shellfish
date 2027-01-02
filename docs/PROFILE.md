@@ -162,7 +162,7 @@ The startup hooks in `default` and `shell` record context once:
 
 | Hook | Context |
 | --- | --- |
-| `project/environment` | Date, platform, project tree, and available commands |
+| `project/environment` | Date, weekday, time, time zone, platform, project tree, and available commands |
 | `git/environment` | Branch or commit, recent commits, and working-tree summary (`shell` only) |
 | `project/instructions` | `AGENTS.md`, falling back to `CLAUDE.md` |
 | `skills/list` | Skills the `skill` tool can load |

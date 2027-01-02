@@ -7,7 +7,7 @@ zmodload zsh/datetime
 source "$SHELLFISH_SHARE_DIR/lib/capped.zsh" || exit 1
 
 report() {
-  printf 'Date: %s\n' "$(date '+%Y-%m-%d')"
+  printf 'Date: %s\n' "$(date '+%Y-%m-%d %A %H:%M %Z (%z)')"
   printf 'Platform: %s %s\n\n' "$(uname -s)" "$(uname -r)"
   printf 'PWD: %s\n' "$(pwd -P)"
 

@@ -419,6 +419,7 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
   cd "$tmp/project"
   print -r -- 'project-only marker' >AGENTS.md
   today=$(date '+%Y-%m-%d')
+  weekday=$(date '+%A')
   for name in default shell web_search; do
     args=()
     [[ $name == default ]] || args=(-p "$name")
@@ -437,13 +438,13 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
       "$ROOT/bin/shellfish" run --json --session-out "$tmp/$name.jsonl" "${args[@]}" \
       -m '{"provider":"'"$fixture_provider"'","request":{"model":"test-model"}}' hello >/dev/null
     assert_canonical_session "$tmp/$name.jsonl" end
-    jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" --arg today "$today" '
+    jq -e --argjson expected "$expected" --arg prompt "$prompt" --arg name "$name" --arg today "$today" --arg weekday "$weekday" '
       (.tools | map(.name)) == $expected and (.system | contains($prompt)) and
       all(.tools[]; .name as $tool | (.input_schema.properties | has("request_sandbox_access")) ==
         ($tool | IN("skill","git","search_web","fetch_url") | not)) and
       (.messages | tostring |
         (contains("project-only marker") == ($name != "web_search")) and
-        (contains("Date: " + $today) == ($name != "web_search")))
+        (test("Date: \($today) \($weekday) [0-9]{2}:[0-9]{2} [^ ]+ \\([+-][0-9]{4}\\)") == ($name != "web_search")))
     ' "$tmp/request.json" >/dev/null || fail "$name sent the wrong tools, prompt, or project context"
     jq -es --arg name "$name" '
       .[0].profile as $profile |
