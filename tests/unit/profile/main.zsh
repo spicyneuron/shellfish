@@ -432,7 +432,7 @@ sf_test_profile boxed '{"tools":["shell"], "config":{"shell":{"sandbox":{"access
         prompt='# Shell tasks' ;;
       web_search)
         expected='["search_web","fetch_url"]'
-        prompt="Today is $today." ;;
+        prompt="Today is $weekday, $today." ;;
     esac
     SF_TEST_PROVIDER_REQUEST="$tmp/request.json" \
       "$ROOT/bin/shellfish" run --json --session-out "$tmp/$name.jsonl" "${args[@]}" \
