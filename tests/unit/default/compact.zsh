@@ -123,6 +123,11 @@ typeset staged="$reported"', (if has("usage") then {type:"command_context",user_
 compacts prompt "$reported" "${(l:80::x:)}" || fail 'the submitted prompt was not counted'
 compacts staged "$staged" 'Hi.' || fail 'text since the last response was not counted'
 compacts unreported 'del(.usage)' 'Hi.' || fail 'unreported usage was not estimated'
+# History alone is about 22.5k of 30k tokens. The system prompt adds 2k.
+SF_TEST_MODEL=$(jq -c '.context_window=30000' <<<"$SF_TEST_MODEL")
+! compacts history 'del(.usage)' 'Hi.' || fail 'estimated history exceeded the threshold'
+SF_TEST_PROFILE=$(jq -c '.system=[{text:("x" * 8000)}]' <<<"$SF_TEST_PROFILE")
+compacts system 'del(.usage)' 'Hi.' || fail 'the system prompt was not estimated'
 
 # Insufficient history produces a notice, not a child.
 sf_test_session "$tmp/empty.jsonl"
