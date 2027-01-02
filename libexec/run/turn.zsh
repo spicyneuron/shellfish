@@ -23,16 +23,16 @@ typeset -gi SF_RUN_SUBMITTING=0
 # The log's next effect and what that effect needs, from one reduction.
 typeset -gA SF_RUN_STEP=()
 
-# Turn limits come from the environment on every run, not the frozen profile.
+# Core settings come from the environment on every run, not the frozen profile.
 sf_run_limits() {
-  local name
+  local name filter
   local -A limits=(
     SHELLFISH_MAX_REQUESTS_PER_TURN 100
     SHELLFISH_MAX_TOOL_CALLS_PER_REQUEST 25
     SHELLFISH_MAX_CAPTURE_KB 32
     SHELLFISH_MAX_CONTENT_KB 5120
   )
-  sf_environment_settings "${(k)limits}" || return
+  sf_environment_settings "${(k)limits} SHELLFISH_FILTER_UNICODE_TAGS" || return
   for name in ${(k)limits}; do
     limits[$name]=${SF_ENVIRONMENT_SETTINGS[$name]:-$limits[$name]}
     [[ $limits[$name] == <1-2147483647> ]] || { sf_fail "$name must be a positive integer"; return; }
@@ -41,6 +41,9 @@ sf_run_limits() {
   SF_RUN[max_tool_calls]=$(( limits[SHELLFISH_MAX_TOOL_CALLS_PER_REQUEST] ))
   SF_RUN[max_capture]=$(( limits[SHELLFISH_MAX_CAPTURE_KB] * 1024 ))
   SF_RUN[max_content]=$(( limits[SHELLFISH_MAX_CONTENT_KB] * 1024 ))
+  filter=${SF_ENVIRONMENT_SETTINGS[SHELLFISH_FILTER_UNICODE_TAGS]:-1}
+  [[ $filter == [01] ]] || { sf_fail 'SHELLFISH_FILTER_UNICODE_TAGS must be 0 or 1'; return; }
+  SF_RUN[filter_tags]=$filter
 }
 
 sf_run_emit() {

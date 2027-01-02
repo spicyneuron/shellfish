@@ -91,6 +91,7 @@ assert_canonical_session "$recovered"
     ! kill -0 "$1" 2>/dev/null || fail 'isolation wrapper did not exit'
     kill -TERM $sysparams[pid]
   }
+  typeset -A SF_RUN=( filter_tags 1 )
   integer code
   for code in 0 130; do
     mkdir "$tmp/late-$code"

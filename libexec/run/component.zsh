@@ -73,7 +73,8 @@ sf_run_component_content() {
 # MAX_CONTROL bytes to the supplied handler. reply is (status code), with the
 # signal status when interrupted and the child exit status otherwise. Status is
 # ok, interrupted, cancelled, invalid, or overflow; ok leaves the outcome in REPLY.
-# Failure leaves a message in SF_ERROR.
+# Failure leaves a message in SF_ERROR. Unicode tag characters, which the user
+# cannot see but the model can read, become replacement characters.
 sf_run_component_execute() {
   local -a watch=()
   if [[ $1 == --poll ]]; then watch=( "$1" "$2" ); shift 2; fi
@@ -99,8 +100,17 @@ sf_run_component_execute() {
       sf_run_component_bound "$capture/stderr" $process[stderr_bytes] "$limit" &&
       stderr=$REPLY &&
       REPLY=$(jq -cn --rawfile stdout "$stdout" \
-        --rawfile stderr "$stderr" --argjson exit_code "$process[exit_code]" '
-        {output:{stdout:$stdout,stderr:$stderr,exit_code:$exit_code},ran:true}') ||
+        --rawfile stderr "$stderr" --argjson exit_code "$process[exit_code]" \
+        --argjson filter "$SF_RUN[filter_tags]" '
+        # U+E0000 through U+E007F.
+        def tag: . >= 917504 and . <= 917631;
+        # One pass, since gsub slows quadratically with the number of matches.
+        def visible: if $filter == 0 then . else
+          explode as $c | [range($c | length) as $i |
+            if $c[$i] | tag | not then $c[$i]
+            elif $i > 0 and ($c[$i - 1] | tag) then empty
+            else 65533 end] | implode end;
+        {output:{stdout:($stdout | visible),stderr:($stderr | visible),exit_code:$exit_code},ran:true}') ||
       { sf_fail 'cannot capture component output'; return; }
   fi
   reply=( $state $process[exit_code] )

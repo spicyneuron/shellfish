@@ -51,6 +51,23 @@ SF_TEST_PROVIDER_TOOL_CALL=1 SF_TEST_PROVIDER_TOOL_COMMAND=": ${(l:100000::a:)};
     any(.[]; .type == "tool_result" and .model_content[0].text == "ok\nexit 0")
   ' >/dev/null || fail 'large tool input did not complete'
 
+# Unicode tag characters hide text from the user but not the model, so each run
+# of them is replaced in tool and hook output unless the setting is off.
+typeset tags_hook="$tmp/tags-hook" tags_session="$tmp/tags.jsonl" tags_profile=$SF_TEST_PROFILE
+typeset tags_print="print -rn -- \$'a\\U000E0041\\U000E007Fb\\u200Dc'" filter shown
+sf_test_hook "$tags_hook" <<<$'#!/usr/bin/env zsh\n'"$tags_print"
+sf_test_bind_hooks user_prompt_submit "$tags_hook"
+for filter shown in 1 $'a\uFFFDb\u200Dc' 0 $'a\U000E0041\U000E007Fb\u200Dc'; do
+  sf_test_session "$tags_session"
+  SHELLFISH_FILTER_UNICODE_TAGS=$filter SF_TEST_PROVIDER_TOOL_CALL=1 \
+    SF_TEST_PROVIDER_TOOL_COMMAND=$tags_print sf_test_run tags "$tags_session" |
+    jq -es --arg shown "$shown" '
+      [.[] | select(.type | IN("tool_result", "hook_result")) | .model_content[0].text] |
+      length == 2 and all(.[]; contains($shown))
+    ' >/dev/null || fail "wrong tag characters with SHELLFISH_FILTER_UNICODE_TAGS=$filter"
+done
+SF_TEST_PROFILE=$tags_profile
+
 # Hooks receive all .env values; tools receive only declared names.
 typeset env_config="$SHELLFISH_DIR" env_hook="$tmp/env-hook" env_seen="$tmp/env-seen"
 typeset env_session="$tmp/env.jsonl" env_stream="$tmp/env.stream" base_profile=$SF_TEST_PROFILE

@@ -57,6 +57,7 @@ Credentials and core runtime settings live in exported variables or `.env` in th
 | `SHELLFISH_MAX_TOOL_CALLS_PER_REQUEST` | `25` | Tool calls per response |
 | `SHELLFISH_MAX_CAPTURE_KB` | `32` | Kilobytes kept from each component stream, overridable by a manifest |
 | `SHELLFISH_MAX_CONTENT_KB` | `5120` | Kilobytes of one user message, of tool or hook control lines, and of one invocation's model content such as images |
+| `SHELLFISH_FILTER_UNICODE_TAGS` | `1` | Replace invisible Unicode tag characters in printed tool, hook, and command output with `�`, since they can hide instructions from you. `0` keeps them, as the England, Scotland, and Wales flag emoji need |
 
 Keep credentials in `.env` or the environment, not in profile `config`. See [Component trust](COMPONENTS.md#environment-and-trust) for which programs receive these values.
 
